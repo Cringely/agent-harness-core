@@ -108,3 +108,11 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Rejected: removing `gh pr merge` from the shared fragment, which would relax it for every project.
 - Accepted: Claude Code deny rules match by prefix, so the opt-in allows every `gh pr merge` form that starts with the subcommand, not only `--admin --match-head-commit`.
 - Drafted by: general-purpose lane agent. Decided by: operator (option C, 2026-11-14). The manifest-key shape is a coordinator default the operator may overturn.
+
+## 2026-12-22: sandboxed agents run in a dedicated VM (#236)
+
+- Choice: unattended coding runs move to a dedicated VM on a separate, non-production hypervisor, behind a gateway VM that holds the model credential and controls all network access.
+- Rejected: Docker Sandboxes on the workstation, which the coordinator recommended because its network rules and credential proxy already exist. GitHub Actions or Claude cloud, because no built-in egress limit was found for Actions and Claude cloud skips user-level hooks and agents. WSL2, because Microsoft says it is not a sandbox for untrusted code.
+- Accepted: this project builds and maintains the gateway, image and reset.
+- Spec: `docs/superpowers/specs/2026-12-22-agent-sandbox-design.md`, awaiting approval.
+- Drafted by: coordinator. Decided by: operator (runner choice only).
