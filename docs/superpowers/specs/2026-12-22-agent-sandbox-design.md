@@ -185,33 +185,30 @@ Tests 1 to 4 and 8 run again after a host, gateway or image change.
 - Whatever a run is given may become public. The repository is public, and the patch is pushed before review. Task text must hold nothing private.
 - A harmful change could pass the App review, be merged and later run on the workstation. `CODEOWNERS` paths are merged by the operator by hand, but an agent holding the operator's token can bypass that, and no ruleset stops it.
 
-## Open question for the operator
+## Operator ruling: the reviewer split comes first
 
-The decision log (2026-11-12, #318) accepts that the App reviewer's key shares a process with pull request text, until a repository "gains a writer the operator does not control". A sandboxed agent is assumed hostile, so it may count as one. The proposed answer is to accept this for version 1. The reviewer's model has no tools, so reaching the key would take a flaw in the reviewer's own code, not a persuasive diff. The planned process split (stage 1 of #146) removes the exposure and stays the next step for the reviewer. The alternative is to finish that split before the first sandbox pull request, which delays this work.
+The decision log (2026-11-12, #318) accepts that the App reviewer's key shares a process with pull request text, until a repository "gains a writer the operator does not control". A sandboxed agent is assumed hostile, so it counts as one. On 2026-12-22 the operator ruled that the planned process split (#146 stage 1, Part A) lands before the first sandbox pull request is opened. The credential test, VMs and runner can be built before then.
 
 ## Delivery order
 
 1. Model credential test. Stop here if it fails.
 2. Bridge, gateway, firewall and worker image, with tests 1 to 4 and 8.
 3. Runner, patch gate and publishing, with tests 5 to 7 and 9. The same change adds `tools/sandbox/` and `tools/publish/` to `CODEOWNERS`.
-4. Real-use test 10.
+4. Real-use test 10, after the reviewer split has landed.
 5. Guidance on which work must use the sandbox, plus a row per control in `docs/security-controls.md`.
 
 Step 2 changes the host's network and firewall. The operator confirms first, and the current config is backed up. An agent prepares the scripts and the operator approves each run. Rollback is removing the two VMs, the bridge, the firewall rules and the token.
 
 ## Build method
 
-The operator asked for this build to use the skill stacks in #368. A review of PStack, Pocock's skills and GStack at pinned commits found three PStack texts worth using, and no stack worth installing for this work. Superpowers and the existing reviewers keep running planning, test-first work and review.
+The operator chose to run this build on a full stack. `docs/superpowers/specs/2026-12-22-pstack-pilot-design.md` covers which one, how it is installed and which rules win.
 
-Task briefs for steps 2 and 3 carry these methods:
+Two ideas from GStack also go into the plan. Neither needs GStack installed.
 
-- **Safe to repeat** (PStack). Each start, collect and image step reads the current state and moves it to the goal. It must be correct if run twice or after a crash at any point.
-- **TypeScript rules** (PStack, adapted). Outside data is `unknown` until parsed, states are discriminated unions, and switches are exhaustive. Its advice to ignore unknown fields is dropped, because the broker must refuse them.
-- **Prove the one fact** (PStack, one paragraph). Each security task names the fact its safety rests on and proves it by running code.
-- **Fakes that must be hit** (GStack, idea only). Tests use local fakes of the Proxmox API and the model provider, and fail if a fake was never called. This covers failed rollbacks without the real host. It does not replace tests 1 to 4 and 8.
-- **State and action table** (GStack, idea only). The plan lists every run and lease state against every action, with the expected result written before the code.
+- **Fakes that must be hit.** Tests use local fakes of the Proxmox API and the model provider, and fail if a fake was never called. This covers failed rollbacks without the real host. It does not replace tests 1 to 4 and 8.
+- **State and action table.** The plan lists every run and lease state against every action, with the expected result written before the code.
 
-After the build, each method is kept or dropped on whether it changed a decision or caught a defect.
+PStack's advice to ignore unknown fields does not apply to the broker, which must refuse them.
 
 ## Left to the builder
 

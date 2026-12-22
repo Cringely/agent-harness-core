@@ -116,3 +116,17 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Accepted: this project builds and maintains the gateway, image and reset.
 - Spec: `docs/superpowers/specs/2026-12-22-agent-sandbox-design.md`, awaiting approval.
 - Drafted by: coordinator. Decided by: operator (runner choice only).
+
+## 2026-12-22: the reviewer split lands before the first sandbox pull request (#146, #236)
+
+- Choice: #146 stage 1, Part A, which moves the App key out of the process that reads pull request text, lands before any sandboxed agent's pull request is opened.
+- Rejected: accepting the shared process for the sandbox's first version, which the coordinator recommended because the reviewer's model has no tools.
+- Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-22: the sandbox build runs on a full skill stack (#368)
+
+- Choice: a full stack leads the build. PStack, from a pinned and edited local copy, is the coordinator's pick and awaits approval.
+- Rejected: borrowing three PStack texts and installing nothing, which the coordinator recommended because the stacks mostly repeat existing skills.
+- Flips if: the pilot bypasses a safeguard, or the reviewer split shows no benefit.
+- Spec: `docs/superpowers/specs/2026-12-22-pstack-pilot-design.md`, awaiting approval.
+- Drafted by: coordinator. Decided by: operator (full stack), coordinator (PStack).
