@@ -137,3 +137,9 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Still needs its own confirmation: any bridge, firewall or VM change on the hypervisor, the model credential's terms of use, and whether to keep PStack after Part A.
 - Rejected: changing either spec first.
 - Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-24: the PStack copy is an allowlist, and Superpowers is off as a whole (#368)
+
+- Choice: 25 files ship instead of the whole folder, `arena` is left out, and Superpowers and the GitHub plugin are disabled for this repository during the pilot. Pull requests keep the `publish` skill's layout, where revision 1 had taken PStack's headings.
+- Rejected: editing the whole folder, because a file on disk can be followed even when its skill is off. Switching off single Superpowers skills, which Claude Code does not support for marketplace plugins.
+- Drafted by: coordinator, from an independent review. Decided by: coordinator, within the approved spec. The operator may overturn it.
