@@ -108,3 +108,38 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Rejected: removing `gh pr merge` from the shared fragment, which would relax it for every project.
 - Accepted: Claude Code deny rules match by prefix, so the opt-in allows every `gh pr merge` form that starts with the subcommand, not only `--admin --match-head-commit`.
 - Drafted by: general-purpose lane agent. Decided by: operator (option C, 2026-11-14). The manifest-key shape is a coordinator default the operator may overturn.
+
+## 2026-12-22: sandboxed agents run in a dedicated VM (#236)
+
+- Choice: unattended coding runs move to a dedicated VM on a separate, non-production hypervisor, behind a gateway VM that holds the model credential and controls all network access.
+- Rejected: Docker Sandboxes on the workstation, which the coordinator recommended because its network rules and credential proxy already exist. GitHub Actions or Claude cloud, because no built-in egress limit was found for Actions and Claude cloud skips user-level hooks and agents. WSL2, because Microsoft says it is not a sandbox for untrusted code.
+- Accepted: this project builds and maintains the gateway, image and reset.
+- Spec: `docs/superpowers/specs/2026-12-22-agent-sandbox-design.md`, awaiting approval.
+- Drafted by: coordinator. Decided by: operator (runner choice only).
+
+## 2026-12-22: the reviewer split lands before the first sandbox pull request (#146, #236)
+
+- Choice: #146 stage 1, Part A, which moves the App key out of the process that reads pull request text, lands before any sandboxed agent's pull request is opened.
+- Rejected: accepting the shared process for the sandbox's first version, which the coordinator recommended because the reviewer's model has no tools.
+- Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-22: the sandbox build runs on a full skill stack (#368)
+
+- Choice: a full stack leads the build. PStack, from a pinned and edited local copy, is the coordinator's pick and awaits approval.
+- Rejected: borrowing three PStack texts and installing nothing, which the coordinator recommended because the stacks mostly repeat existing skills.
+- Flips if: the pilot bypasses a safeguard, or the reviewer split shows no benefit.
+- Spec: `docs/superpowers/specs/2026-12-22-pstack-pilot-design.md`, awaiting approval.
+- Drafted by: coordinator. Decided by: operator (full stack), coordinator (PStack).
+
+## 2026-12-23: both 2026-12-22 specs approved (#236, #368)
+
+- Choice: the agent sandbox design and the PStack pilot design are approved. Work starts with preparing PStack, then #146 stage 1 Part A, then the sandbox. The sandbox's credential test may run alongside Part A.
+- Still needs its own confirmation: any bridge, firewall or VM change on the hypervisor, the model credential's terms of use, and whether to keep PStack after Part A.
+- Rejected: changing either spec first.
+- Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-24: the PStack copy is an allowlist, and Superpowers is off as a whole (#368)
+
+- Choice: 25 files ship instead of the whole folder, `arena` is left out, and Superpowers and the GitHub plugin are disabled for this repository during the pilot. Pull requests keep the `publish` skill's layout, where revision 1 had taken PStack's headings.
+- Rejected: editing the whole folder, because a file on disk can be followed even when its skill is off. Switching off single Superpowers skills, which Claude Code does not support for marketplace plugins.
+- Drafted by: coordinator, from an independent review. Decided by: coordinator, within the approved spec. The operator may overturn it.
