@@ -1,6 +1,6 @@
 # PStack pilot: running two builds on a full stack (#368)
 
-**Status:** revision 2. The operator approved revision 1 on 2026-12-23. Revision 2 applies an independent review and a full read of the files, done before anything was installed. On 2026-12-22 the operator chose to run the sandbox build on a full stack rather than borrow three texts from one. PStack as the stack is a coordinator call.
+**Status:** revision 2. The operator approved revision 1 on 2026-12-23. Revision 2 applies an independent review and a full read of the files, done before anything was installed. It was installed for this repository on 2026-12-24. On 2026-12-22 the operator chose to run the sandbox build on a full stack rather than borrow three texts from one. PStack as the stack is a coordinator call.
 
 **Source:** `cursor/plugins` at `d2859bfcc27bfc1c78e53ec5c59d8a6afea225ac`, folder `harness/pstack/claude-code`, version 0.15.51, MIT. Every file that ships was read in full by agents with no shell. They found no hidden text, hooks or servers. The rest of the folder does not ship.
 
@@ -28,13 +28,13 @@ Find out whether PStack makes real builds better here, using it as the lead work
 - **Allowlist.** 25 of the folder's 629 files are copied: the core skill, its worker rules, three playbooks (Feature, Bug fix, Opening a PR), `architect`, `interrogate`, `typescript-best-practices`, twelve principles, one agent, the Claude Code adapter, the manifest and the license. A file left on disk can be followed even when its skill is switched off, so unwanted files are absent rather than disabled. That includes `setup-pstack`, `arena`, every merge or autopilot playbook and every script.
 - **Build script.** It takes each file from the pinned commit, applies the edits, and records a hash for each result. It fails if an edit no longer fits, or if merge, push or missing-file instructions remain.
 - **Location.** The copy sits outside every repository and is registered as a local-folder marketplace at local scope, for this repository only.
-- **Drift check.** Claude Code loads such a plugin straight from its folder, so an edit there goes live at the next session. The hashes are checked at every session start.
+- **Drift check.** Claude Code loads such a plugin straight from its folder, so an edit there goes live at the next session. The hashes are checked at every session start. The check warns the session and the operator. It cannot stop the plugin loading, and an agent that edits the check itself could fake a pass.
 - **Sessions start in the main clone.** On Windows a worktree reads its own local settings, so a session started inside one would not have the same plugins or deny rules.
 - **The operator starts it** by typing `/pstack:poteto-mode`. The model cannot start it, so a session without that command does not count toward the trial.
 
 ## Safeguards checked first
 
-The publish tool's clone and config were missing on the operator's machine, and the main clone's installer predated the deny rules. Both were fixed on 2026-12-24, using a clean clone at `~/.claude-publish/tool` as the installer source. Checked live: `gh pr create` is refused in Bash and PowerShell, `gh pr merge` is refused with a token prefix, and the publish tool refuses a body with an attribution line. A real publish through it has not been run yet.
+The publish tool's clone and config were missing on the operator's machine, and the main clone's installer predated the deny rules. Both were fixed on 2026-12-24, using a clean clone at `~/.claude-publish/tool` as the installer source. Checked live: `gh pr create` is refused in Bash and PowerShell, `gh pr merge` is refused with a token prefix, and the publish tool refuses a body with an attribution line. A test session showed PStack loading from the checked folder, Superpowers and the GitHub plugin absent, and the drift check running. A second connected tool that can start shell processes is denied for the same reason as the GitHub plugin.
 
 ## Where PStack and the existing rules disagree
 
@@ -63,7 +63,7 @@ Superpowers is switched off as a whole plugin in this repository during the pilo
 1. The coordinator takes the next task from the approved plan and follows PStack's Feature playbook.
 2. PStack's `architect` step checks the planned shape against the code. The plan's exact names and tests win unless the plan is shown to be wrong.
 3. A fresh `poteto-agent` in its own worktree writes the code.
-4. `interrogate` runs on Tasks 3, 4, 14, 16, 17 and 18, which handle tokens, the App key or posting. Its agents try to break the change by running code, so they use fakes, hold to their own worktree, and never touch a live account. Findings that cannot be run safely are listed as unproven.
+4. `interrogate` runs on Tasks 3, 4, 14, 16, 17 and 18, which handle tokens, the App key or posting. Its agents try to break the change by running code, so they use fakes, hold to their own worktree, and never touch a live account. Findings that cannot be run safely are listed as unproven and go to the coordinator and the `adversarial-reviewer`.
 5. `task-reviewer` gives the independent verdict on every task, without seeing PStack's findings. The tasks in step 4 also get an `adversarial-reviewer`.
 6. The App reviewer remains the merge gate. Part A edits owned paths, which the publish tool will not merge past, so the operator merges those pull requests.
 
@@ -71,7 +71,7 @@ Task 2 goes first as a smoke test. Task 1 needs a scratch public repository that
 
 ## Is it worth keeping?
 
-Recorded for each task on #368, never in a pull request, where the App reviewer treats such text as steering:
+Recorded for each task in a local log, never in a pull request, where the App reviewer treats such text as steering. The operator decides what goes on #368:
 
 - defects PStack caught before `task-reviewer` or the App reviewer did
 - defects those reviewers still found
