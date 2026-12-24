@@ -1,6 +1,6 @@
 # PStack pilot: running two builds on a full stack (#368)
 
-**Status:** draft, awaiting operator approval. On 2026-12-22 the operator chose to run the sandbox build on a full stack rather than borrow three texts from one. PStack as the stack is a coordinator call.
+**Status:** approved by the operator on 2026-12-23. On 2026-12-22 the operator chose to run the sandbox build on a full stack rather than borrow three texts from one. PStack as the stack is a coordinator call.
 
 **Source:** `cursor/plugins` at `d2859bfcc27bfc1c78e53ec5c59d8a6afea225ac`, folder `harness/pstack/claude-code`, version 0.15.51, MIT. The core workflow, worker rules, Claude Code adapter and main build playbook were read in full. Other files were screened or not read. Nothing has been installed.
 

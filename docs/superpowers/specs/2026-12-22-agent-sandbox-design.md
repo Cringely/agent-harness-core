@@ -1,6 +1,6 @@
 # Agent sandbox: dedicated VM design (#236)
 
-**Status:** revision 2, awaiting operator approval. Revision 2 follows a security review and a builder check. The operator chose the runner (option B, a dedicated VM) on 2026-12-22. Everything marked "coordinator call" is a default the operator may overturn.
+**Status:** revision 2, approved by the operator on 2026-12-23. Revision 2 follows a security review and a builder check. The operator chose the runner (option B, a dedicated VM) on 2026-12-22. Everything marked "coordinator call" is a default the operator may overturn.
 
 **Base:** `b088340`. **Evidence:** vendor documentation, third-party reports and a read-only look at the target host. Nothing here has been built or tested.
 

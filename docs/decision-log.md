@@ -130,3 +130,10 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Flips if: the pilot bypasses a safeguard, or the reviewer split shows no benefit.
 - Spec: `docs/superpowers/specs/2026-12-22-pstack-pilot-design.md`, awaiting approval.
 - Drafted by: coordinator. Decided by: operator (full stack), coordinator (PStack).
+
+## 2026-12-23: both 2026-12-22 specs approved (#236, #368)
+
+- Choice: the agent sandbox design and the PStack pilot design are approved. Work starts with preparing PStack, then #146 stage 1 Part A, then the sandbox. The sandbox's credential test may run alongside Part A.
+- Still needs its own confirmation: any bridge, firewall or VM change on the hypervisor, the model credential's terms of use, and whether to keep PStack after Part A.
+- Rejected: changing either spec first.
+- Drafted by: coordinator. Decided by: operator.
