@@ -1,0 +1,100 @@
+{
+  "capture": "C7",
+  "before_edit": {
+    "never_edited": {
+      "state": "COMMENTED",
+      "body": "control, never edited",
+      "createdAt": "2026-12-25T01:44:26Z",
+      "submittedAt": "2026-12-25T01:44:26Z",
+      "updatedAt": "2026-12-25T01:44:26Z",
+      "lastEditedAt": null,
+      "includesCreatedEdit": false,
+      "userContentEdits": {
+        "totalCount": 0,
+        "nodes": []
+      }
+    },
+    "edited_once": {
+      "state": "COMMENTED",
+      "body": "original body",
+      "createdAt": "2026-12-25T01:44:26Z",
+      "submittedAt": "2026-12-25T01:44:26Z",
+      "updatedAt": "2026-12-25T01:44:26Z",
+      "lastEditedAt": null,
+      "includesCreatedEdit": false,
+      "userContentEdits": {
+        "totalCount": 0,
+        "nodes": []
+      }
+    }
+  },
+  "after_edit": {
+    "never_edited": {
+      "state": "COMMENTED",
+      "body": "control, never edited",
+      "createdAt": "2026-12-25T01:44:26Z",
+      "submittedAt": "2026-12-25T01:44:26Z",
+      "updatedAt": "2026-12-25T01:44:26Z",
+      "lastEditedAt": null,
+      "includesCreatedEdit": false,
+      "userContentEdits": {
+        "totalCount": 0,
+        "nodes": []
+      }
+    },
+    "edited_once": {
+      "state": "COMMENTED",
+      "body": "edited body",
+      "createdAt": "2026-12-25T01:44:26Z",
+      "submittedAt": "2026-12-25T01:44:26Z",
+      "updatedAt": "2026-12-25T01:44:31Z",
+      "lastEditedAt": "2026-12-25T01:44:31Z",
+      "includesCreatedEdit": true,
+      "userContentEdits": {
+        "totalCount": 2,
+        "nodes": [
+          {
+            "createdAt": "2026-12-25T01:44:31Z",
+            "editedAt": "2026-12-25T01:44:31Z",
+            "deletedAt": null,
+            "diff": "edited body"
+          },
+          {
+            "createdAt": "2026-12-25T01:44:31Z",
+            "editedAt": "2026-12-25T01:44:26Z",
+            "deletedAt": null,
+            "diff": "original body"
+          }
+        ]
+      }
+    }
+  },
+  "rest_reviews_after_edit": [
+    {
+      "id": 6502968546,
+      "state": "COMMENTED",
+      "body": "control, never edited",
+      "submitted_at": "2026-12-25T01:44:26Z",
+      "commit_id": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+      "node_id": "fixture-review-node-1",
+      "user": {
+        "login": "fixtureuser",
+        "id": 1002,
+        "type": "User"
+      }
+    },
+    {
+      "id": 6502968637,
+      "state": "COMMENTED",
+      "body": "edited body",
+      "submitted_at": "2026-12-25T01:44:26Z",
+      "commit_id": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+      "node_id": "fixture-review-node-2",
+      "user": {
+        "login": "fixtureuser",
+        "id": 1002,
+        "type": "User"
+      }
+    }
+  ]
+}

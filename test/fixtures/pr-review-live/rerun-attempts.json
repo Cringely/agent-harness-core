@@ -1,0 +1,363 @@
+{
+  "capture": "C4",
+  "run_before": {
+    "id": 51703608323,
+    "name": "ci",
+    "event": "pull_request",
+    "path": ".github/workflows/ci.yml",
+    "head_sha": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+    "head_branch": "c4-rerun",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite_id": 139730632806,
+    "created_at": "2026-12-25T01:41:56Z",
+    "run_started_at": "2026-12-25T01:41:56Z",
+    "updated_at": "2026-12-25T01:42:08Z",
+    "run_attempt": 1,
+    "head_repository": {
+      "id": 2001
+    },
+    "pull_requests": [
+      {
+        "id": 6039195322,
+        "number": 4,
+        "head": {
+          "ref": "c4-rerun",
+          "sha": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+          "repo": {
+            "id": 2001
+          }
+        },
+        "base": {
+          "ref": "main",
+          "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+          "repo": {
+            "id": 2001
+          }
+        }
+      }
+    ]
+  },
+  "run_after": {
+    "id": 51703608323,
+    "name": "ci",
+    "event": "pull_request",
+    "path": ".github/workflows/ci.yml",
+    "head_sha": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+    "head_branch": "c4-rerun",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite_id": 139730632806,
+    "created_at": "2026-12-25T01:41:56Z",
+    "run_started_at": "2026-12-25T01:42:09Z",
+    "updated_at": "2026-12-25T01:42:24Z",
+    "run_attempt": 2,
+    "head_repository": {
+      "id": 2001
+    },
+    "pull_requests": [
+      {
+        "id": 6039195322,
+        "number": 4,
+        "head": {
+          "ref": "c4-rerun",
+          "sha": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+          "repo": {
+            "id": 2001
+          }
+        },
+        "base": {
+          "ref": "main",
+          "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+          "repo": {
+            "id": 2001
+          }
+        }
+      }
+    ]
+  },
+  "jobs_before": {
+    "total_count": 1,
+    "jobs": [
+      {
+        "id": 159830634479,
+        "run_id": 51703608323,
+        "run_attempt": 1,
+        "name": "build",
+        "head_sha": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+        "head_branch": "c4-rerun",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-25T01:41:57Z",
+        "started_at": "2026-12-25T01:42:03Z",
+        "completed_at": "2026-12-25T01:42:07Z",
+        "check_run_url": "https://api.github.com/repos/owner/example/check-runs/159830634479",
+        "html_url": "https://github.com/owner/example/actions/runs/51703608323/job/159830634479",
+        "runner_id": 1000011838,
+        "runner_name": "GitHub Actions 1000011838",
+        "labels": [
+          "ubuntu-latest"
+        ],
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Run echo ok",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7
+          }
+        ]
+      }
+    ]
+  },
+  "jobs_after_filter_all": {
+    "total_count": 2,
+    "jobs": [
+      {
+        "id": 159830634479,
+        "run_id": 51703608323,
+        "run_attempt": 1,
+        "name": "build",
+        "head_sha": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+        "head_branch": "c4-rerun",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-25T01:41:57Z",
+        "started_at": "2026-12-25T01:42:03Z",
+        "completed_at": "2026-12-25T01:42:07Z",
+        "check_run_url": "https://api.github.com/repos/owner/example/check-runs/159830634479",
+        "html_url": "https://github.com/owner/example/actions/runs/51703608323/job/159830634479",
+        "runner_id": 1000011838,
+        "runner_name": "GitHub Actions 1000011838",
+        "labels": [
+          "ubuntu-latest"
+        ],
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Run echo ok",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7
+          }
+        ]
+      },
+      {
+        "id": 159830734802,
+        "run_id": 51703608323,
+        "run_attempt": 2,
+        "name": "build",
+        "head_sha": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+        "head_branch": "c4-rerun",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-25T01:42:11Z",
+        "started_at": "2026-12-25T01:42:18Z",
+        "completed_at": "2026-12-25T01:42:23Z",
+        "check_run_url": "https://api.github.com/repos/owner/example/check-runs/159830734802",
+        "html_url": "https://github.com/owner/example/actions/runs/51703608323/job/159830734802",
+        "runner_id": 1000011839,
+        "runner_name": "GitHub Actions 1000011839",
+        "labels": [
+          "ubuntu-latest"
+        ],
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Run echo ok",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7
+          }
+        ]
+      }
+    ]
+  },
+  "jobs_after_filter_latest": {
+    "total_count": 1,
+    "jobs": [
+      {
+        "id": 159830734802,
+        "run_id": 51703608323,
+        "run_attempt": 2,
+        "name": "build",
+        "head_sha": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+        "head_branch": "c4-rerun",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-25T01:42:11Z",
+        "started_at": "2026-12-25T01:42:18Z",
+        "completed_at": "2026-12-25T01:42:23Z",
+        "check_run_url": "https://api.github.com/repos/owner/example/check-runs/159830734802",
+        "html_url": "https://github.com/owner/example/actions/runs/51703608323/job/159830734802",
+        "runner_id": 1000011839,
+        "runner_name": "GitHub Actions 1000011839",
+        "labels": [
+          "ubuntu-latest"
+        ],
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Run echo ok",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7
+          }
+        ]
+      }
+    ]
+  },
+  "check_runs_after_filter_all": {
+    "total_count": 2,
+    "check_runs": [
+      {
+        "id": 159830734802,
+        "name": "build",
+        "head_sha": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+        "external_id": "e4588079-2b23-5a07-b1df-a22bf1e9458f",
+        "details_url": "https://github.com/owner/example/actions/runs/51703608323/job/159830734802",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T01:42:18Z",
+        "completed_at": "2026-12-25T01:42:23Z",
+        "check_suite": {
+          "id": 139730632806
+        },
+        "app": {
+          "slug": "github-actions"
+        }
+      },
+      {
+        "id": 159830634479,
+        "name": "build",
+        "head_sha": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+        "external_id": "82371bf8-c9a7-57ae-915c-d82a13e422c7",
+        "details_url": "https://github.com/owner/example/actions/runs/51703608323/job/159830634479",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T01:42:03Z",
+        "completed_at": "2026-12-25T01:42:07Z",
+        "check_suite": {
+          "id": 139730632806
+        },
+        "app": {
+          "slug": "github-actions"
+        }
+      }
+    ]
+  },
+  "check_runs_after_default_filter": {
+    "total_count": 1,
+    "check_runs": [
+      {
+        "id": 159830734802,
+        "name": "build",
+        "head_sha": "5b9bbef8f5824e22f6d4df48f93164129d09f3c1",
+        "external_id": "e4588079-2b23-5a07-b1df-a22bf1e9458f",
+        "details_url": "https://github.com/owner/example/actions/runs/51703608323/job/159830734802",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T01:42:18Z",
+        "completed_at": "2026-12-25T01:42:23Z",
+        "check_suite": {
+          "id": 139730632806
+        },
+        "app": {
+          "slug": "github-actions"
+        }
+      }
+    ]
+  }
+}
