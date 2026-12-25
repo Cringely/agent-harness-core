@@ -2,7 +2,7 @@
 
 Recorded 2026-12-25 UTC against a disposable public repository on github.com, created for this purpose. Its `ci.yml` has one job, `build`, and runs when a pull request is opened, reopened or gets new commits, and on pushes to `main`. Each result is one observation of how GitHub behaved that day. GitHub does not promise any of it unless a section links to the docs.
 
-The fixtures are in `test/fixtures/pr-review-live/`. Each one holds a chosen subset of the response fields, under wrapper keys that name the call, so a fixture is not a full response body. The repository is rewritten to `owner/example` with id `2001`, users to a placeholder login and id, and review node ids to placeholders. Some values were computed by the capture scripts: the file counts and error entry in `compare-305.json`, everything under `derived_timelines`, `trees`, `head_current_by_push` and `later_read` in `merge-base-fields.json`, the entries in `enroll-endpoint-status.json`, and the rewrite status in `api-created-check-run-failing-build.json`.
+The fixtures are in `test/fixtures/pr-review-live/`. Each one holds a chosen subset of the response fields, under wrapper keys that name the call, so a fixture is not a full response body. The repository is rewritten to `owner/example` with id `2001`, users to a placeholder login and id, and review node ids to placeholders. That keeps names out of the fixtures. It does not hide the disposable repository, because the commit and run ids are real. Some values were computed by the capture scripts: the file counts and error entry in `compare-305.json`, everything under `derived_timelines`, `trees`, `head_current_by_push` and `later_read` in `merge-base-fields.json`, the entries in `enroll-endpoint-status.json`, and the rewrite status in `api-created-check-run-failing-build.json`.
 
 **Decisions**
 
@@ -21,6 +21,8 @@ The fixtures are in `test/fixtures/pr-review-live/`. Each one holds a chosen sub
 - The forged check run has the same name, app (`github-actions`) and `check_suite.id` as the real one.
 - The bound run's jobs listing then contained it as a second job, with the bound run's `run_id`, `run_attempt` and `head_sha`, and a `check_run_url` naming the forged check run. The listing had one job before the forgery and two after it.
 - The forged job had no runner (`runner_id` and `runner_name` null), an empty `steps` array and empty `labels`. The real one had a runner, five steps and a label. The two also differ in `html_url`, `details_url` and `external_id`.
+- The commit's check-runs listing returned both entries with `filter=all` and with the default filter. The default keeps only the newest attempt of a re-run job (C4), and it did not drop the forged duplicate.
+- `run_after_forgery` in the first fixture was read several minutes after the forgery, once the base branch had moved, so its `pull_requests` base differs from the earlier snapshots.
 - Changing the real check run was refused with 403. GitHub [announced that restriction](https://github.blog/changelog/2025-02-12-notice-of-upcoming-deprecations-and-breaking-changes-for-github-actions/#changes-to-check-run-status-modification) in February 2025.
 - The failed run's own conclusion stayed `failure`, and its real job stayed listed as failed beside the forged success.
 
@@ -135,4 +137,4 @@ The fixtures are in `test/fixtures/pr-review-live/`. Each one holds a chosen sub
 - The operator's own login got 200 from both enrollment endpoints, so the 403s come from the token. Those bodies are in the fixture.
 - The runs listing answered 200 although the token does not hold `actions`. The repository is public, so this does not show that a private one would.
 
-**Settles:** the enroll profile. Task 25 needs `administration: read` and `secrets: read`. Whether adding them is enough was not tested, because the App does not hold them.
+**Settles:** which permissions the two endpoints ask an App for, `administration: read` and `secrets: read`. The choice to give them to the App, and not run enrollment under the operator's login, is the operator's ruling recorded in Task 25. Whether adding them is enough was not tested, because the App does not hold them.
