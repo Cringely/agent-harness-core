@@ -733,7 +733,9 @@ ruleset, "CI required", which has no bypass list. That ruleset requires the `bun
 Pester jobs on Windows and on Linux to pass (the same set `CORE_POLICY` reads),
 blocks a merge on a CodeQL error-level alert or a security alert at high severity or higher, and
 forbids force-pushing to or deleting `master`. It holds for every merge, the operator's included,
-so a CI outage blocks every merge until the operator edits the ruleset. The bypass is policy, not
+so a CI outage blocks every merge until the operator edits the ruleset. The bypass works only on a
+pull request, so a direct push to `master` is refused for every writer, administrators included (an
+administrator's push was tried and refused on 2026-12-25). An administrator can still edit the rulesets themselves. The bypass is policy, not
 enforcement. Any agent shell that can mint the operator's token can run `gh pr merge --admin` and
 skip the review rule, and no ruleset stops that. What the code-owner rule does is stop the App's
 approval from merging an enforcement path on its own. A push after approval dismisses it, and the
