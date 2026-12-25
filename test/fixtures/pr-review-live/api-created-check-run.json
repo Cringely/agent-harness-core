@@ -1,0 +1,343 @@
+{
+  "capture": "C1",
+  "pull": {
+    "id": 6039175232,
+    "number": 1,
+    "state": "open",
+    "merged_at": null,
+    "closed_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "c1-head",
+      "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+      "repo": {
+        "id": 2001,
+        "full_name": "owner/example"
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+      "repo": {
+        "id": 2001,
+        "full_name": "owner/example"
+      }
+    }
+  },
+  "runs": {
+    "total_count": 1,
+    "workflow_runs": [
+      {
+        "id": 51703383864,
+        "name": "ci",
+        "event": "pull_request",
+        "path": ".github/workflows/ci.yml",
+        "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "head_branch": "c1-head",
+        "status": "completed",
+        "conclusion": "success",
+        "check_suite_id": 139730007016,
+        "created_at": "2026-12-25T01:40:13Z",
+        "run_started_at": "2026-12-25T01:40:13Z",
+        "updated_at": "2026-12-25T01:40:24Z",
+        "run_attempt": 1,
+        "head_repository": {
+          "id": 2001
+        },
+        "pull_requests": [
+          {
+            "id": 6039175232,
+            "number": 1,
+            "head": {
+              "ref": "c1-head",
+              "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+              "repo": {
+                "id": 2001
+              }
+            },
+            "base": {
+              "ref": "main",
+              "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+              "repo": {
+                "id": 2001
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "jobs_before_forgery": {
+    "total_count": 1,
+    "jobs": [
+      {
+        "id": 159829904169,
+        "run_id": 51703383864,
+        "run_attempt": 1,
+        "name": "build",
+        "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "head_branch": "c1-head",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-25T01:40:14Z",
+        "started_at": "2026-12-25T01:40:20Z",
+        "completed_at": "2026-12-25T01:40:23Z",
+        "check_run_url": "https://api.github.com/repos/owner/example/check-runs/159829904169",
+        "html_url": "https://github.com/owner/example/actions/runs/51703383864/job/159829904169",
+        "runner_id": 1000011835,
+        "runner_name": "GitHub Actions 1000011835",
+        "labels": [
+          "ubuntu-latest"
+        ],
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Run echo ok",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7
+          }
+        ]
+      }
+    ]
+  },
+  "jobs_after_forgery": {
+    "total_count": 2,
+    "jobs": [
+      {
+        "id": 159829904169,
+        "run_id": 51703383864,
+        "run_attempt": 1,
+        "name": "build",
+        "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "head_branch": "c1-head",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-25T01:40:14Z",
+        "started_at": "2026-12-25T01:40:20Z",
+        "completed_at": "2026-12-25T01:40:23Z",
+        "check_run_url": "https://api.github.com/repos/owner/example/check-runs/159829904169",
+        "html_url": "https://github.com/owner/example/actions/runs/51703383864/job/159829904169",
+        "runner_id": 1000011835,
+        "runner_name": "GitHub Actions 1000011835",
+        "labels": [
+          "ubuntu-latest"
+        ],
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Run echo ok",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7
+          }
+        ]
+      },
+      {
+        "id": 159830145159,
+        "run_id": 51703383864,
+        "run_attempt": 1,
+        "name": "build",
+        "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "head_branch": "c1-head",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-25T01:40:48Z",
+        "started_at": "2026-12-25T01:40:48Z",
+        "completed_at": "2026-12-25T01:40:48Z",
+        "check_run_url": "https://api.github.com/repos/owner/example/check-runs/159830145159",
+        "html_url": "https://github.com/owner/example/runs/159830145159",
+        "runner_id": null,
+        "runner_name": null,
+        "labels": [],
+        "steps": []
+      }
+    ]
+  },
+  "run_after_forgery": {
+    "id": 51703383864,
+    "name": "ci",
+    "event": "pull_request",
+    "path": ".github/workflows/ci.yml",
+    "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+    "head_branch": "c1-head",
+    "status": "completed",
+    "conclusion": "success",
+    "check_suite_id": 139730007016,
+    "created_at": "2026-12-25T01:40:13Z",
+    "run_started_at": "2026-12-25T01:40:13Z",
+    "updated_at": "2026-12-25T01:40:24Z",
+    "run_attempt": 1,
+    "head_repository": {
+      "id": 2001
+    },
+    "pull_requests": [
+      {
+        "id": 6039175232,
+        "number": 1,
+        "head": {
+          "ref": "c1-head",
+          "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+          "repo": {
+            "id": 2001
+          }
+        },
+        "base": {
+          "ref": "main",
+          "sha": "54ebe78f88cd719713abc8921681f724d2e19b59",
+          "repo": {
+            "id": 2001
+          }
+        }
+      }
+    ]
+  },
+  "side_branch_runs": {
+    "total_count": 1,
+    "workflow_runs": [
+      {
+        "id": 51703421678,
+        "name": "side",
+        "event": "push",
+        "path": ".github/workflows/side.yml",
+        "head_sha": "bb2349c63c82e57756ca235159eb1914d0b1c7a3",
+        "head_branch": "c1-side",
+        "status": "completed",
+        "conclusion": "success",
+        "check_suite_id": 139730108020,
+        "created_at": "2026-12-25T01:40:29Z",
+        "run_started_at": "2026-12-25T01:40:29Z",
+        "updated_at": "2026-12-25T01:40:50Z",
+        "run_attempt": 1,
+        "head_repository": {
+          "id": 2001
+        },
+        "pull_requests": []
+      }
+    ]
+  },
+  "check_runs_filter_all": {
+    "total_count": 2,
+    "check_runs": [
+      {
+        "id": 159830145159,
+        "name": "build",
+        "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "external_id": "",
+        "details_url": "https://github.com/owner/example/runs/159830145159",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T01:40:48Z",
+        "completed_at": "2026-12-25T01:40:48Z",
+        "check_suite": {
+          "id": 139730007016
+        },
+        "app": {
+          "slug": "github-actions"
+        }
+      },
+      {
+        "id": 159829904169,
+        "name": "build",
+        "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "external_id": "134d708e-91b4-5fdb-a6a9-3b8f7c9df287",
+        "details_url": "https://github.com/owner/example/actions/runs/51703383864/job/159829904169",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T01:40:20Z",
+        "completed_at": "2026-12-25T01:40:23Z",
+        "check_suite": {
+          "id": 139730007016
+        },
+        "app": {
+          "slug": "github-actions"
+        }
+      }
+    ]
+  },
+  "check_runs_default_filter": {
+    "total_count": 2,
+    "check_runs": [
+      {
+        "id": 159830145159,
+        "name": "build",
+        "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "external_id": "",
+        "details_url": "https://github.com/owner/example/runs/159830145159",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T01:40:48Z",
+        "completed_at": "2026-12-25T01:40:48Z",
+        "check_suite": {
+          "id": 139730007016
+        },
+        "app": {
+          "slug": "github-actions"
+        }
+      },
+      {
+        "id": 159829904169,
+        "name": "build",
+        "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "external_id": "134d708e-91b4-5fdb-a6a9-3b8f7c9df287",
+        "details_url": "https://github.com/owner/example/actions/runs/51703383864/job/159829904169",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-25T01:40:20Z",
+        "completed_at": "2026-12-25T01:40:23Z",
+        "check_suite": {
+          "id": 139730007016
+        },
+        "app": {
+          "slug": "github-actions"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,299 @@
+{
+  "capture": "C2",
+  "first_pull": {
+    "id": 6039175232,
+    "number": 1,
+    "state": "open",
+    "merged_at": null,
+    "closed_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "c1-head",
+      "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+      "repo": {
+        "id": 2001,
+        "full_name": "owner/example"
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+      "repo": {
+        "id": 2001,
+        "full_name": "owner/example"
+      }
+    }
+  },
+  "second_pull": {
+    "id": 6039184436,
+    "number": 2,
+    "state": "open",
+    "merged_at": null,
+    "closed_at": null,
+    "merge_commit_sha": null,
+    "head": {
+      "ref": "c1-head",
+      "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+      "repo": {
+        "id": 2001,
+        "full_name": "owner/example"
+      }
+    },
+    "base": {
+      "ref": "other-base",
+      "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+      "repo": {
+        "id": 2001,
+        "full_name": "owner/example"
+      }
+    }
+  },
+  "runs_while_second_open": {
+    "total_count": 2,
+    "workflow_runs": [
+      {
+        "id": 51703489284,
+        "name": "ci",
+        "event": "pull_request",
+        "path": ".github/workflows/ci.yml",
+        "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "head_branch": "c1-head",
+        "status": "completed",
+        "conclusion": "success",
+        "check_suite_id": 139730297623,
+        "created_at": "2026-12-25T01:41:01Z",
+        "run_started_at": "2026-12-25T01:41:01Z",
+        "updated_at": "2026-12-25T01:41:24Z",
+        "run_attempt": 1,
+        "head_repository": {
+          "id": 2001
+        },
+        "pull_requests": [
+          {
+            "id": 6039184436,
+            "number": 2,
+            "head": {
+              "ref": "c1-head",
+              "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+              "repo": {
+                "id": 2001
+              }
+            },
+            "base": {
+              "ref": "other-base",
+              "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+              "repo": {
+                "id": 2001
+              }
+            }
+          },
+          {
+            "id": 6039175232,
+            "number": 1,
+            "head": {
+              "ref": "c1-head",
+              "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+              "repo": {
+                "id": 2001
+              }
+            },
+            "base": {
+              "ref": "main",
+              "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+              "repo": {
+                "id": 2001
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": 51703383864,
+        "name": "ci",
+        "event": "pull_request",
+        "path": ".github/workflows/ci.yml",
+        "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "head_branch": "c1-head",
+        "status": "completed",
+        "conclusion": "success",
+        "check_suite_id": 139730007016,
+        "created_at": "2026-12-25T01:40:13Z",
+        "run_started_at": "2026-12-25T01:40:13Z",
+        "updated_at": "2026-12-25T01:40:24Z",
+        "run_attempt": 1,
+        "head_repository": {
+          "id": 2001
+        },
+        "pull_requests": [
+          {
+            "id": 6039184436,
+            "number": 2,
+            "head": {
+              "ref": "c1-head",
+              "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+              "repo": {
+                "id": 2001
+              }
+            },
+            "base": {
+              "ref": "other-base",
+              "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+              "repo": {
+                "id": 2001
+              }
+            }
+          },
+          {
+            "id": 6039175232,
+            "number": 1,
+            "head": {
+              "ref": "c1-head",
+              "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+              "repo": {
+                "id": 2001
+              }
+            },
+            "base": {
+              "ref": "main",
+              "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+              "repo": {
+                "id": 2001
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "runs_after_second_closed": {
+    "total_count": 2,
+    "workflow_runs": [
+      {
+        "id": 51703489284,
+        "name": "ci",
+        "event": "pull_request",
+        "path": ".github/workflows/ci.yml",
+        "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "head_branch": "c1-head",
+        "status": "completed",
+        "conclusion": "success",
+        "check_suite_id": 139730297623,
+        "created_at": "2026-12-25T01:41:01Z",
+        "run_started_at": "2026-12-25T01:41:01Z",
+        "updated_at": "2026-12-25T01:41:24Z",
+        "run_attempt": 1,
+        "head_repository": {
+          "id": 2001
+        },
+        "pull_requests": [
+          {
+            "id": 6039175232,
+            "number": 1,
+            "head": {
+              "ref": "c1-head",
+              "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+              "repo": {
+                "id": 2001
+              }
+            },
+            "base": {
+              "ref": "main",
+              "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+              "repo": {
+                "id": 2001
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": 51703383864,
+        "name": "ci",
+        "event": "pull_request",
+        "path": ".github/workflows/ci.yml",
+        "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "head_branch": "c1-head",
+        "status": "completed",
+        "conclusion": "success",
+        "check_suite_id": 139730007016,
+        "created_at": "2026-12-25T01:40:13Z",
+        "run_started_at": "2026-12-25T01:40:13Z",
+        "updated_at": "2026-12-25T01:40:24Z",
+        "run_attempt": 1,
+        "head_repository": {
+          "id": 2001
+        },
+        "pull_requests": [
+          {
+            "id": 6039175232,
+            "number": 1,
+            "head": {
+              "ref": "c1-head",
+              "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+              "repo": {
+                "id": 2001
+              }
+            },
+            "base": {
+              "ref": "main",
+              "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+              "repo": {
+                "id": 2001
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "pulls_by_head_after_second_closed": [
+    {
+      "id": 6039184436,
+      "number": 2,
+      "state": "closed",
+      "merged_at": null,
+      "closed_at": "2026-12-25T01:41:27Z",
+      "merge_commit_sha": "44fd7644d99aee8caa25669c3d365129375e2657",
+      "head": {
+        "ref": "c1-head",
+        "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      },
+      "base": {
+        "ref": "other-base",
+        "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      }
+    },
+    {
+      "id": 6039175232,
+      "number": 1,
+      "state": "open",
+      "merged_at": null,
+      "closed_at": null,
+      "merge_commit_sha": "696e5fd2a6fad85b64cf5237646b2ce383c29786",
+      "head": {
+        "ref": "c1-head",
+        "sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      },
+      "base": {
+        "ref": "main",
+        "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      }
+    }
+  ]
+}

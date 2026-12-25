@@ -1,0 +1,1114 @@
+{
+  "capture": "C6",
+  "pull_responses": {
+    "merge_commit": {
+      "id": 6039208299,
+      "number": 6,
+      "state": "closed",
+      "merged": true,
+      "merged_at": "2026-12-25T01:43:19Z",
+      "merge_commit_sha": "9dba93f1e8573ded6ce109ef527f10a99afd718d",
+      "head": {
+        "ref": "c6-merge",
+        "sha": "405d2fde30839a6284bbe5826519cff1a3097576",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      },
+      "base": {
+        "ref": "main",
+        "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      }
+    },
+    "squash": {
+      "id": 6039218204,
+      "number": 7,
+      "state": "closed",
+      "merged": true,
+      "merged_at": "2026-12-25T01:44:04Z",
+      "merge_commit_sha": "54ebe78f88cd719713abc8921681f724d2e19b59",
+      "head": {
+        "ref": "c6-squash",
+        "sha": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      },
+      "base": {
+        "ref": "main",
+        "sha": "749b84a231316e6b8070a1a8cc55ce406cf7e455",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      }
+    },
+    "head_updated_from_base": {
+      "id": 6039235615,
+      "number": 8,
+      "state": "closed",
+      "merged": true,
+      "merged_at": "2026-12-25T01:45:31Z",
+      "merge_commit_sha": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c",
+      "head": {
+        "ref": "c6-updated",
+        "sha": "c50080d8fd7b72bb073773b39cf76ed245135263",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      },
+      "base": {
+        "ref": "main",
+        "sha": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      }
+    },
+    "opened_from_stale_branch": {
+      "id": 6039320901,
+      "number": 9,
+      "state": "closed",
+      "merged": true,
+      "merged_at": "2026-12-25T01:52:16Z",
+      "merge_commit_sha": "f12ca6221dbf9d96059e0fa37283257397b082ff",
+      "head": {
+        "ref": "c6-stale",
+        "sha": "d692d62345d44b5b568008cb95e7095f38e19040",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      },
+      "base": {
+        "ref": "main",
+        "sha": "e0f2d3a8167e57732efc85401b5f83674503d1ff",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      }
+    },
+    "ordinary_push_after_base_moved": {
+      "id": 6039323839,
+      "number": 10,
+      "state": "closed",
+      "merged": true,
+      "merged_at": "2026-12-25T01:52:52Z",
+      "merge_commit_sha": "bf8f1006253ac21502c1746d5269f61734dffeb1",
+      "head": {
+        "ref": "c6-push",
+        "sha": "43e8bac790b41e7289f501aa128ad8adfcdba088",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      },
+      "base": {
+        "ref": "main",
+        "sha": "f12ca6221dbf9d96059e0fa37283257397b082ff",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      }
+    }
+  },
+  "trees": {
+    "merge_commit": {
+      "pr": 6,
+      "merge": {
+        "sha": "9dba93f1e8573ded6ce109ef527f10a99afd718d",
+        "commits_endpoint_tree": "3664d3ec1c7ab3df4227c1cacc99eec5c772d9ae",
+        "git_commits_endpoint_tree": "3664d3ec1c7ab3df4227c1cacc99eec5c772d9ae",
+        "parents": [
+          "effa436364c82b88e7d49dcbbc8cccc737f56680",
+          "405d2fde30839a6284bbe5826519cff1a3097576"
+        ]
+      },
+      "head": {
+        "sha": "405d2fde30839a6284bbe5826519cff1a3097576",
+        "commits_endpoint_tree": "93a68554a0185b73109a6588e6bf478ec0bbba54",
+        "git_commits_endpoint_tree": "93a68554a0185b73109a6588e6bf478ec0bbba54",
+        "parents": [
+          "9145342e398c0a10e49ba4a813832b9c6aacf49d"
+        ]
+      }
+    },
+    "squash": {
+      "pr": 7,
+      "merge": {
+        "sha": "54ebe78f88cd719713abc8921681f724d2e19b59",
+        "commits_endpoint_tree": "5460f6f18c32e8238f900f4f66df911ef9557226",
+        "git_commits_endpoint_tree": "5460f6f18c32e8238f900f4f66df911ef9557226",
+        "parents": [
+          "2894cad0341708fa59f0556a2ed4c85577866ec5"
+        ]
+      },
+      "head": {
+        "sha": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+        "commits_endpoint_tree": "8cd838526361af50cf17f49c5d7d955ed8bb3699",
+        "git_commits_endpoint_tree": "8cd838526361af50cf17f49c5d7d955ed8bb3699",
+        "parents": [
+          "749b84a231316e6b8070a1a8cc55ce406cf7e455"
+        ]
+      }
+    },
+    "head_updated_from_base": {
+      "pr": 8,
+      "merge": {
+        "sha": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c",
+        "commits_endpoint_tree": "44ead34483df859cd249d08396ce162fb42f8954",
+        "git_commits_endpoint_tree": "44ead34483df859cd249d08396ce162fb42f8954",
+        "parents": [
+          "0018d9cb31e2d706623a71294f6c7c15e6cb3e34",
+          "c50080d8fd7b72bb073773b39cf76ed245135263"
+        ]
+      },
+      "head": {
+        "sha": "c50080d8fd7b72bb073773b39cf76ed245135263",
+        "commits_endpoint_tree": "44ead34483df859cd249d08396ce162fb42f8954",
+        "git_commits_endpoint_tree": "44ead34483df859cd249d08396ce162fb42f8954",
+        "parents": [
+          "8679197fcfb08ef8c043750cc1566455fc6e7460",
+          "0018d9cb31e2d706623a71294f6c7c15e6cb3e34"
+        ]
+      }
+    },
+    "opened_from_stale_branch": {
+      "pr": 9,
+      "merge": {
+        "sha": "f12ca6221dbf9d96059e0fa37283257397b082ff",
+        "commits_endpoint_tree": "9fb9bd29d1606691a6f1b41f87e261967a02f3ac",
+        "git_commits_endpoint_tree": "9fb9bd29d1606691a6f1b41f87e261967a02f3ac",
+        "parents": [
+          "e0f2d3a8167e57732efc85401b5f83674503d1ff",
+          "d692d62345d44b5b568008cb95e7095f38e19040"
+        ]
+      },
+      "head": {
+        "sha": "d692d62345d44b5b568008cb95e7095f38e19040",
+        "commits_endpoint_tree": "8e800b311d721ed1e3b2ed7d8c4c619cf4989d50",
+        "git_commits_endpoint_tree": "8e800b311d721ed1e3b2ed7d8c4c619cf4989d50",
+        "parents": [
+          "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c"
+        ]
+      }
+    },
+    "ordinary_push_after_base_moved": {
+      "pr": 10,
+      "merge": {
+        "sha": "bf8f1006253ac21502c1746d5269f61734dffeb1",
+        "commits_endpoint_tree": "6eead1f6bab1f7a7ac239054e361aecdfb3b8171",
+        "git_commits_endpoint_tree": "6eead1f6bab1f7a7ac239054e361aecdfb3b8171",
+        "parents": [
+          "e7b84e5e4332e8ee501c0d605fa42fbf30a33f46",
+          "43e8bac790b41e7289f501aa128ad8adfcdba088"
+        ]
+      },
+      "head": {
+        "sha": "43e8bac790b41e7289f501aa128ad8adfcdba088",
+        "commits_endpoint_tree": "681d9cd55b191b1646febbe31df6d82957e0c7dc",
+        "git_commits_endpoint_tree": "681d9cd55b191b1646febbe31df6d82957e0c7dc",
+        "parents": [
+          "cad1ca7e88ccf305705791a0147d7ebe36c2c68c"
+        ]
+      }
+    }
+  },
+  "derived_timelines": {
+    "merge_commit": {
+      "pr": 6,
+      "base_tip_when_opened": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+      "base_tip_just_before_merge": "effa436364c82b88e7d49dcbbc8cccc737f56680",
+      "merge_commit_parents": [
+        "effa436364c82b88e7d49dcbbc8cccc737f56680",
+        "405d2fde30839a6284bbe5826519cff1a3097576"
+      ],
+      "merge_tree": "3664d3ec1c7ab3df4227c1cacc99eec5c772d9ae",
+      "head_sha": "405d2fde30839a6284bbe5826519cff1a3097576",
+      "snapshots": [
+        {
+          "at": "opened",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": null,
+            "head_sha": "405d2fde30839a6284bbe5826519cff1a3097576",
+            "base_ref": "main",
+            "base_sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d"
+          },
+          "graphql": {
+            "baseRefOid": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+            "headRefOid": "405d2fde30839a6284bbe5826519cff1a3097576",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "9145342e398c0a10e49ba4a813832b9c6aacf49d"
+        },
+        {
+          "at": "base advanced, before merge",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "20f2dcad2cc243a005ee9387e0e63c246950bd64",
+            "head_sha": "405d2fde30839a6284bbe5826519cff1a3097576",
+            "base_ref": "main",
+            "base_sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d"
+          },
+          "graphql": {
+            "baseRefOid": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+            "headRefOid": "405d2fde30839a6284bbe5826519cff1a3097576",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "effa436364c82b88e7d49dcbbc8cccc737f56680"
+        },
+        {
+          "at": "mergeable, before merge",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "20f2dcad2cc243a005ee9387e0e63c246950bd64",
+            "head_sha": "405d2fde30839a6284bbe5826519cff1a3097576",
+            "base_ref": "main",
+            "base_sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d"
+          },
+          "graphql": {
+            "baseRefOid": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+            "headRefOid": "405d2fde30839a6284bbe5826519cff1a3097576",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "effa436364c82b88e7d49dcbbc8cccc737f56680"
+        },
+        {
+          "at": "after merge",
+          "rest": {
+            "merged": true,
+            "merge_commit_sha": "9dba93f1e8573ded6ce109ef527f10a99afd718d",
+            "head_sha": "405d2fde30839a6284bbe5826519cff1a3097576",
+            "base_ref": "main",
+            "base_sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d"
+          },
+          "graphql": {
+            "baseRefOid": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+            "headRefOid": "405d2fde30839a6284bbe5826519cff1a3097576",
+            "baseRefName": "main",
+            "merged": true,
+            "mergedAt": "2026-12-25T01:43:19Z",
+            "mergeCommit": {
+              "oid": "9dba93f1e8573ded6ce109ef527f10a99afd718d",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "effa436364c82b88e7d49dcbbc8cccc737f56680"
+                  },
+                  {
+                    "oid": "405d2fde30839a6284bbe5826519cff1a3097576"
+                  }
+                ]
+              }
+            }
+          },
+          "main_tip": "9dba93f1e8573ded6ce109ef527f10a99afd718d"
+        },
+        {
+          "at": "base advanced again after merge",
+          "rest": {
+            "merged": true,
+            "merge_commit_sha": "9dba93f1e8573ded6ce109ef527f10a99afd718d",
+            "head_sha": "405d2fde30839a6284bbe5826519cff1a3097576",
+            "base_ref": "main",
+            "base_sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d"
+          },
+          "graphql": {
+            "baseRefOid": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+            "headRefOid": "405d2fde30839a6284bbe5826519cff1a3097576",
+            "baseRefName": "main",
+            "merged": true,
+            "mergedAt": "2026-12-25T01:43:19Z",
+            "mergeCommit": {
+              "oid": "9dba93f1e8573ded6ce109ef527f10a99afd718d",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "effa436364c82b88e7d49dcbbc8cccc737f56680"
+                  },
+                  {
+                    "oid": "405d2fde30839a6284bbe5826519cff1a3097576"
+                  }
+                ]
+              }
+            }
+          },
+          "main_tip": "749b84a231316e6b8070a1a8cc55ce406cf7e455"
+        }
+      ]
+    },
+    "squash": {
+      "pr": 7,
+      "base_tip_when_opened": "749b84a231316e6b8070a1a8cc55ce406cf7e455",
+      "base_tip_just_before_merge": "2894cad0341708fa59f0556a2ed4c85577866ec5",
+      "merge_commit_parents": [
+        "2894cad0341708fa59f0556a2ed4c85577866ec5"
+      ],
+      "merge_tree": "5460f6f18c32e8238f900f4f66df911ef9557226",
+      "head_sha": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+      "snapshots": [
+        {
+          "at": "opened",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": null,
+            "head_sha": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+            "base_ref": "main",
+            "base_sha": "749b84a231316e6b8070a1a8cc55ce406cf7e455"
+          },
+          "graphql": {
+            "baseRefOid": "749b84a231316e6b8070a1a8cc55ce406cf7e455",
+            "headRefOid": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "749b84a231316e6b8070a1a8cc55ce406cf7e455"
+        },
+        {
+          "at": "base advanced, before merge",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "bc8fff0abc19c9726fd870ba155b29cb0f14377a",
+            "head_sha": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+            "base_ref": "main",
+            "base_sha": "749b84a231316e6b8070a1a8cc55ce406cf7e455"
+          },
+          "graphql": {
+            "baseRefOid": "749b84a231316e6b8070a1a8cc55ce406cf7e455",
+            "headRefOid": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "2894cad0341708fa59f0556a2ed4c85577866ec5"
+        },
+        {
+          "at": "mergeable, before merge",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "bc8fff0abc19c9726fd870ba155b29cb0f14377a",
+            "head_sha": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+            "base_ref": "main",
+            "base_sha": "749b84a231316e6b8070a1a8cc55ce406cf7e455"
+          },
+          "graphql": {
+            "baseRefOid": "749b84a231316e6b8070a1a8cc55ce406cf7e455",
+            "headRefOid": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "2894cad0341708fa59f0556a2ed4c85577866ec5"
+        },
+        {
+          "at": "after merge",
+          "rest": {
+            "merged": true,
+            "merge_commit_sha": "54ebe78f88cd719713abc8921681f724d2e19b59",
+            "head_sha": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+            "base_ref": "main",
+            "base_sha": "749b84a231316e6b8070a1a8cc55ce406cf7e455"
+          },
+          "graphql": {
+            "baseRefOid": "749b84a231316e6b8070a1a8cc55ce406cf7e455",
+            "headRefOid": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+            "baseRefName": "main",
+            "merged": true,
+            "mergedAt": "2026-12-25T01:44:04Z",
+            "mergeCommit": {
+              "oid": "54ebe78f88cd719713abc8921681f724d2e19b59",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "2894cad0341708fa59f0556a2ed4c85577866ec5"
+                  }
+                ]
+              }
+            }
+          },
+          "main_tip": "54ebe78f88cd719713abc8921681f724d2e19b59"
+        },
+        {
+          "at": "base advanced again after merge",
+          "rest": {
+            "merged": true,
+            "merge_commit_sha": "54ebe78f88cd719713abc8921681f724d2e19b59",
+            "head_sha": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+            "base_ref": "main",
+            "base_sha": "749b84a231316e6b8070a1a8cc55ce406cf7e455"
+          },
+          "graphql": {
+            "baseRefOid": "749b84a231316e6b8070a1a8cc55ce406cf7e455",
+            "headRefOid": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+            "baseRefName": "main",
+            "merged": true,
+            "mergedAt": "2026-12-25T01:44:04Z",
+            "mergeCommit": {
+              "oid": "54ebe78f88cd719713abc8921681f724d2e19b59",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "2894cad0341708fa59f0556a2ed4c85577866ec5"
+                  }
+                ]
+              }
+            }
+          },
+          "main_tip": "01583701badad60aa8f81f1aba51139587ad77c0"
+        }
+      ]
+    },
+    "head_updated_from_base": {
+      "pr": 8,
+      "base_tip_when_opened": "54ebe78f88cd719713abc8921681f724d2e19b59",
+      "base_tip_just_before_merge": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34",
+      "merge_commit_parents": [
+        "0018d9cb31e2d706623a71294f6c7c15e6cb3e34",
+        "c50080d8fd7b72bb073773b39cf76ed245135263"
+      ],
+      "head_sha": "c50080d8fd7b72bb073773b39cf76ed245135263",
+      "snapshots": [
+        {
+          "at": "opened",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": null,
+            "head_sha": "8679197fcfb08ef8c043750cc1566455fc6e7460",
+            "base_ref": "main",
+            "base_sha": "54ebe78f88cd719713abc8921681f724d2e19b59"
+          },
+          "graphql": {
+            "baseRefOid": "54ebe78f88cd719713abc8921681f724d2e19b59",
+            "headRefOid": "8679197fcfb08ef8c043750cc1566455fc6e7460",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "54ebe78f88cd719713abc8921681f724d2e19b59"
+        },
+        {
+          "at": "base advanced",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "70678b183d6dad7910d82befb8f33eaa8e8c2bac",
+            "head_sha": "8679197fcfb08ef8c043750cc1566455fc6e7460",
+            "base_ref": "main",
+            "base_sha": "54ebe78f88cd719713abc8921681f724d2e19b59"
+          },
+          "graphql": {
+            "baseRefOid": "54ebe78f88cd719713abc8921681f724d2e19b59",
+            "headRefOid": "8679197fcfb08ef8c043750cc1566455fc6e7460",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34"
+        },
+        {
+          "at": "head updated from base",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "1ecc6ddd417febd2f381813c9b535334c66db08d",
+            "head_sha": "c50080d8fd7b72bb073773b39cf76ed245135263",
+            "base_ref": "main",
+            "base_sha": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34"
+          },
+          "graphql": {
+            "baseRefOid": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34",
+            "headRefOid": "c50080d8fd7b72bb073773b39cf76ed245135263",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34"
+        },
+        {
+          "at": "after merge",
+          "rest": {
+            "merged": true,
+            "merge_commit_sha": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c",
+            "head_sha": "c50080d8fd7b72bb073773b39cf76ed245135263",
+            "base_ref": "main",
+            "base_sha": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34"
+          },
+          "graphql": {
+            "baseRefOid": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34",
+            "headRefOid": "c50080d8fd7b72bb073773b39cf76ed245135263",
+            "baseRefName": "main",
+            "merged": true,
+            "mergedAt": "2026-12-25T01:45:31Z",
+            "mergeCommit": {
+              "oid": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34"
+                  },
+                  {
+                    "oid": "c50080d8fd7b72bb073773b39cf76ed245135263"
+                  }
+                ]
+              }
+            }
+          },
+          "main_tip": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c"
+        }
+      ]
+    },
+    "opened_from_stale_branch": {
+      "pr": 9,
+      "head_forked_from": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c",
+      "base_tip_when_opened": "e0f2d3a8167e57732efc85401b5f83674503d1ff",
+      "base_tip_just_before_merge": "e0f2d3a8167e57732efc85401b5f83674503d1ff",
+      "merge_commit_parents": [
+        "e0f2d3a8167e57732efc85401b5f83674503d1ff",
+        "d692d62345d44b5b568008cb95e7095f38e19040"
+      ],
+      "head_sha": "d692d62345d44b5b568008cb95e7095f38e19040",
+      "snapshots": [
+        {
+          "at": "opened",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": null,
+            "head_sha": "d692d62345d44b5b568008cb95e7095f38e19040",
+            "base_ref": "main",
+            "base_sha": "e0f2d3a8167e57732efc85401b5f83674503d1ff"
+          },
+          "graphql": {
+            "baseRefOid": "e0f2d3a8167e57732efc85401b5f83674503d1ff",
+            "headRefOid": "d692d62345d44b5b568008cb95e7095f38e19040",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "e0f2d3a8167e57732efc85401b5f83674503d1ff"
+        },
+        {
+          "at": "mergeable, before merge",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "d6c679f88bec3b7e094eb46b3d846a1ef9da3e7d",
+            "head_sha": "d692d62345d44b5b568008cb95e7095f38e19040",
+            "base_ref": "main",
+            "base_sha": "e0f2d3a8167e57732efc85401b5f83674503d1ff"
+          },
+          "graphql": {
+            "baseRefOid": "e0f2d3a8167e57732efc85401b5f83674503d1ff",
+            "headRefOid": "d692d62345d44b5b568008cb95e7095f38e19040",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "e0f2d3a8167e57732efc85401b5f83674503d1ff"
+        },
+        {
+          "at": "after merge",
+          "rest": {
+            "merged": true,
+            "merge_commit_sha": "f12ca6221dbf9d96059e0fa37283257397b082ff",
+            "head_sha": "d692d62345d44b5b568008cb95e7095f38e19040",
+            "base_ref": "main",
+            "base_sha": "e0f2d3a8167e57732efc85401b5f83674503d1ff"
+          },
+          "graphql": {
+            "baseRefOid": "e0f2d3a8167e57732efc85401b5f83674503d1ff",
+            "headRefOid": "d692d62345d44b5b568008cb95e7095f38e19040",
+            "baseRefName": "main",
+            "merged": true,
+            "mergedAt": "2026-12-25T01:52:16Z",
+            "mergeCommit": {
+              "oid": "f12ca6221dbf9d96059e0fa37283257397b082ff",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "e0f2d3a8167e57732efc85401b5f83674503d1ff"
+                  },
+                  {
+                    "oid": "d692d62345d44b5b568008cb95e7095f38e19040"
+                  }
+                ]
+              }
+            }
+          },
+          "main_tip": "f12ca6221dbf9d96059e0fa37283257397b082ff"
+        }
+      ]
+    },
+    "ordinary_push_after_base_moved": {
+      "pr": 10,
+      "head_forked_from": "f12ca6221dbf9d96059e0fa37283257397b082ff",
+      "base_tip_when_opened": "f12ca6221dbf9d96059e0fa37283257397b082ff",
+      "base_tip_just_before_merge": "e7b84e5e4332e8ee501c0d605fa42fbf30a33f46",
+      "merge_commit_parents": [
+        "e7b84e5e4332e8ee501c0d605fa42fbf30a33f46",
+        "43e8bac790b41e7289f501aa128ad8adfcdba088"
+      ],
+      "head_sha": "43e8bac790b41e7289f501aa128ad8adfcdba088",
+      "snapshots": [
+        {
+          "at": "opened",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": null,
+            "head_sha": "cad1ca7e88ccf305705791a0147d7ebe36c2c68c",
+            "base_ref": "main",
+            "base_sha": "f12ca6221dbf9d96059e0fa37283257397b082ff"
+          },
+          "graphql": {
+            "baseRefOid": "f12ca6221dbf9d96059e0fa37283257397b082ff",
+            "headRefOid": "cad1ca7e88ccf305705791a0147d7ebe36c2c68c",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "f12ca6221dbf9d96059e0fa37283257397b082ff"
+        },
+        {
+          "at": "base advanced",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "bc4fc2aaa3710dc690f8959882ac93f0b669bf75",
+            "head_sha": "cad1ca7e88ccf305705791a0147d7ebe36c2c68c",
+            "base_ref": "main",
+            "base_sha": "f12ca6221dbf9d96059e0fa37283257397b082ff"
+          },
+          "graphql": {
+            "baseRefOid": "f12ca6221dbf9d96059e0fa37283257397b082ff",
+            "headRefOid": "cad1ca7e88ccf305705791a0147d7ebe36c2c68c",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "e7b84e5e4332e8ee501c0d605fa42fbf30a33f46"
+        },
+        {
+          "at": "ordinary push to head",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "8399632e706c7d089ac5a3da2e3588bb16465cd4",
+            "head_sha": "43e8bac790b41e7289f501aa128ad8adfcdba088",
+            "base_ref": "main",
+            "base_sha": "f12ca6221dbf9d96059e0fa37283257397b082ff"
+          },
+          "graphql": {
+            "baseRefOid": "f12ca6221dbf9d96059e0fa37283257397b082ff",
+            "headRefOid": "43e8bac790b41e7289f501aa128ad8adfcdba088",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "e7b84e5e4332e8ee501c0d605fa42fbf30a33f46"
+        },
+        {
+          "at": "mergeable, before merge",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "8399632e706c7d089ac5a3da2e3588bb16465cd4",
+            "head_sha": "43e8bac790b41e7289f501aa128ad8adfcdba088",
+            "base_ref": "main",
+            "base_sha": "f12ca6221dbf9d96059e0fa37283257397b082ff"
+          },
+          "graphql": {
+            "baseRefOid": "f12ca6221dbf9d96059e0fa37283257397b082ff",
+            "headRefOid": "43e8bac790b41e7289f501aa128ad8adfcdba088",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "e7b84e5e4332e8ee501c0d605fa42fbf30a33f46"
+        },
+        {
+          "at": "after merge",
+          "rest": {
+            "merged": true,
+            "merge_commit_sha": "bf8f1006253ac21502c1746d5269f61734dffeb1",
+            "head_sha": "43e8bac790b41e7289f501aa128ad8adfcdba088",
+            "base_ref": "main",
+            "base_sha": "f12ca6221dbf9d96059e0fa37283257397b082ff"
+          },
+          "graphql": {
+            "baseRefOid": "f12ca6221dbf9d96059e0fa37283257397b082ff",
+            "headRefOid": "43e8bac790b41e7289f501aa128ad8adfcdba088",
+            "baseRefName": "main",
+            "merged": true,
+            "mergedAt": "2026-12-25T01:52:52Z",
+            "mergeCommit": {
+              "oid": "bf8f1006253ac21502c1746d5269f61734dffeb1",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "e7b84e5e4332e8ee501c0d605fa42fbf30a33f46"
+                  },
+                  {
+                    "oid": "43e8bac790b41e7289f501aa128ad8adfcdba088"
+                  }
+                ]
+              }
+            }
+          },
+          "main_tip": "bf8f1006253ac21502c1746d5269f61734dffeb1"
+        }
+      ]
+    }
+  },
+  "head_current_by_push": {
+    "merge": {
+      "pr": 12,
+      "snapshots": [
+        {
+          "at": "opened",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": null,
+            "head_sha": "e8baf860b23308961d41a38b7bdeb4e753e98ea7",
+            "base_ref": "main",
+            "base_sha": "bf8f1006253ac21502c1746d5269f61734dffeb1"
+          },
+          "graphql": {
+            "baseRefOid": "bf8f1006253ac21502c1746d5269f61734dffeb1",
+            "headRefOid": "e8baf860b23308961d41a38b7bdeb4e753e98ea7",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "bf8f1006253ac21502c1746d5269f61734dffeb1"
+        },
+        {
+          "at": "base advanced",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "d0294ed88510e9b4883a282acbf1ee23ecc6aa67",
+            "head_sha": "e8baf860b23308961d41a38b7bdeb4e753e98ea7",
+            "base_ref": "main",
+            "base_sha": "bf8f1006253ac21502c1746d5269f61734dffeb1"
+          },
+          "graphql": {
+            "baseRefOid": "bf8f1006253ac21502c1746d5269f61734dffeb1",
+            "headRefOid": "e8baf860b23308961d41a38b7bdeb4e753e98ea7",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "d3b41abc4c1ed06e26834a674d1f906c5910e424"
+        },
+        {
+          "at": "head brought current by push",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "2a6e059c46c2ccce777b444f765f048420434341",
+            "head_sha": "1d54ab2989eae3fae7c5001a660bacb9513b4773",
+            "base_ref": "main",
+            "base_sha": "d3b41abc4c1ed06e26834a674d1f906c5910e424"
+          },
+          "graphql": {
+            "baseRefOid": "d3b41abc4c1ed06e26834a674d1f906c5910e424",
+            "headRefOid": "1d54ab2989eae3fae7c5001a660bacb9513b4773",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "d3b41abc4c1ed06e26834a674d1f906c5910e424"
+        }
+      ]
+    },
+    "rebase": {
+      "pr": 13,
+      "snapshots": [
+        {
+          "at": "opened",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": null,
+            "head_sha": "71985c781362f038e5d87eaaafe67fd207d594ea",
+            "base_ref": "main",
+            "base_sha": "bf8f1006253ac21502c1746d5269f61734dffeb1"
+          },
+          "graphql": {
+            "baseRefOid": "bf8f1006253ac21502c1746d5269f61734dffeb1",
+            "headRefOid": "71985c781362f038e5d87eaaafe67fd207d594ea",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "bf8f1006253ac21502c1746d5269f61734dffeb1"
+        },
+        {
+          "at": "base advanced",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "c1e86135ff18b07b9b141d4ff065a0e708a1e0a4",
+            "head_sha": "71985c781362f038e5d87eaaafe67fd207d594ea",
+            "base_ref": "main",
+            "base_sha": "bf8f1006253ac21502c1746d5269f61734dffeb1"
+          },
+          "graphql": {
+            "baseRefOid": "bf8f1006253ac21502c1746d5269f61734dffeb1",
+            "headRefOid": "71985c781362f038e5d87eaaafe67fd207d594ea",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "d3b41abc4c1ed06e26834a674d1f906c5910e424"
+        },
+        {
+          "at": "head brought current by push",
+          "rest": {
+            "merged": false,
+            "merge_commit_sha": "eb70dc829041a8b4b80be42523f5903f92d6d519",
+            "head_sha": "12582d6832b34a7f94976d6bd88539a06a702279",
+            "base_ref": "main",
+            "base_sha": "d3b41abc4c1ed06e26834a674d1f906c5910e424"
+          },
+          "graphql": {
+            "baseRefOid": "d3b41abc4c1ed06e26834a674d1f906c5910e424",
+            "headRefOid": "12582d6832b34a7f94976d6bd88539a06a702279",
+            "baseRefName": "main",
+            "merged": false,
+            "mergedAt": null,
+            "mergeCommit": null
+          },
+          "main_tip": "d3b41abc4c1ed06e26834a674d1f906c5910e424"
+        }
+      ]
+    }
+  },
+  "later_read": {
+    "read_at": "2026-12-25T01:51:58Z",
+    "snapshots": [
+      {
+        "pr": 1,
+        "at": "later read",
+        "rest": {
+          "merged": false,
+          "merge_commit_sha": "696e5fd2a6fad85b64cf5237646b2ce383c29786",
+          "head_sha": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+          "base_ref": "main",
+          "base_sha": "54ebe78f88cd719713abc8921681f724d2e19b59"
+        },
+        "graphql": {
+          "baseRefOid": "54ebe78f88cd719713abc8921681f724d2e19b59",
+          "headRefOid": "f347f01e86e646b68b79e2cb861f07b24ffdd1c9",
+          "baseRefName": "main",
+          "merged": false,
+          "mergedAt": null,
+          "mergeCommit": null
+        },
+        "main_tip": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c"
+      },
+      {
+        "pr": 6,
+        "at": "later read",
+        "rest": {
+          "merged": true,
+          "merge_commit_sha": "9dba93f1e8573ded6ce109ef527f10a99afd718d",
+          "head_sha": "405d2fde30839a6284bbe5826519cff1a3097576",
+          "base_ref": "main",
+          "base_sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d"
+        },
+        "graphql": {
+          "baseRefOid": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+          "headRefOid": "405d2fde30839a6284bbe5826519cff1a3097576",
+          "baseRefName": "main",
+          "merged": true,
+          "mergedAt": "2026-12-25T01:43:19Z",
+          "mergeCommit": {
+            "oid": "9dba93f1e8573ded6ce109ef527f10a99afd718d",
+            "parents": {
+              "nodes": [
+                {
+                  "oid": "effa436364c82b88e7d49dcbbc8cccc737f56680"
+                },
+                {
+                  "oid": "405d2fde30839a6284bbe5826519cff1a3097576"
+                }
+              ]
+            }
+          }
+        },
+        "main_tip": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c"
+      },
+      {
+        "pr": 7,
+        "at": "later read",
+        "rest": {
+          "merged": true,
+          "merge_commit_sha": "54ebe78f88cd719713abc8921681f724d2e19b59",
+          "head_sha": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+          "base_ref": "main",
+          "base_sha": "749b84a231316e6b8070a1a8cc55ce406cf7e455"
+        },
+        "graphql": {
+          "baseRefOid": "749b84a231316e6b8070a1a8cc55ce406cf7e455",
+          "headRefOid": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+          "baseRefName": "main",
+          "merged": true,
+          "mergedAt": "2026-12-25T01:44:04Z",
+          "mergeCommit": {
+            "oid": "54ebe78f88cd719713abc8921681f724d2e19b59",
+            "parents": {
+              "nodes": [
+                {
+                  "oid": "2894cad0341708fa59f0556a2ed4c85577866ec5"
+                }
+              ]
+            }
+          }
+        },
+        "main_tip": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c"
+      },
+      {
+        "pr": 8,
+        "at": "later read",
+        "rest": {
+          "merged": true,
+          "merge_commit_sha": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c",
+          "head_sha": "c50080d8fd7b72bb073773b39cf76ed245135263",
+          "base_ref": "main",
+          "base_sha": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34"
+        },
+        "graphql": {
+          "baseRefOid": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34",
+          "headRefOid": "c50080d8fd7b72bb073773b39cf76ed245135263",
+          "baseRefName": "main",
+          "merged": true,
+          "mergedAt": "2026-12-25T01:45:31Z",
+          "mergeCommit": {
+            "oid": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c",
+            "parents": {
+              "nodes": [
+                {
+                  "oid": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34"
+                },
+                {
+                  "oid": "c50080d8fd7b72bb073773b39cf76ed245135263"
+                }
+              ]
+            }
+          }
+        },
+        "main_tip": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c"
+      }
+    ]
+  },
+  "git_commit_responses": {
+    "merge": {
+      "sha": "b1710c007c3f83edb17eb1b6d8f0f76e2499ce8c",
+      "tree": {
+        "sha": "44ead34483df859cd249d08396ce162fb42f8954"
+      },
+      "parents": [
+        {
+          "sha": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34"
+        },
+        {
+          "sha": "c50080d8fd7b72bb073773b39cf76ed245135263"
+        }
+      ]
+    },
+    "head": {
+      "sha": "c50080d8fd7b72bb073773b39cf76ed245135263",
+      "tree": {
+        "sha": "44ead34483df859cd249d08396ce162fb42f8954"
+      },
+      "parents": [
+        {
+          "sha": "8679197fcfb08ef8c043750cc1566455fc6e7460"
+        },
+        {
+          "sha": "0018d9cb31e2d706623a71294f6c7c15e6cb3e34"
+        }
+      ]
+    }
+  },
+  "pulls_for_merge_commit": [
+    {
+      "id": 6039208299,
+      "number": 6,
+      "state": "closed",
+      "merged_at": "2026-12-25T01:43:19Z",
+      "closed_at": "2026-12-25T01:43:19Z",
+      "merge_commit_sha": "9dba93f1e8573ded6ce109ef527f10a99afd718d",
+      "head": {
+        "ref": "c6-merge",
+        "sha": "405d2fde30839a6284bbe5826519cff1a3097576",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      },
+      "base": {
+        "ref": "main",
+        "sha": "9145342e398c0a10e49ba4a813832b9c6aacf49d",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      }
+    }
+  ],
+  "pulls_for_squash_commit": [
+    {
+      "id": 6039218204,
+      "number": 7,
+      "state": "closed",
+      "merged_at": "2026-12-25T01:44:04Z",
+      "closed_at": "2026-12-25T01:44:04Z",
+      "merge_commit_sha": "54ebe78f88cd719713abc8921681f724d2e19b59",
+      "head": {
+        "ref": "c6-squash",
+        "sha": "55aa629b6cd727d002ea2f3ef0d427e06892093a",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      },
+      "base": {
+        "ref": "main",
+        "sha": "749b84a231316e6b8070a1a8cc55ce406cf7e455",
+        "repo": {
+          "id": 2001,
+          "full_name": "owner/example"
+        }
+      }
+    }
+  ]
+}

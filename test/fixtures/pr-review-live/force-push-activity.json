@@ -1,0 +1,19 @@
+{
+  "capture": "C7",
+  "force_push_before": [],
+  "force_push_after": [
+    {
+      "id": 56523738408,
+      "before": "01583701badad60aa8f81f1aba51139587ad77c0",
+      "after": "54ebe78f88cd719713abc8921681f724d2e19b59",
+      "ref": "refs/heads/main",
+      "timestamp": "2026-12-25T01:44:37Z",
+      "activity_type": "force_push",
+      "actor": {
+        "login": "fixtureuser",
+        "id": 1002,
+        "type": "User"
+      }
+    }
+  ]
+}
