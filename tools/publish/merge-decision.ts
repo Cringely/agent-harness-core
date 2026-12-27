@@ -1,17 +1,25 @@
-// The merge decision for review-merge (#274), as a pure function of the reviewer's structured
+// The merge decision for review-merge (#274, #373), as a pure function of the reviewer's structured
 // output and the pull request's state read back after the review. No model prose is parsed: the
 // inputs are the --json fields tools/pr-review/cli.ts prints (status, event, reviewerOk, headSha,
 // severities, posted, verification) and GitHub's own enums.
 //
-// Two ways to merge, both on the App's APPROVE of the reviewed head, and nothing else:
-//   - its verification passed and the merge state is CLEAN: a plain merge.
-//   - its verification passed but the merge is BLOCKED: the administrator bypass, only when
-//     --allow-admin was passed and the code-owner review the operator cannot give is shown to be
-//     the only requirement left unmet. BLOCKED alone does not show that: the bypass skips every rule
-//     in the default ruleset, and GitHub reports no list of which ones are unmet. So the bypass
-//     needs all of these, read rather than inferred:
-//       - a changed file code-owned under .github/CODEOWNERS read at the base commit (the pull
-//         request could edit its own copy)
+// Three ways to merge, all on the App's APPROVE of the reviewed head with its verification passed,
+// and nothing else:
+//   - the merge state is CLEAN and no changed file is code-owned: a plain merge.
+//   - the merge state is CLEAN and a changed file is code-owned: a merge without the administrator
+//     bypass, only when --allow-admin was passed, for a merge the operator ordered. CLEAN does not
+//     show that nothing is owned: GitHub reported it for pull requests on an owned path with only the
+//     App's approval. So ownership is read on every run, from CODEOWNERS at the base commit (the pull
+//     request could edit its own copy), and a rename counts under its old path and its new one. When
+//     ownership cannot be established, a CLEAN merge refuses with or without --allow-admin. A base
+//     with no CODEOWNERS owns nothing.
+//   - the merge state is BLOCKED: the administrator bypass, only when --allow-admin was passed and
+//     the code-owner review the operator cannot give is shown to be the only requirement left unmet.
+//     BLOCKED alone does not show that: the bypass skips every rule in the default ruleset, and
+//     GitHub reports no list of which ones are unmet. So the bypass needs all of these, read rather
+//     than inferred:
+//       - a changed file code-owned under CODEOWNERS at the base commit, by its current path. An old
+//         name does not count here, because it could only make the bypass easier to get
 //       - the App's approval of this head as the latest submitted review, and no reviewer whose
 //         latest approval, dismissal or request for changes is a request for changes
 //       - every active rule on the base branch shown met by data the tool reads, except the
@@ -19,7 +27,7 @@
 //         classic branch protection. bypassRuleBlocker and protectionRules below say which rules
 //         they can check. Any other rule, parameter or shape refuses, since it might be unmet
 //     Anything that cannot be read refuses, and the merge is left to the operator.
-// Both also require the review to have been posted, the reviewer to have run, no finding at or
+// All three also require the review to have been posted, the reviewer to have run, no finding at or
 // above the severity floor, every check to have succeeded, and the head to be the one reviewed. A
 // severity this file does not know counts as at or above the floor.
 //
@@ -31,7 +39,7 @@
 import { BELOW_FLOOR_SEVERITIES } from "../pr-review/types";
 import { isOwned, parseCodeowners } from "./codeowners";
 import { PublishError } from "./errors";
-import type { CheckEntry } from "./gh";
+import type { ChangedFile, CheckEntry } from "./gh";
 
 export interface ReviewResult {
   status: string;
@@ -71,8 +79,15 @@ export interface CheckRunEntry {
   appId: number | null;
 }
 
-// What review-merge reads for the bypass. codeowners is the base commit's .github/CODEOWNERS, or
-// null when the base has none. A read that failed or came back incomplete is readable: false.
+// What review-merge reads on every run to tell whether the change touches a code-owned path.
+// codeowners is the base commit's CODEOWNERS, or null when the base has none. A read that failed or
+// came back incomplete is readable: false.
+export type OwnershipEvidence =
+  | { readable: false; reason: string }
+  | { readable: true; codeowners: string | null; changedFiles: ChangedFile[] };
+
+// What review-merge reads for the bypass, with changedFiles as current paths only. A read that failed
+// or came back incomplete is readable: false.
 export type BypassEvidence =
   | { readable: false; reason: string }
   | {
@@ -86,7 +101,9 @@ export type BypassEvidence =
       checkRuns: CheckRunEntry[];
     };
 
-export type MergeDecision = { action: "merge"; admin: boolean } | { action: "refuse"; reason: string };
+// admin is gh's --admin. ownedPath marks a CLEAN merge of a code-owned path, which --allow-admin let
+// through without it.
+export type MergeDecision = { action: "merge"; admin: boolean; ownedPath?: true } | { action: "refuse"; reason: string };
 
 const BELOW_FLOOR: ReadonlySet<string> = new Set(BELOW_FLOOR_SEVERITIES);
 
@@ -149,6 +166,8 @@ export function checksSummary(checks: readonly CheckEntry[]): { ok: boolean; tot
 }
 
 const OPERATOR = "The operator merges it by hand, with a bypass-rationale comment";
+
+const ORDERED_ONLY = "--allow-admin is only for a merge the operator ordered, so report this to the operator";
 
 // Each reviewer's latest review that states an opinion: not a comment, and not a pending review,
 // which GitHub has not submitted. Neither clears an earlier request for changes.
@@ -310,15 +329,26 @@ function bypassRuleBlocker(
   return codeOwnerRequired ? null : "no rule on the base branch requires a code-owner review, so the block is something else";
 }
 
+const badCodeownersLine = (line: number) => `CODEOWNERS at the base commit has a line this tool does not accept (line ${line})`;
+
+// Whether the change touches a code-owned path, or the reason that cannot be told.
+function touchesOwnedPath(ownership: OwnershipEvidence): boolean | string {
+  if (!ownership.readable) return ownership.reason;
+  if (ownership.codeowners === null) return false;
+  const parsed = parseCodeowners(ownership.codeowners);
+  if (!parsed.ok) return badCodeownersLine(parsed.line);
+  return ownership.changedFiles.some((file) => isOwned(parsed.rules, file.path) || (file.previousPath !== null && isOwned(parsed.rules, file.previousPath)));
+}
+
 // Why the bypass may not be taken, or null when the block is the code-owner review alone. Reasons
 // name line numbers and rule types, never a path or CODEOWNERS text, which the pull request's
 // author chose.
 function bypassBlocker(bypass: BypassEvidence | null, review: ReviewResult, head: string, checks: readonly CheckEntry[], method: string): string | null {
   if (!bypass) return "the code-owner block could not be established";
   if (!bypass.readable) return `the code-owner block could not be established: ${bypass.reason}`;
-  if (bypass.codeowners === null) return "the base commit has no .github/CODEOWNERS, so the block is not a code-owner review";
+  if (bypass.codeowners === null) return "the base commit has no CODEOWNERS, so the block is not a code-owner review";
   const parsed = parseCodeowners(bypass.codeowners);
-  if (!parsed.ok) return `.github/CODEOWNERS at the base commit has a line this tool does not accept (line ${parsed.line})`;
+  if (!parsed.ok) return badCodeownersLine(parsed.line);
   if (!bypass.changedFiles.some((file) => isOwned(parsed.rules, file))) {
     return "no changed file is code-owned at the base commit, so the block is something other than the code-owner review";
   }
@@ -347,6 +377,7 @@ export function decideMerge(input: {
   checks: readonly CheckEntry[];
   mergeState: string;
   allowAdmin: boolean;
+  ownership: OwnershipEvidence;
   // Read only when --allow-admin was passed. Null otherwise.
   bypass: BypassEvidence | null;
   // The merge method review-merge will use, which the base branch's review rule must allow.
@@ -367,10 +398,16 @@ export function decideMerge(input: {
   const state = enumText(input.mergeState);
   if (review.event === "APPROVE" && atFloor === 0) {
     if (review.verification.state !== "passed") return refuse("the App approved, but its verification did not pass");
-    if (input.mergeState === "CLEAN") return { action: "merge", admin: false };
+    if (input.mergeState === "CLEAN") {
+      const owned = touchesOwnedPath(input.ownership);
+      if (typeof owned === "string") return refuse(`whether the change touches an owned path could not be established: ${owned}. ${OPERATOR}`);
+      if (!owned) return { action: "merge", admin: false };
+      if (!input.allowAdmin) return refuse(`the change touches an owned path, which the App's approval alone does not merge. ${ORDERED_ONLY}`);
+      return { action: "merge", admin: false, ownedPath: true };
+    }
     if (input.mergeState === "BLOCKED") {
       if (!input.allowAdmin) {
-        return refuse("the App approved but the merge is blocked, as on an owned path. Rerun with --allow-admin to use the administrator bypass");
+        return refuse(`the App approved but the merge is blocked, as it can be on an owned path. ${ORDERED_ONLY}`);
       }
       const blocker = bypassBlocker(input.bypass, review, input.reviewedHead, input.checks, input.method);
       return blocker === null ? { action: "merge", admin: true } : refuse(`${blocker}. ${OPERATOR}`);

@@ -1,10 +1,10 @@
-// Tests for tools/publish/merge-decision.ts (#274): every way the merge decision refuses, and the
-// only two ways it merges, both on the App's APPROVE.
+// Tests for tools/publish/merge-decision.ts (#274, #373): every way the merge decision refuses, and
+// the only three ways it merges, all on the App's APPROVE.
 
 import { describe, expect, test } from "bun:test";
 import { PublishError } from "../tools/publish/errors";
 import type { CheckEntry } from "../tools/publish/gh";
-import { atFloorCount, checksSummary, decideMerge, parseReviewOutput, type BranchRule, type BypassEvidence, type CheckRunEntry, type ReviewEntry, type ReviewResult } from "../tools/publish/merge-decision";
+import { atFloorCount, checksSummary, decideMerge, parseReviewOutput, type BranchRule, type BypassEvidence, type CheckRunEntry, type OwnershipEvidence, type ReviewEntry, type ReviewResult } from "../tools/publish/merge-decision";
 import { CORE_POLICY } from "../tools/pr-review/repo-policy";
 import type { CheckRun } from "../tools/pr-review/types";
 import { computeVerification } from "../tools/pr-review/verdict";
@@ -62,7 +62,12 @@ const OWNED: BypassEvidence = {
   protection: null,
   checkRuns: [{ name: "bun test", status: "COMPLETED", conclusion: "SUCCESS", appId: 1 }],
 };
-const base = { review: APPROVED, reviewedHead: HEAD, currentHead: HEAD, checks: GREEN, mergeState: "CLEAN", allowAdmin: false, bypass: null, method: "merge" };
+// What review-merge reads on every run: CODEOWNERS at the base and the changed files.
+const ownership = (...changedFiles: { path: string; previousPath: string | null }[]): OwnershipEvidence => ({ readable: true, codeowners: "# owned\n/tools/ @owner\n", changedFiles });
+const file = (path: string, previousPath: string | null = null) => ({ path, previousPath });
+const NOTHING_OWNED = ownership(file("README.md"));
+const TOUCHES_OWNED = ownership(file("README.md"), file("tools/x.ts"));
+const base = { review: APPROVED, reviewedHead: HEAD, currentHead: HEAD, checks: GREEN, mergeState: "CLEAN", allowAdmin: false, ownership: NOTHING_OWNED, bypass: null, method: "merge" };
 type Input = Parameters<typeof decideMerge>[0];
 const decide = (overrides: Partial<Input>) => decideMerge({ ...base, ...overrides });
 
@@ -79,6 +84,62 @@ describe("decideMerge(): merges", () => {
     const bypass = { ...OWNED, reviews: [...OWNED.reviews, { id: 8, state: "PENDING", commitId: HEAD, author: "app", authorCanPush: true }] };
     expect(decide({ mergeState: "BLOCKED", allowAdmin: true, bypass })).toEqual({ action: "merge", admin: true });
   });
+});
+
+// GitHub reported CLEAN for pull requests that touch a code-owned path (#373), so the merge state
+// says nothing about ownership and decideMerge checks it itself.
+describe("decideMerge(): a CLEAN merge that touches a code-owned path", () => {
+  const refusedFor = (evidence: OwnershipEvidence, allowAdmin: boolean) => {
+    const decision = decide({ ownership: evidence, allowAdmin });
+    expect(decision.action).toBe("refuse");
+    return decision.action === "refuse" ? decision.reason : "";
+  };
+
+  test("refuses without --allow-admin, saying the flag is only for a merge the operator ordered", () => {
+    const reason = refusedFor(TOUCHES_OWNED, false);
+    expect(reason).toContain("owned path");
+    expect(reason).toContain("--allow-admin is only for a merge the operator ordered");
+    expect(reason).not.toMatch(/rerun/i);
+  });
+
+  test("merges with --allow-admin, without the administrator bypass, and says the path is owned", () => {
+    expect(decide({ ownership: TOUCHES_OWNED, allowAdmin: true })).toEqual({ action: "merge", admin: false, ownedPath: true });
+  });
+
+  test("does not need the bypass-only evidence, readable or not", () => {
+    const bypass: BypassEvidence = { readable: false, reason: "gh failed while reading the branch's rules" };
+    expect(decide({ ownership: TOUCHES_OWNED, allowAdmin: true, bypass })).toEqual({ action: "merge", admin: false, ownedPath: true });
+    expect(decide({ allowAdmin: true, bypass })).toEqual({ action: "merge", admin: false });
+  });
+
+  test("merges plainly with --allow-admin when nothing is owned", () => {
+    expect(decide({ allowAdmin: true })).toEqual({ action: "merge", admin: false });
+  });
+
+  test("counts a rename under its old path and its new one", () => {
+    expect(refusedFor(ownership(file("docs/x.ts", "tools/x.ts")), false)).toContain("owned path");
+    expect(refusedFor(ownership(file("tools/x.ts", "docs/x.ts")), false)).toContain("owned path");
+    expect(decide({ ownership: ownership(file("docs/b.ts", "docs/a.ts")) })).toEqual({ action: "merge", admin: false });
+  });
+
+  test("merges plainly when the base has no CODEOWNERS, which owns nothing", () => {
+    expect(decide({ ownership: { readable: true, codeowners: null, changedFiles: [file("tools/x.ts")] } })).toEqual({ action: "merge", admin: false });
+  });
+
+  for (const allowAdmin of [false, true]) {
+    test(`refuses when ownership could not be read, ${allowAdmin ? "with" : "without"} --allow-admin, leaving it to the operator`, () => {
+      const reason = refusedFor({ readable: false, reason: "the changed-file list could not be read whole" }, allowAdmin);
+      expect(reason).toContain("changed-file list could not be read whole");
+      expect(reason).toContain("operator merges it by hand");
+    });
+
+    test(`refuses on a CODEOWNERS line this tool cannot read, ${allowAdmin ? "with" : "without"} --allow-admin, naming the line and not its text`, () => {
+      const reason = refusedFor({ readable: true, codeowners: "/tools/ @owner\n*.secret-pattern @owner\n", changedFiles: [file("README.md")] }, allowAdmin);
+      expect(reason).toContain("line 2");
+      expect(reason).toContain("operator merges it by hand");
+      expect(reason).not.toContain("secret-pattern");
+    });
+  }
 });
 
 // A COMMENT never merges, whatever its verification reasons. Base policy (CONTRIBUTING.md) allows
@@ -177,7 +238,9 @@ describe("decideMerge(): refuses", () => {
   });
 
   test("APPROVE on a blocked merge without --allow-admin", () => {
-    expect(refused({ mergeState: "BLOCKED" })).toContain("--allow-admin");
+    const reason = refused({ mergeState: "BLOCKED" });
+    expect(reason).toContain("--allow-admin is only for a merge the operator ordered");
+    expect(reason).not.toMatch(/rerun/i);
   });
 
   test("APPROVE on a merge state other than CLEAN or BLOCKED", () => {
@@ -242,7 +305,7 @@ describe("decideMerge(): refuses the bypass when the block is not shown to be th
   });
 
   test("the base has no CODEOWNERS", () => {
-    expect(bypassRefused({ ...OWNED, codeowners: null })).toContain("no .github/CODEOWNERS");
+    expect(bypassRefused({ ...OWNED, codeowners: null })).toContain("no CODEOWNERS");
   });
 
   test("a CODEOWNERS line this tool cannot read, naming the line and not its text", () => {

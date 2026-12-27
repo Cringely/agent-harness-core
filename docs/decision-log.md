@@ -174,3 +174,10 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Accepted: an agent holding the operator's login can still bypass the review rule on a pull request, or edit the ruleset.
 - Rejected: removing the bypass, because the operator is the only code owner and cannot approve their own pull requests, so changes to owned paths could not merge.
 - Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-27: review-merge checks protected paths itself on every merge (#373)
+
+- Choice: `review-merge` reads CODEOWNERS and the changed files on every merge, and refuses a change to a protected path unless `--allow-admin` was passed. It also refuses when it cannot tell whether a path is protected.
+- Rejected: relying on GitHub's merge state, because it reported `CLEAN` on such pull requests.
+- Rejected: refusing every such merge even with `--allow-admin`, because the operator's order would then have no tool route.
+- Drafted by: coordinator. Decided by: operator.

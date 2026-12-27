@@ -120,19 +120,48 @@ describe("prChangedFiles()", () => {
   const files = (count: string, listing: string) =>
     new FakeRunner([TOKEN, on(["gh", "api", `repos/${REPO}/pulls/7`, "--jq", ".changed_files"], { stdout: count }), on(["gh", "api", "--paginate"], { stdout: listing })]);
 
-  test("returns every path when the count reconciles", () => {
-    const runner = files("2\n", `${JSON.stringify("a.md")}\n${JSON.stringify("tools/x.ts")}\n`);
-    expect(gh(runner).prChangedFiles(REPO, 7)).toEqual(["a.md", "tools/x.ts"]);
-    expect(runner.calls[2]!.argv).toEqual(["gh", "api", "--paginate", `repos/${REPO}/pulls/7/files?per_page=100`, "--jq", ".[].filename | @json"]);
+  const entry = (path: unknown, status: unknown = "modified", previous: unknown = null) => `${JSON.stringify({ path, status, previous })}\n`;
+
+  test("returns every file when the count reconciles", () => {
+    const runner = files("2\n", entry("a.md") + entry("tools/x.ts", "added"));
+    expect(gh(runner).prChangedFiles(REPO, 7)).toEqual([
+      { path: "a.md", previousPath: null },
+      { path: "tools/x.ts", previousPath: null },
+    ]);
+    expect(runner.calls[2]!.argv).toEqual([
+      "gh",
+      "api",
+      "--paginate",
+      `repos/${REPO}/pulls/7/files?per_page=100`,
+      "--jq",
+      ".[] | {path: .filename, status, previous: .previous_filename} | @json",
+    ]);
+  });
+
+  test("counts a rename once and returns both its paths", () => {
+    expect(gh(files("1\n", entry("docs/x.ts", "renamed", "tools/x.ts"))).prChangedFiles(REPO, 7)).toEqual([{ path: "docs/x.ts", previousPath: "tools/x.ts" }]);
+    expect(() => gh(files("2\n", entry("docs/x.ts", "renamed", "tools/x.ts"))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+  });
+
+  test("refuses a rename without its old path, which could be an owned one", () => {
+    expect(() => gh(files("1\n", entry("docs/x.ts", "renamed"))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+  });
+
+  // gh prints a JSON null as an empty line, which would read as a count of 0 and match no files.
+  test("refuses an empty list, whether the count is 0 or missing", () => {
+    expect(() => gh(files("0\n", "")).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+    expect(() => gh(files("\n", "")).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
   });
 
   test("refuses a list shorter than the pull request's changed-file count, as past GitHub's 3000-file cap", () => {
-    expect(() => gh(files("3001\n", `${JSON.stringify("a.md")}\n`)).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+    expect(() => gh(files("3001\n", entry("a.md"))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
   });
 
   test("refuses a count that is not a number, and an entry that is not a path", () => {
-    expect(() => gh(files("null\n", `${JSON.stringify("a.md")}\n`)).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
-    expect(() => gh(files("1\n", "7\n")).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+    expect(() => gh(files("null\n", entry("a.md"))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+    expect(() => gh(files("1\n", entry(7))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+    expect(() => gh(files("1\n", entry("a.md", null))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+    expect(() => gh(files("1\n", "7\n")).prChangedFiles(REPO, 7)).toThrow(PublishError);
   });
 });
 

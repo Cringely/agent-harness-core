@@ -36,6 +36,12 @@ export interface PrState {
   checks: CheckEntry[];
 }
 
+// One file a pull request changes. previousPath is the old name of a rename, null for any other change.
+export interface ChangedFile {
+  path: string;
+  previousPath: string | null;
+}
+
 // An issue GitHub links a pull request to close, as owner/name and number.
 export interface ClosingRef {
   repo: string;
@@ -200,24 +206,25 @@ export class Gh {
     return messages;
   }
 
-  // Every changed file's path, or a refusal when the list cannot be read whole (GitHub's files
-  // endpoint stops at 3000), because an unread file decides whether the change is code-owned.
-  prChangedFiles(repo: string, pr: number): string[] {
+  // Every changed file, one entry each with a rename's old path beside its new one, or a refusal when
+  // the list cannot be read whole (GitHub's files endpoint stops at 3000), because an unread file or
+  // old name decides whether the change is code-owned. An empty list refuses too: gh prints a missing
+  // count as an empty line, which reads as 0.
+  prChangedFiles(repo: string, pr: number): ChangedFile[] {
     const total = Number(this.ok(["api", `repos/${repo}/pulls/${pr}`, "--jq", ".changed_files"], "counting the pull request's changed files").trim());
-    const out = this.ok(["api", "--paginate", `repos/${repo}/pulls/${pr}/files?per_page=100`, "--jq", ".[].filename | @json"], "reading the changed files");
-    let files: unknown[];
-    try {
-      files = out
-        .split(/\r?\n/)
-        .filter((line) => line.trim() !== "")
-        .map((line) => JSON.parse(line) as unknown);
-    } catch {
-      throw new PublishError("gh returned changed files that are not JSON strings");
-    }
-    if (!Number.isInteger(total) || files.length !== total || !files.every((file) => typeof file === "string" && file !== "")) {
+    const out = this.ok(
+      ["api", "--paginate", `repos/${repo}/pulls/${pr}/files?per_page=100`, "--jq", ".[] | {path: .filename, status, previous: .previous_filename} | @json"],
+      "reading the changed files",
+    );
+    const files = lines(out).map((line) => parseLine(line, "gh returned changed files that are not JSON"));
+    const isPath = (value: unknown) => typeof value === "string" && value !== "";
+    const wellFormed = files.every(
+      (file) => isPath(file.path) && isPath(file.status) && (isPath(file.previous) || (file.previous === null && file.status !== "renamed")),
+    );
+    if (files.length === 0 || files.length !== total || !wellFormed) {
       throw new PublishRefusal("the pull request's changed-file list could not be read whole");
     }
-    return files as string[];
+    return files.map((file) => ({ path: file.path as string, previousPath: file.previous as string | null }));
   }
 
   // The pull request's reviews in GitHub's order, oldest first, from GraphQL, which alone says
