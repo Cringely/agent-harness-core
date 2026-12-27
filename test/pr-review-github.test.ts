@@ -8,8 +8,8 @@
 
 import { describe, expect, test } from "bun:test";
 import { GitHubClient, MAX_FILE_PAGES } from "../tools/pr-review/github";
-import { CORE_POLICY } from "../tools/pr-review/repo-policy";
 import { MAX_HEAD_FILE_FETCHES, RefusalError, type TokenMinter } from "../tools/pr-review/types";
+import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
 
 const BASE = "1".repeat(40);
 const HEAD = "2".repeat(40);
@@ -288,7 +288,7 @@ describe("GitHubClient.snapshot()", () => {
     const snap = await client(fake).snapshot();
     expect(snap.checkRuns.length).toBe(101);
     const { verificationOf } = await import("../tools/pr-review/verdict");
-    expect(verificationOf(snap, CORE_POLICY).state).toBe("failed");
+    expect(verificationOf(snap, EXAMPLE_POLICY).state).toBe("failed");
   });
 
   test("sends filter=latest explicitly on the check-run listing", async () => {

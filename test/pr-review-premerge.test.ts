@@ -3,7 +3,7 @@
 // placeholder. Nothing here calls real GitHub: the gh runner and the fact source are injected.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_REPO, UsageError, main, parseCliArgs } from "../tools/pr-review/cli";
@@ -333,6 +333,16 @@ describe("loadTerms()", () => {
     const result = loadTerms(path);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toContain("checkout");
+  });
+
+  // A junction on Windows, which needs no privilege to create: lstat reports either as a link.
+  test("refuses a symbolic link", () => {
+    const target = join(ROOT, "link-target");
+    mkdirSync(target);
+    const link = join(ROOT, "link-terms");
+    symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+    const result = loadTerms(link);
+    expect(result.ok ? "" : result.reason).toContain("symbolic link");
   });
 
   test("no refusal names the path or a term", () => {

@@ -40,7 +40,7 @@ export interface ReviewDeps {
   accountEmail: boolean;
   toolRevision: string;
   toolDirty: boolean;
-  // #318: the reviewed repository's own required checks and workflow path (repo-policy.ts).
+  // #318: the reviewed repository's own required checks and workflow path (hub-config.ts).
   policy: RepoPolicy;
 }
 
@@ -158,7 +158,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   // other than the literal `false` takes the safer COMMENT branch, the same reasoning as the
   // toolDirty and isOpen checks below.
   const event: ReviewEvent = options.commentOnly === false ? computed.event : "COMMENT";
-  const eventNote = event !== computed.event ? "this run was limited to COMMENT reviews (--comment-only)" : null;
+  const eventNote = event !== computed.event ? "this run was limited to COMMENT reviews (--comment-only, or the repository's comment-only mode)" : null;
 
   const body = renderReviewBody({
     event,
@@ -233,7 +233,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   }
   if (deps.poster === null) return outcome("dry-run", null, null, body, findings, reviewerDiagnostic);
   if (snapshot.isOpen !== true && options.commentOnly !== true) {
-    return outcome("refused", "the pull request is not open; only a --comment-only run may post to it", null, body, findings, reviewerDiagnostic);
+    return outcome("refused", "the pull request is not open; only a run limited to COMMENT reviews may post to it", null, body, findings, reviewerDiagnostic);
   }
   // With dismiss_stale_reviews_on_push an approval on an old commit would not count anyway, but a
   // REQUEST_CHANGES on an old commit would still block. Refusing keeps both honest.

@@ -25,9 +25,8 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { cwdHasAutoloadFile, stripControlChars } from "../pr-review/cli";
+import { cwdHasAutoloadFile, DEFAULT_REPO, stripControlChars } from "../pr-review/cli";
 import { loadIdentity, type IdentityLoad } from "../pr-review/identity";
-import { CORE_POLICY } from "../pr-review/repo-policy";
 import { toolState } from "../pr-review/tool-state";
 import { parseRepo, SHA_RE } from "../pr-review/types";
 import { loadPublishConfig, WORK_DIR, type PublishConfig } from "./config";
@@ -305,7 +304,7 @@ export async function main(argv: readonly string[], deps: CliDeps): Promise<numb
               toolRoot: deps.toolRoot,
               // Not a CliDeps field: the repository the merge rule's own code must come from is
               // fixed, never something a caller supplies.
-              toolRepo: CORE_POLICY.repo,
+              toolRepo: DEFAULT_REPO,
               bunPath: deps.bunPath,
               exists: deps.exists,
               toolState: deps.toolState,
