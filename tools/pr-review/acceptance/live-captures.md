@@ -8,7 +8,7 @@ The fixtures are in `test/fixtures/pr-review-live/`. Each one holds a chosen sub
 
 | Capture | Decision |
 |---|---|
-| C1 | Task 10's rule is not enough as written. An API-created check run is listed as a job of the real run, so the job link accepts it. Task 10 needs a ruling before it starts |
+| C1 | Task 10's rule is not enough as written. An API-created check run is listed as a job of the real run, so the job link accepts it. Ruled 2026-12-25 (`docs/decision-log.md`): a success also needs a runner and at least one step. Tasks 10 and 11 carry the rule |
 | C3 | Use the head filter for the pulls listing, with the ref percent-encoded |
 | C6 | Use `base.sha`, and refuse when it differs from the first parent. It holds the base tip from when the pull request was opened, and moves when the head is brought up to date with the base |
 | C7 | No retention window for the activity endpoint was found in GitHub's docs, so Task 28 stops there and asks the coordinator, as its text says |
@@ -25,19 +25,20 @@ The fixtures are in `test/fixtures/pr-review-live/`. Each one holds a chosen sub
 - `run_after_forgery` in the first fixture was read several minutes after the forgery, once the base branch had moved, so its `pull_requests` base differs from the earlier snapshots.
 - Changing the real check run was refused with 403. GitHub [announced that restriction](https://github.blog/changelog/2025-02-12-notice-of-upcoming-deprecations-and-breaking-changes-for-github-actions/#changes-to-check-run-status-modification) in February 2025.
 - The failed run's own conclusion stayed `failure`, and its real job stayed listed as failed beside the forged success.
+- Renaming a real check run did nothing. A side-branch workflow sent a new `name` for a passed and for a failed `build` check run. Both requests returned 200, and minutes later the check run and its job still read `build`. Sending a name together with a conclusion was refused with 403. A new output title was applied. No fixture holds this, because the names did not change.
 
-**Settles:** the Task 10 fixtures, and it contradicts the plan. Task 10 and the design bind a check run when its id matches a job of a bound run, and expect a forged one to match none. It does match one. A real failure still blocks, because Task 11 fails the check on any bound failure. Two openings are left, both reasoned from the rules and not captured:
+**Settles:** the Task 10 fixtures, and it contradicted the plan. Task 10 and the design bound a check run when its id matched a job of a bound run, and expected a forged one to match none. It does match one. A real failure still blocks, because Task 11 fails the check on any bound failure. That left two openings, both reasoned from the rules and not captured:
 - A bound run that lists no real job of the required name, such as one canceled before its jobs exist. The forged success is then the only bound result. A pull request that renames the job is already withheld by Task 12, because it edits `.github/`.
 - A canceled real job whose cancel is excused by a forged success in a later attempt or a later bound run.
 
-**Proposed ruling:** a success counts only when its job has a `runner_id` and at least one step. Every other result still counts without them. The limit has to apply to successes alone, because a real job that is skipped or canceled while queued may have no runner either, and ignoring it could let an older pass stand.
+**Ruling (2026-12-25):** a success counts only when its job has a `runner_id` and at least one step. Every other result still counts without them. The limit has to apply to successes alone, because a real job that is skipped or canceled while queued may have no runner either, and ignoring it could let an older pass stand.
 
-**What the ruling changes:** the job record in Task 10 gains the runner and steps fields, and the synthetic CI evidence has to fill them. The Task 10 test comment and the `requiredChecks` text in the design both say a forged run matches no job, which is wrong. Neither fixture has the forged success alone, so that test case is made by removing the real job from one of them. Task 11 needs a test with an older success beside a newer job canceled before it got a runner.
+**What the ruling changes:** the job record in Task 10 gains the runner and steps fields, and the synthetic CI evidence has to fill them. The Task 10 test comment and the `requiredChecks` text in the design said a forged run matches no job, and both are corrected. Neither fixture has the forged success alone, so that test case is made by removing the real job from one of them. Task 11 needs a test with an older success beside a newer job canceled before it got a runner.
 
 **Limits:**
 - Do not use `external_id` or `details_url` to tell a real job apart. The request that creates a check run can set both.
 - A forged failure would still withhold approval. That fails closed.
-- The runner and steps difference is observed, not documented. Repeat this capture if GitHub changes the jobs listing.
+- The runner and steps difference is observed, not documented. So is the ignored rename, and the ruling relies on both: a real job that could be renamed would pass as another check with a genuine runner. Repeat this capture if GitHub changes the jobs listing or the check run update.
 - Not captured: a forgery during or after a re-run, and which run it joins when several share a commit.
 
 ## C2: a second pull request from the same head branch

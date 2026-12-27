@@ -143,3 +143,34 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Choice: 25 files ship instead of the whole folder, `arena` is left out, and Superpowers and the GitHub plugin are disabled for this repository during the pilot. Pull requests keep the `publish` skill's layout, where revision 1 had taken PStack's headings.
 - Rejected: editing the whole folder, because a file on disk can be followed even when its skill is off. Switching off single Superpowers skills, which Claude Code does not support for marketplace plugins.
 - Drafted by: coordinator, from an independent review. Decided by: coordinator, within the approved spec. The operator may overturn it.
+
+## 2026-12-24: PStack's text may guide agents that hold credentials, for the pilot only (#368)
+
+- Choice: agents following the pinned PStack copy may hold the operator's GitHub login during the pilot, as an exception to the rule that a step reading third-party files holds no write credential. Revision 2 of the pilot design is confirmed.
+- Accepted risk: PStack's text misleads an agent that can push, merge or publish. The copy is pinned, was read in full by agents without a shell, edited, and independently reviewed.
+- Rejected: holding the pilot until the operator reads all 25 files.
+- Ends with: the pilot. Keeping PStack afterward needs a new ruling.
+- Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-24: the reviewer, publish tool and sandbox move to their own repository (#146, #236)
+
+- Choice: after #146 stage 1 Part A lands here, the reviewer, the publish tool and the sandbox live in a separate repository. The merge guard hook, the publish skill and the deny rules stay in the harness. The sandbox is built in the new repository from the start, which replaces the `tools/sandbox/` location in its spec.
+- Rejected: keeping everything here, because this repository is a process layer and routine harness work would share a repository with the code that checks it. Moving before Part A, because Part A removes much of the reviewer's tie to the repository it lives in.
+- Flips if: these tools are only ever used on this repository.
+- Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-25: a passing check counts only when its job ran (#146)
+
+- Choice: the reviewer counts a success only when its job has a runner and at least one step. Every other result still counts. The stage 1 plan (Tasks 10 and 11) and the hub design carry the rule.
+- Why: a live capture showed that GitHub lists a check run created through the API as a job of the real CI run, so the planned job link would accept a forged pass.
+- Rejected: keeping the job link alone. Applying the limit to every result, because a job cancelled before it got a runner would then be ignored and an older pass could stand.
+- Accepted: GitHub documents neither the difference nor that it ignores a new name sent for a real check run. The rule relies on both, and both were measured.
+- Flips if: GitHub changes how it lists these jobs, or lets a workflow rename a real check run.
+- Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-25: nobody pushes to master directly (#235)
+
+- Choice: the administrator bypass on the default ruleset applies only to pull requests. It was allowed on direct pushes too. Other writers already needed a pull request.
+- Accepted: an agent holding the operator's login can still bypass the review rule on a pull request, or edit the ruleset.
+- Rejected: removing the bypass, because the operator is the only code owner and cannot approve their own pull requests, so changes to owned paths could not merge.
+- Drafted by: coordinator. Decided by: operator.

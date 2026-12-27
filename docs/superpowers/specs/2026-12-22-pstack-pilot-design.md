@@ -1,6 +1,6 @@
 # PStack pilot: running two builds on a full stack (#368)
 
-**Status:** revision 2. The operator approved revision 1 on 2026-12-23. Revision 2 applies an independent review and a full read of the files, done before anything was installed. It was installed for this repository on 2026-12-24. On 2026-12-22 the operator chose to run the sandbox build on a full stack rather than borrow three texts from one. PStack as the stack is a coordinator call.
+**Status:** revision 2. The operator approved revision 1 on 2026-12-23. Revision 2 applies an independent review and a full read of the files, done before anything was installed. The operator confirmed revision 2 on 2026-12-24, with an exception for the pilot only that lets agents following PStack's text hold the operator's GitHub login (`docs/decision-log.md`). It was installed for this repository on 2026-12-24. On 2026-12-22 the operator chose to run the sandbox build on a full stack rather than borrow three texts from one. PStack as the stack is a coordinator call.
 
 **Source:** `cursor/plugins` at `d2859bfcc27bfc1c78e53ec5c59d8a6afea225ac`, folder `harness/pstack/claude-code`, version 0.15.51, MIT. Every file that ships was read in full by agents with no shell. They found no hidden text, hooks or servers. The rest of the folder does not ship.
 

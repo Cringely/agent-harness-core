@@ -419,14 +419,16 @@ test("unparseable YAML is a problem", async () => { /* read returns "jobs: [" */
 - Produces in `types.ts`:
   - `interface CheckRun { id: number, name: string, appSlug: string, status: string, conclusion: string | null }`
   - `interface WorkflowRunRecord { id: number, event: string, path: string, headSha: string, headBranch: string, headRepositoryId: number | null, createdAt: string, runAttempt: number, pullRequests: Array<{ number: number, baseRef: string }> }`
-  - `interface JobRecord { id: number, runId: number, runAttempt: number, checkRunId: number | null, name: string, status: string, conclusion: string | null }`
+  - `interface JobRecord { id: number, runId: number, runAttempt: number, checkRunId: number | null, name: string, status: string, conclusion: string | null, runnerId: number | null, stepCount: number }`
   - `interface CiEvidence { repoId: number, defaultBranch: string, prNumber: number, headSha: string, headRef: string, runs: WorkflowRunRecord[], jobs: JobRecord[], checkRuns: CheckRun[], otherPullsOnHeadRef: number, baseRefChanged: boolean }`
 - Produces in `check-binding.ts`: `type BoundCheck = { check: CheckRun, job: JobRecord, run: WorkflowRunRecord }`, `boundRunIds(ci: CiEvidence, policy: RepoPolicy): { ids: ReadonlySet<number>, reason: string | null }`, `boundCheckRuns(ci: CiEvidence, policy: RepoPolicy, required: RequiredCheck): BoundCheck[]`.
 - Produces in `github.ts`: `fetchCiEvidence(get: (path: string) => Promise<unknown>, args: { repo: string, pr: number, headSha: string, headRef: string, repoId: number, defaultBranch: string, policy: RepoPolicy }): Promise<CiEvidence>`, exported so `GitHubClient.snapshot` and Task 19's `CandidateReader` share one fetch.
-- Produces in `local-source.ts`: `syntheticCiEvidence(state: SyntheticChecks, policy: RepoPolicy, ids: { repoId: number, prNumber: number, headSha: string, headRef: string, defaultBranch: string }): CiEvidence` (one bound run whose jobs and check runs follow `state`).
-- Produces in `test/pr-review-ci-fixtures.ts`: `evidence(overrides?)`, `run(overrides?)`, `job(overrides?)`, `checkRun(overrides?)`, and `ONLY_SUCCESS_CASES: Array<[name: string, ci: CiEvidence]>` (the eight unbound cases below, reused by Task 12).
+- Produces in `local-source.ts`: `syntheticCiEvidence(state: SyntheticChecks, policy: RepoPolicy, ids: { repoId: number, prNumber: number, headSha: string, headRef: string, defaultBranch: string }): CiEvidence` (one bound run whose jobs and check runs follow `state`, each success with a runner id and at least one step so that it binds).
+- Produces in `test/pr-review-ci-fixtures.ts`: `evidence(overrides?)`, `run(overrides?)`, `job(overrides?)`, `checkRun(overrides?)`, and `ONLY_SUCCESS_CASES: Array<[name: string, ci: CiEvidence]>` (the eight unbound cases below, reused by Task 12). `job()` defaults to a runner id and one step.
 
 A run is bound only when every spec condition holds: `event === "pull_request"`, `path === policy.ciWorkflowPath`, `headSha` and `headBranch` equal the pull request's, `headRepositoryId === repoId`, `pullRequests` lists `prNumber` with `baseRef === defaultBranch`, `otherPullsOnHeadRef === 0` and `baseRefChanged === false`. A check run is bound only when its name and app match the required check and its `id` equals the `checkRunId` of a job of a bound run (`checkRunId` is the number after the last `/` of the job's `check_run_url`).
+
+A success has one more condition. When the check run or its job reads `success`, the pair binds only if the job ran: `runnerId` is a positive integer and `stepCount` is at least 1. GitHub lists a check run created through the API as a job of the real run, with a null `runner_id` and no steps (Task 1, C1), so the job link alone accepts a forged pass. Either record reading `success` is enough to apply the condition, because the two listings are read at different moments. Every other result binds without a runner or steps. A job that is skipped, or cancelled while queued, may have neither, and dropping it could let an older pass stand. `runnerId` comes from the job's `runner_id` (null when missing) and `stepCount` from the length of its `steps` array (0 when missing). The rule also relies on GitHub ignoring a new name sent for a real check run (C1). GitHub documents neither, so a change on its side needs C1 captured again.
 
 `GitHubClient` builds `CiEvidence` from: `GET /repos/{r}/actions/runs?head_sha={head}&per_page=100` (pages to `total_count`, at most 10 pages, short throws), `GET /repos/{r}/actions/runs/{id}/jobs?filter=all&per_page=100` for each run passing the run-level conditions (pages to `total_count`), `GET /repos/{r}/commits/{head}/check-runs?filter=all&per_page=100` (pages to `total_count`, every `head_sha` checked as today), `GET /repos/{r}/issues/{pr}/events?per_page=100` (every page) for `base_ref_changed`, and the head-ref pulls listing using the strategy C3 recorded: `GET /repos/{r}/pulls?state=all&head={owner}:{encodeURIComponent(headRef)}&per_page=100` when C3 listed the closed pull request, otherwise `GET /repos/{r}/pulls?state=all&per_page=100` over every page. Either way `otherPullsOnHeadRef` counts pull requests other than this one whose `head.ref === headRef` and `head.repo.id === repoId`, compared in code. Any listing error throws, so no run binds and nothing is posted.
 
@@ -439,13 +441,17 @@ test.each(ONLY_SUCCESS_CASES)("no check run binds when the only success is %s", 
   expect(boundCheckRuns(ci, policy, BUILD)).toEqual([]));
 // ONLY_SUCCESS_CASES, one each:
 //  a same-named run from a side-branch workflow (path differs)
-//  an API-created check run placed in the bound run's own suite (C1 fixture: its id is no job's check_run_url id)
+//  an API-created success listed as a job of the bound run, with no runner and no steps (C1 fixture with the real job removed)
 //  a push run on the head branch
 //  a pull_request run from a second pull request on the same head ref into another base, still open (C2 fixture)
 //  the same, since closed
 //  a run from this pull request when it has a base_ref_changed event, the run created before the retarget
 //  the same, the run created after the retarget
 //  a run whose head_repository.id is a fork's
+test.each([{ runnerId: null }, { runnerId: 0 }, { stepCount: 0 }])("a success whose job has %o does not bind", (gap) => { /* one bound run, its only job has the gap */ });
+test("a success on the check run beside a job still read as in progress needs a runner too", () => { /* job status in_progress, runnerId null, check run success: [] */ });
+test.each(["cancelled", "skipped", "failure", null])("conclusion %p binds without a runner or steps", (c) => { /* length 1 */ });
+test("the synthetic passing state binds every required check", () => { /* syntheticCiEvidence through boundCheckRuns */ });
 test("a runs listing that never reaches total_count throws", async () => { /* fake with total_count 150 and one page */ });
 test.each(["pulls", "events"])("an erroring %s listing refuses the snapshot", async (which) => { /* 500 on that listing */ });
 test.each(["feature/x", "fix#12", "a+b"])("the head ref %s is percent-encoded in the pulls filter", async (ref) =>
@@ -477,7 +483,9 @@ No bound check: incomplete. Any `failure` or `timed_out`: failed. A `cancelled` 
 
 ```ts
 test("a passing bound run beside a failing bound run fails the check", () => expect(combine([ok(runA), fail(runB)]).state).toBe("failed"));
-test("cancel then forge: a cancelled bound job and an unbound success stays incomplete", () => { /* forged success is not in bound */ });
+test.each(["a later attempt of the same run", "a later bound run"])("cancel then forge: a forged success in %s excuses nothing", (where) => { /* through bindRequiredChecks: real job cancelled, forged success with runnerId null and stepCount 0 in that place: incomplete */ });
+test("a real failure beside a forged success fails the check", () => { /* C1 failing-build fixture, through bindRequiredChecks */ });
+test("an older success beside a newer job cancelled before it got a runner withholds", () => { /* newer run's job: cancelled, runnerId null, stepCount 0, through bindRequiredChecks: incomplete */ });
 test("the newest real run cancelled beside an older bound success withholds", () =>
   expect(combine([ok(run({ id: 1, createdAt: T1 })), cancelled(run({ id: 2, createdAt: T2 }))]).state).toBe("incomplete"));
 test("the concurrency pair, older cancelled and newer green, passes", () =>
