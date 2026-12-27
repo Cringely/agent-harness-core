@@ -872,6 +872,21 @@ Thanks, Fixture Person.
     await refusal(reviewMerge(ctx(runner), ARGS), runner, "changed after the closing-keyword audit", true);
   });
 
+  // The merge call pins the head but not the base branch. Run as an owned-path merge, which posts a
+  // reason comment just before merging, so refusal() shows neither the comment nor the merge ran.
+  for (const [name, moved] of [
+    ["base branch", { baseRefName: "release" }],
+    ["head", { headRefOid: "e".repeat(40) }],
+  ] as const) {
+    test(`a ${name} changed between the audit and the merge`, async () => {
+      const runner = withReviewer(
+        scenario({ files: OWNED_FILES, views: [VIEW, VIEW, VIEW, { ...VIEW, ...moved }], extra: [on(["gh", "pr", "comment"], {})] }),
+        reviewerSays(APPROVE_OUTPUT),
+      );
+      await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, "the base branch or the head changed", true);
+    });
+  }
+
   // Every check that can refuse runs before the bypass reason is posted, so a refused bypass leaves
   // only the App review behind.
   test("an administrator bypass whose body was edited between the audit and the merge posts no reason", async () => {

@@ -41,10 +41,10 @@
 //      GitHub links outside the text (an issue linked from the sidebar still closes on merge),
 //      every commit's author and committer, and personal terms in commit messages, title and body.
 //      CONTRIBUTING.md requires it for a bypass merge, and it runs before every merge here
-//  10. the title and body are read once more and must equal the ones step 8 audited, or nothing is
-//      merged. For --merge, the subject and body built from that audited text pass the identity scan
-//      again, since this is the text that lands in git history and no push hook sees a commit
-//      GitHub writes
+//  10. the pull request is read once more. The title, body and base branch must equal the ones step 8
+//      read, and the head must be the reviewed one, or nothing is merged. For --merge, the subject
+//      and body built from that audited text pass the identity scan again, since this is the text
+//      that lands in git history and no push hook sees a commit GitHub writes
 //  11. for a merge --allow-admin let through, an administrator bypass or a CLEAN merge of an owned
 //      path, the reason is posted as a pull request comment (CONTRIBUTING.md has every bypass say
 //      why). It is the last write before the merge, after every check that can refuse, so a refused
@@ -478,6 +478,10 @@ async function afterReview(
   const latest = gh.prView(args.repo, args.pr);
   if (latest.title !== final.title || latest.body !== final.body) {
     throw new PublishRefusal("the title or body changed after the closing-keyword audit. Nothing was merged");
+  }
+  // gh pr merge pins the head but not the base, and CODEOWNERS and the diff were judged against this base.
+  if (latest.baseRefName !== final.baseRefName || latest.headRefOid !== head) {
+    throw new PublishRefusal("the base branch or the head changed after the merge checks. Nothing was merged");
   }
   assertMergeMessageClean(ctx, args, final);
   // The reason is the last write before the merge, after every check that can refuse, so a refused
