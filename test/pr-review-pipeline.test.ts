@@ -20,15 +20,17 @@ import {
   type Severity,
 } from "../tools/pr-review/types";
 import { MAX_DIFF_BYTES } from "../tools/pr-review/types";
+import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
 
 const HEAD = "c".repeat(40);
 
 // #318: the policy the fixture snapshot is reviewed under, keyed to the snapshot's own repository.
 const POLICY: RepoPolicy = {
+  ...EXAMPLE_POLICY,
   repo: "owner/name",
   ciWorkflowPath: ".github/workflows/ci.yml",
   requiredChecks: [{ name: "build", appSlug: "github-actions" }],
-  pesterCoverage: false,
+  powershellSuiteCoverage: false,
 };
 
 const snapshot = (overrides: Partial<PrSnapshot> = {}): PrSnapshot => ({

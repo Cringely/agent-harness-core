@@ -5,10 +5,10 @@ import { describe, expect, test } from "bun:test";
 import { PublishError } from "../tools/publish/errors";
 import type { CheckEntry } from "../tools/publish/gh";
 import { atFloorCount, checksSummary, decideMerge, parseReviewOutput, type BranchRule, type BypassEvidence, type CheckRunEntry, type OwnershipEvidence, type ReviewEntry, type ReviewResult } from "../tools/publish/merge-decision";
-import { CORE_POLICY } from "../tools/pr-review/repo-policy";
 import type { CheckRun } from "../tools/pr-review/types";
 import { computeVerification } from "../tools/pr-review/verdict";
 import { HEAD } from "./publish-fakes";
+import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
 
 const GREEN: CheckEntry[] = [
   { kind: "CheckRun", name: "bun test", status: "COMPLETED", conclusion: "SUCCESS" },
@@ -165,12 +165,12 @@ describe("decideMerge(): a COMMENT always refuses", () => {
   const NL = String.fromCharCode(10);
   // A workflow with one job per required check, each reporting under the check's name, which is
   // what computeVerification needs to read the checks as declared (#349).
-  const workflowOf = (checks: typeof CORE_POLICY.requiredChecks) =>
+  const workflowOf = (checks: typeof EXAMPLE_POLICY.requiredChecks) =>
     ["jobs:", ...checks.flatMap((check, i) => [`  job-${i}:`, `    name: ${check.name}`])].join(NL);
-  const WORKFLOW = workflowOf(CORE_POLICY.requiredChecks);
-  const GREEN_RUNS: CheckRun[] = CORE_POLICY.requiredChecks.map((check) => ({ name: check.name, appSlug: check.appSlug, status: "completed", conclusion: "success" }));
+  const WORKFLOW = workflowOf(EXAMPLE_POLICY.requiredChecks);
+  const GREEN_RUNS: CheckRun[] = EXAMPLE_POLICY.requiredChecks.map((check) => ({ name: check.name, appSlug: check.appSlug, status: "completed", conclusion: "success" }));
   const verify = (overrides: Partial<Parameters<typeof computeVerification>[0]>) =>
-    computeVerification({ checkRuns: GREEN_RUNS, changedFiles: ["README.md"], workflowText: WORKFLOW, changedFilesComplete: true, policy: CORE_POLICY, ...overrides });
+    computeVerification({ checkRuns: GREEN_RUNS, changedFiles: ["README.md"], workflowText: WORKFLOW, changedFilesComplete: true, policy: EXAMPLE_POLICY, ...overrides });
   const comment = (verification: { state: string; reasons: string[] }, mergeState: string) =>
     decide({ review: { ...APPROVED, event: "COMMENT", severities: [], verification }, mergeState, allowAdmin: true });
   const pending = GREEN_RUNS.map((run, i) => (i === 0 ? { ...run, status: "in_progress", conclusion: null } : run));
@@ -181,7 +181,7 @@ describe("decideMerge(): a COMMENT always refuses", () => {
     ["a .ps1 change whose suite CI does not run", verify({ changedFiles: ["install/Uncovered.ps1"] })],
     ["a changed-file listing too long to read whole", verify({ changedFilesComplete: false })],
     ["a required check with no run on the head", verify({ checkRuns: GREEN_RUNS.slice(0, -1) })],
-    ["a required check the workflow does not declare", verify({ workflowText: workflowOf(CORE_POLICY.requiredChecks.slice(1)) })],
+    ["a required check the workflow does not declare", verify({ workflowText: workflowOf(EXAMPLE_POLICY.requiredChecks.slice(1)) })],
     ["a required check still pending", verify({ checkRuns: pending })],
     ["no workflow at the base commit", verify({ workflowText: null })],
     ["an incomplete verification that gives no reason", { state: "incomplete", reasons: [] }],

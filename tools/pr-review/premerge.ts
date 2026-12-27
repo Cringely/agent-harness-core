@@ -9,8 +9,8 @@
 // comes back in an unexpected shape are each a failure, never a pass. No output carries a matched
 // value, a term or the term file's path: a failure names its channel and a count.
 
-import { closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { checkOutsideCheckout } from "./outside-checkout";
 import { SHA_RE, UNSAFE_CHARS, parseRepo } from "./types";
 
 export interface PremergeCommit {
@@ -192,39 +192,18 @@ export type TermsLoad = { ok: true; terms: string[] } | { ok: false; reason: str
 
 const MAX_TERMS_FILE_BYTES = 64 * 1024;
 
-function isMissing(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
 // The operator's personal-term list, in the shape the personal-term gate reads ({"terms": [...]};
 // other keys are ignored). It must sit outside every git checkout, so a `git add -A` can never
 // publish it. Reasons name neither the path nor any term.
 export function loadTerms(path: string): TermsLoad {
-  if (typeof path !== "string" || !isAbsolute(path)) return { ok: false, reason: "the term file path must be absolute" };
-  let real: string;
-  try {
-    real = realpathSync.native(path);
-  } catch {
-    return { ok: false, reason: "the term file cannot be read" };
-  }
-  for (let dir = dirname(real); ; ) {
-    try {
-      lstatSync(join(dir, ".git"));
-      return { ok: false, reason: "the term file sits inside a git checkout; keep it outside every checkout" };
-    } catch (error) {
-      if (!isMissing(error)) return { ok: false, reason: "a directory above the term file cannot be checked for a git checkout" };
-    }
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
+  const location = checkOutsideCheckout(path, "file");
+  if (!location.ok) return { ok: false, reason: `the term file ${location.reason}` };
 
   let parsed: unknown;
   try {
     let fd: number;
     try {
-      fd = openSync(real, "r");
+      fd = openSync(location.real, "r");
     } catch (error) {
       // A directory fails to open on some platforms. The fstat check below covers the rest.
       if ((error as NodeJS.ErrnoException)?.code === "EISDIR") return { ok: false, reason: "the term file is not a regular file" };

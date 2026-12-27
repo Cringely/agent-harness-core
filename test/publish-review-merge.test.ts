@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { parsePublishConfig } from "../tools/publish/config";
 import { AfterWriteError, PublishError, PublishRefusal } from "../tools/publish/errors";
 import type { PipedResult, RunResult } from "../tools/publish/exec";
-import { CORE_POLICY } from "../tools/pr-review/repo-policy";
+import { DEFAULT_REPO, parseCliArgs } from "../tools/pr-review/cli";
 import { remoteMatches, reviewerPolicyArgs, reviewMerge, type ReviewMergeArgs, type ReviewMergeContext } from "../tools/publish/review-merge";
 import { BASE_HEAD, FakeRunner, HEAD, NOT_FOUND, on, REPO, TEST_MERGE, type Responder } from "./publish-fakes";
 
@@ -287,9 +287,11 @@ describe("review-merge: merges", () => {
       "--json",
       "--expect-head",
       HEAD,
-      "--policy",
+      "--config",
       POLICY,
     ]);
+    // The reviewer accepts --config only beside --repo, so the whole command line has to parse.
+    expect(parseCliArgs(consumer.argv.slice(4), consumer.env)).toMatchObject({ command: "review", repo: REPO, configPath: POLICY, post: true });
     expect(consumer.cwd).toBe(WORK);
     expect(consumer.env.PR_REVIEW_APP_ID).toBe("1");
     expect(consumer.env.GH_TOKEN).toBeUndefined();
@@ -456,10 +458,9 @@ describe("review-merge: merges", () => {
 });
 
 describe("review-merge: refuses before the reviewer runs", () => {
-  // tools/pr-review refuses any repository but its built-in one without --policy, so a reviewer
-  // entry for another repository must name the policy file, or every run would end in a refusal
-  // after the checks wait.
-  test("a reviewer entry for a repository other than the built-in one that names no policyFile", async () => {
+  // tools/pr-review reviews no repository without --config, so a reviewer entry must name the hub
+  // config, or every run would end in a usage error after the checks wait.
+  test("a reviewer entry that names no policyFile", async () => {
     const runner = scenario();
     const config = parsePublishConfig(JSON.stringify({ owners: OWNERS, reviewers: { [REPO]: REVIEWER_ENTRY } }));
     await refusal(reviewMerge(ctx(runner, { config }), ARGS), runner, "policyFile", false);
@@ -1095,16 +1096,16 @@ Thanks, Fixture Person.
 });
 
 describe("reviewerPolicyArgs()", () => {
-  test("passes no --policy for the reviewer's built-in repository", () => {
-    expect(reviewerPolicyArgs(CORE_POLICY.repo, { policyFile: null })).toEqual([]);
-    expect(reviewerPolicyArgs(CORE_POLICY.repo, { policyFile: POLICY })).toEqual([]);
+  test("passes the policy file as --config, and refuses an entry with none", () => {
+    expect(reviewerPolicyArgs({ policyFile: POLICY })).toEqual(["--config", POLICY]);
+    expect(() => reviewerPolicyArgs({ policyFile: null })).toThrow(PublishRefusal);
   });
 
-  test("passes --policy for any other repository, and refuses one with no policyFile", () => {
-    expect(reviewerPolicyArgs(REPO, { policyFile: POLICY })).toEqual(["--policy", POLICY]);
-    expect(() => reviewerPolicyArgs(REPO, { policyFile: null })).toThrow(PublishRefusal);
-    // tools/pr-review compares the built-in repository's name exactly, so a case-shifted name is another repository.
-    expect(() => reviewerPolicyArgs(CORE_POLICY.repo.toUpperCase(), { policyFile: null })).toThrow(PublishRefusal);
+  // The repository this tool comes from has no policy built in either.
+  test("a merge in the tool's own repository refuses the same way with no policyFile", async () => {
+    const runner = scenario();
+    const config = parsePublishConfig(JSON.stringify({ owners: { cringely: OWNERS["fixture-owner"] }, reviewers: { [DEFAULT_REPO]: REVIEWER_ENTRY } }));
+    await refusal(reviewMerge(ctx(runner, { config }), { ...ARGS, repo: DEFAULT_REPO }), runner, "policyFile", false);
   });
 });
 

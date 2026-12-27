@@ -1,9 +1,8 @@
 // Local configuration for tools/publish (#274), read from ~/.claude-publish/config.json. It names,
 // per repository owner, the git and gh identity every command uses, and, per repository, the
 // command that prints the reviewer App's private key, the App's ID, the reviewer checkout and the
-// personal-term list review-merge hands to premerge before every merge, and, for any repository
-// but the reviewer's built-in one, the policy file the reviewer needs (tools/pr-review --policy). None
-// of those may be committed, so there is no default: a missing file, a missing entry or a malformed
+// personal-term list review-merge hands to premerge before every merge, and the hub config the
+// reviewer reads its policy from (tools/pr-review --config). None of those may be committed, so there is no default: a missing file, a missing entry or a malformed
 // field is a refusal. Messages name the field, never its value, because a value here is an
 // identity, a secret reference or a machine path.
 
@@ -31,8 +30,8 @@ export interface ReviewerConfig {
   keyCommandEnv: Record<string, string>;
   checkout: string;
   termsFile: string;
-  // tools/pr-review's --policy file. review-merge requires it for every repository but
-  // CORE_POLICY.repo, which the reviewer has built in.
+  // The hub config tools/pr-review reads with --config. review-merge requires it for every
+  // repository. Optional here because the other commands never run the reviewer.
   policyFile: string | null;
 }
 
@@ -131,7 +130,7 @@ export function parsePublishConfig(raw: string): PublishConfig {
         throw new PublishRefusal("a reviewer entry's termsFile must be an absolute path to the personal-term list premerge reads");
       }
       if (entry.policyFile !== undefined && (typeof entry.policyFile !== "string" || !isAbsolute(entry.policyFile))) {
-        throw new PublishRefusal("a reviewer entry's policyFile must be an absolute path to the reviewer's repository policy file");
+        throw new PublishRefusal("a reviewer entry's policyFile must be an absolute path to the reviewer's hub config");
       }
       reviewers[repo.toLowerCase()] = {
         appId: entry.appId,

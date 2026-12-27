@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "harness": { "repo": "Cringely/agent-harness-core", "pin": "0000000000000000000000000000000000000000" },
+  "pollSeconds": 300,
+  "apps": {
+    "reviewer": {
+      "appIdRef": "op://vault/item/field",
+      "keyRef": "op://vault/item/field",
+      "botUserId": 1001
+    }
+  },
+  "modelCredentialRef": "op://vault/item/field",
+  "identityRef": "op://vault/item/field",
+  "publicScanRef": "op://vault/item/field",
+  "guardReadAccount": "example-login",
+  "repos": [
+    {
+      "repo": "Cringely/agent-harness-core",
+      "app": "reviewer",
+      "mode": "post",
+      "mergeGuard": "off",
+      "ciWorkflowPath": ".github/workflows/test.yml",
+      "requiredChecks": [
+        { "name": "bun test (TypeScript hook suite)", "appSlug": "github-actions" },
+        { "name": "Pester (fixture-built installer suites)", "appSlug": "github-actions" },
+        { "name": "Pester (fixture-built installer suites, Linux)", "appSlug": "github-actions" },
+        { "name": "secret scan (Gitleaks)", "appSlug": "github-actions" }
+      ],
+      "powershellSuiteCoverage": true,
+      "cannotVouchAdd": [],
+      "livingDocs": ["README.md", "tools/pr-review/README.md"],
+      "projectStandards": ["CONTRIBUTING.md"],
+      "docsVerdictLine": true,
+      "maxDiffBytes": 600000,
+      "dailyModelRuns": 20
+    }
+  ]
+}

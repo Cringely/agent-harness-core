@@ -142,9 +142,8 @@ export const TRUSTED_CONTEXT_PATHS = [
 // reviewer runs against more than this one repository.
 export const LIVING_DOC_PATHS = ["README.md", "tools/pr-review/README.md"] as const;
 
-// #318: what verification reads for one repository. CORE_POLICY (repo-policy.ts) is this
-// repository's. Any other comes from the operator's policy file and nowhere else. A required check
-// is keyed on name and app together: a run with the right name from any other app does not count.
+// #318: a required check is keyed on name and app together: a run with the right name from any other
+// app does not count.
 export interface RequiredCheck {
   name: string;
   appSlug: string;
@@ -160,17 +159,50 @@ export interface RequiredCheck {
 // alone. A run from this app never satisfies a check keyed to any other app.
 export const CODE_SCANNING_APP_SLUG = "github-advanced-security";
 
+// #146: one repository's entry in the operator's hub config (hub-config.ts), the only place a
+// policy comes from. tools/pr-review/README.md, "The hub config", says which fields take effect
+// today and which are only validated.
 export interface RepoPolicy {
-  repo: string;
-  ciWorkflowPath: string;
-  requiredChecks: readonly RequiredCheck[];
-  // True only on CORE_POLICY. The policy file cannot set it, and the loader writes false on every
-  // file entry. verdict.ts skips the Pester coverage rule only on a literal false.
-  pesterCoverage: boolean;
+  readonly repo: string;
+  // The key in HubConfig.apps of the App that reviews this repository.
+  readonly app: string;
+  // Anything but the literal "post" limits every review to COMMENT (cli.ts).
+  readonly mode: "comment-only" | "post";
+  readonly mergeGuard: "off" | "on";
+  readonly ciWorkflowPath: string;
+  readonly requiredChecks: readonly RequiredCheck[];
+  // Whether CI's Pester coverage of changed PowerShell files is checked. verdict.ts skips that rule
+  // only on a literal false.
+  readonly powershellSuiteCoverage: boolean;
   // #349: repository-relative paths an edit to which withholds approval, on top of the fixed set in
-  // verdict.ts. An entry ending in "/" is a directory prefix, any other an exact path. It can only
-  // add: nothing here removes a path from the fixed set.
-  cannotVouchAdd?: readonly string[];
+  // verdict.ts. An entry ending in "/" is a directory prefix. Any other covers that exact path and
+  // everything under it. It can only add: nothing here removes a path from the fixed set.
+  readonly cannotVouchAdd: readonly string[];
+  readonly livingDocs: readonly string[];
+  readonly projectStandards: readonly string[];
+  readonly docsVerdictLine: boolean;
+  // At most MAX_DIFF_BYTES, which it can only lower.
+  readonly maxDiffBytes: number;
+  readonly dailyModelRuns: number;
+}
+
+// #146: a GitHub App the hub reviews as. The two references name secrets in 1Password and hold none.
+export interface AppConfig {
+  readonly appIdRef: string;
+  readonly keyRef: string;
+  readonly botUserId: number;
+}
+
+export interface HubConfig {
+  readonly version: 1;
+  readonly harness: { readonly repo: string; readonly pin: string };
+  readonly pollSeconds: number;
+  readonly apps: Readonly<Record<string, AppConfig>>;
+  readonly modelCredentialRef: string;
+  readonly identityRef: string;
+  readonly publicScanRef: string;
+  readonly guardReadAccount: string;
+  readonly repos: readonly RepoPolicy[];
 }
 
 // Size caps. Each bounds what an attacker-sized pull request can make one review cost.

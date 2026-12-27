@@ -25,9 +25,9 @@ import {
 } from "../tools/pr-review/cli";
 import { syntheticCheckRuns } from "../tools/pr-review/local-source";
 import type { ReviewOutcome } from "../tools/pr-review/pipeline";
-import { CORE_POLICY } from "../tools/pr-review/repo-policy";
 import { REPO_ROOT } from "../tools/pr-review/tool-state";
-import { RefusalError, type PrSnapshot, type PrSource, type ReviewPoster } from "../tools/pr-review/types";
+import { RefusalError, type PrSnapshot, type PrSource, type ReviewPoster, type ReviewerRunner } from "../tools/pr-review/types";
+import { EXAMPLE_POLICY, configWith, entry } from "./pr-review-policy-fixture";
 
 const NO_ENV = {};
 const FIXTURE_IDENTITY = { names: [], emails: [], username: "fixture-user", hostname: "fixture-host" };
@@ -40,66 +40,75 @@ afterAll(() => {
   rmSync(NEUTRAL_DIR, { recursive: true, force: true });
 });
 
+// #146: review and snapshot need --repo and --config. HUB_ARGS names a real, valid hub config whose
+// entry covers the repository fixtureSnapshot() is in.
+const CONFIG_DIR = mkdtempSync(join(tmpdir(), "pr-review-cli-config-"));
+afterAll(() => {
+  rmSync(CONFIG_DIR, { recursive: true, force: true });
+});
+function writeHubConfig(name: string, repos: unknown[]): string {
+  const path = join(CONFIG_DIR, name);
+  writeFileSync(path, configWith(repos));
+  return path;
+}
+const HUB_CONFIG = writeHubConfig("hub.json", [entry({ repo: "owner/name" })]);
+const HUB_ARGS = ["--repo", "owner/name", "--config", HUB_CONFIG];
+
 describe("parseCliArgs(): review", () => {
   test("parses a posting run", () => {
-    expect(parseCliArgs(["review", "--pr", "132", "--app-id", "123456", "--key-stdin", "--post", "--json"], NO_ENV)).toEqual({
+    expect(parseCliArgs(["review", "--pr", "132", "--app-id", "123456", "--key-stdin", "--post", "--json", ...HUB_ARGS], NO_ENV)).toEqual({
       command: "review",
-      repo: DEFAULT_REPO,
+      repo: "owner/name",
       pr: 132,
       appId: "123456",
       post: true,
       commentOnly: false,
       json: true,
       expectHead: null,
-      policyPath: null,
+      configPath: HUB_CONFIG,
     });
   });
 
-  // #318
-  test("parses --repo with an absolute --policy", () => {
-    const policyPath = join(NEUTRAL_DIR, "policy.json");
-    expect(parseCliArgs(["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--repo", "owner/example", "--policy", policyPath], NO_ENV)).toMatchObject({
-      repo: "owner/example",
-      policyPath,
-    });
-  });
-
-  test("DEFAULT_REPO is the repository CORE_POLICY is built in for", () => {
-    expect(DEFAULT_REPO).toBe(CORE_POLICY.repo);
+  // premerge's default, and the origin tools/publish holds the reviewer's checkout to.
+  test("DEFAULT_REPO is this repository", () => {
+    expect(DEFAULT_REPO).toBe("Cringely/agent-harness-core");
   });
 
   // #155
   test("parses --expect-head", () => {
     const sha = "a".repeat(40);
-    expect(parseCliArgs(["review", "--pr", "132", "--app-id", "123456", "--key-stdin", "--expect-head", sha], NO_ENV)).toMatchObject({
+    expect(parseCliArgs(["review", "--pr", "132", "--app-id", "123456", "--key-stdin", "--expect-head", sha, ...HUB_ARGS], NO_ENV)).toMatchObject({
       expectHead: sha,
     });
   });
 
   test("takes the App id from the environment when the flag is absent", () => {
-    expect(parseCliArgs(["review", "--pr", "7", "--key-stdin"], { PR_REVIEW_APP_ID: "654321" })).toMatchObject({ appId: "654321", post: false });
+    expect(parseCliArgs(["review", "--pr", "7", "--key-stdin", ...HUB_ARGS], { PR_REVIEW_APP_ID: "654321" })).toMatchObject({ appId: "654321", post: false });
   });
 
   // The operator ruled on 2026-09-11 that the key reaches the tool only on stdin, so there is no key
   // file option to accept, and a run without --key-stdin is refused rather than left to wait on a
   // terminal.
   test.each([
-    [["review", "--app-id", "1", "--key-stdin"]],
-    [["review", "--pr", "0", "--app-id", "1", "--key-stdin"]],
-    [["review", "--pr", "seven", "--app-id", "1", "--key-stdin"]],
-    [["review", "--pr", "7", "--key-stdin"]],
-    [["review", "--pr", "7", "--app-id", "1"]],
-    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--key-file", "/abs/app.pem"]],
-    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--comment-only"]],
-    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--expect-head", "not-a-sha"]],
-    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--expect-head", "A".repeat(40)]],
-    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--expect-head", "a".repeat(39)]],
-    // #318: a relative --policy, and --policy without --repo (an operator who
-    // forgot --repo would otherwise review this repository's pull request of the same number).
-    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--repo", "owner/example", "--policy", "policy.json"]],
-    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--policy", join(NEUTRAL_DIR, "policy.json")]],
-    [["snapshot", "--pr", "7", "--app-id", "1", "--key-stdin", "--policy", join(NEUTRAL_DIR, "policy.json")]],
-    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--repo", "owner/example", "--policy", ""]],
+    [["review", "--app-id", "1", "--key-stdin", ...HUB_ARGS]],
+    [["review", "--pr", "0", "--app-id", "1", "--key-stdin", ...HUB_ARGS]],
+    [["review", "--pr", "seven", "--app-id", "1", "--key-stdin", ...HUB_ARGS]],
+    [["review", "--pr", "7", "--key-stdin", ...HUB_ARGS]],
+    [["review", "--pr", "7", "--app-id", "1", ...HUB_ARGS]],
+    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--key-file", "/abs/app.pem", ...HUB_ARGS]],
+    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--comment-only", ...HUB_ARGS]],
+    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--expect-head", "not-a-sha", ...HUB_ARGS]],
+    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--expect-head", "A".repeat(40), ...HUB_ARGS]],
+    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--expect-head", "a".repeat(39), ...HUB_ARGS]],
+    // #146: a missing, relative or empty --config, and a missing --repo (an operator who forgot it
+    // must not get some default repository's pull request of the same number reviewed).
+    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--repo", "owner/name"]],
+    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--repo", "owner/name", "--config", "hub.json"]],
+    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--repo", "owner/name", "--config", ""]],
+    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--config", HUB_CONFIG]],
+    [["snapshot", "--pr", "7", "--app-id", "1", "--key-stdin", "--repo", "owner/name"]],
+    [["snapshot", "--pr", "7", "--app-id", "1", "--key-stdin", "--config", HUB_CONFIG]],
+    [["review", "--pr", "7", "--app-id", "1", "--key-stdin"]],
     [["no-such-command"]],
   ])("rejects %p", (argv) => {
     expect(() => parseCliArgs(argv, NO_ENV)).toThrow(UsageError);
@@ -112,16 +121,16 @@ describe("parseCliArgs(): review", () => {
 
 describe("parseCliArgs(): snapshot", () => {
   test("parses, and always reports as JSON", () => {
-    expect(parseCliArgs(["snapshot", "--pr", "132", "--app-id", "1", "--key-stdin"], NO_ENV)).toEqual({
+    expect(parseCliArgs(["snapshot", "--pr", "132", "--app-id", "1", "--key-stdin", ...HUB_ARGS], NO_ENV)).toEqual({
       command: "snapshot",
-      repo: DEFAULT_REPO,
+      repo: "owner/name",
       pr: 132,
       appId: "1",
       post: false,
       commentOnly: false,
       json: true,
       expectHead: null,
-      policyPath: null,
+      configPath: HUB_CONFIG,
     });
   });
 
@@ -129,14 +138,14 @@ describe("parseCliArgs(): snapshot", () => {
   // running a review at all.
   test("parses --expect-head", () => {
     const sha = "b".repeat(40);
-    expect(parseCliArgs(["snapshot", "--pr", "132", "--app-id", "1", "--key-stdin", "--expect-head", sha], NO_ENV)).toMatchObject({
+    expect(parseCliArgs(["snapshot", "--pr", "132", "--app-id", "1", "--key-stdin", "--expect-head", sha, ...HUB_ARGS], NO_ENV)).toMatchObject({
       expectHead: sha,
     });
   });
 
   test.each([
-    [["snapshot", "--pr", "132", "--app-id", "1", "--key-stdin", "--post"]],
-    [["snapshot", "--pr", "132", "--app-id", "1", "--key-stdin", "--comment-only"]],
+    [["snapshot", "--pr", "132", "--app-id", "1", "--key-stdin", "--post", ...HUB_ARGS]],
+    [["snapshot", "--pr", "132", "--app-id", "1", "--key-stdin", "--comment-only", ...HUB_ARGS]],
   ])("rejects a posting flag %p", (argv) => {
     expect(() => parseCliArgs(argv, NO_ENV)).toThrow(UsageError);
   });
@@ -161,13 +170,13 @@ describe("summarizeSnapshot()", () => {
       linkedIssues: [{ number: 127, title: "ISSUE-TITLE", body: "ISSUE-BODY" }],
       trustedContext: [{ path: "CONTRIBUTING.md", content: "TRUSTED-TEXT" }],
       livingDocs: [{ path: "README.md", content: "LIVING-DOC-TEXT" }],
-      workflowText: ["jobs:", ...CORE_POLICY.requiredChecks.flatMap((c, i) => [`  job-${i}:`, `    name: ${c.name}`])].join("\n"),
-      checkRuns: syntheticCheckRuns("passed", CORE_POLICY.requiredChecks),
+      workflowText: ["jobs:", ...EXAMPLE_POLICY.requiredChecks.flatMap((c, i) => [`  job-${i}:`, `    name: ${c.name}`])].join("\n"),
+      checkRuns: syntheticCheckRuns("passed", EXAMPLE_POLICY.requiredChecks),
     };
-    const summary = summarizeSnapshot(snapshot, CORE_POLICY);
+    const summary = summarizeSnapshot(snapshot, EXAMPLE_POLICY);
     expect(summary.verification).toEqual({ state: "passed", reasons: [] });
     expect(summary.extraWorkflowsPresent).toEqual({});
-    const extra = summarizeSnapshot({ ...snapshot, extraWorkflowTexts: { ".github/workflows/a.yml": "jobs: {}", ".github/workflows/b.yml": null } }, CORE_POLICY);
+    const extra = summarizeSnapshot({ ...snapshot, extraWorkflowTexts: { ".github/workflows/a.yml": "jobs: {}", ".github/workflows/b.yml": null } }, EXAMPLE_POLICY);
     expect(extra.extraWorkflowsPresent).toEqual({ ".github/workflows/a.yml": true, ".github/workflows/b.yml": false });
     expect(Object.keys(summary)).not.toContain("policyRepo");
     expect(summary.linkedIssues).toEqual([127]);
@@ -429,7 +438,7 @@ class TestExit extends Error {
 const fakeExit = (code: number): never => {
   throw new TestExit(code);
 };
-const ARGV = ["review", "--pr", "7", "--app-id", "1", "--key-stdin"];
+const ARGV = ["review", "--pr", "7", "--app-id", "1", "--key-stdin", ...HUB_ARGS];
 
 describe("main(): BUN-CWD", () => {
   test("refuses, before reading the key, when the cwd is the repository root", async () => {
@@ -488,7 +497,7 @@ describe("main(): stdin-refusal process.exit carry-forward", () => {
 const CLI_PATH = join(REPO_ROOT, "tools", "pr-review", "cli.ts");
 
 function runCli(cwd: string): { exitCode: number; stderr: string } {
-  const proc = Bun.spawnSync([process.execPath, CLI_PATH, "review", "--pr", "1", "--app-id", "1", "--key-stdin"], {
+  const proc = Bun.spawnSync([process.execPath, CLI_PATH, "review", "--pr", "1", "--app-id", "1", "--key-stdin", ...HUB_ARGS], {
     cwd,
     stdin: "ignore",
     stdout: "pipe",
@@ -662,12 +671,11 @@ function fixtureSnapshot(headSha: string): PrSnapshot {
     headSha,
     isOpen: true,
     // #195: null rather than a real diff string. pipeline.ts refuses to call deps.runner.run() at
-    // all once snapshot.diff === null, before any size check. Every "review" case below reaches
-    // main() with a real ClaudeCliRunner (cli.ts constructs one unconditionally, it is not on the
-    // CliIo seam), so the null diff keeps a regression in the --expect-head wiring the #167 tests
-    // pin from reaching a live claude process under the account's own login. Do not add a review
-    // case without --expect-head to prove this line: with the runner off the seam, such a case
-    // starts claude the moment this line regresses. Checked during review of #216 with a stub claude
+    // all once snapshot.diff === null, before any size check. Every "review" case that leaves
+    // CliIo's buildRunner unset reaches main() with a real ClaudeCliRunner, so the null diff keeps a
+    // regression in the --expect-head wiring the #167 tests pin from reaching a live claude process
+    // under the account's own login. A review case without --expect-head, or with a diff, sets
+    // buildRunner: without it, such a case starts claude the moment this line regresses. Checked during review of #216 with a stub claude
     // placed first on PATH when bun launched (Bun.which ignores a later change to process.env.PATH,
     // so a stub added at runtime proves nothing).
     diff: null,
@@ -680,7 +688,7 @@ function fixtureSnapshot(headSha: string): PrSnapshot {
     trustedContext: [],
     livingDocs: [],
     workflowText: "jobs:\n",
-    checkRuns: syntheticCheckRuns("passed", CORE_POLICY.requiredChecks),
+    checkRuns: syntheticCheckRuns("passed", EXAMPLE_POLICY.requiredChecks),
   };
 }
 
@@ -710,7 +718,7 @@ describe("main(): --expect-head wiring and refusal shape (#167)", () => {
     const log = console.log;
     console.log = (...args: unknown[]) => printed.push(args.join(" "));
     try {
-      const argv = ["review", "--pr", "9", "--app-id", "1", "--key-stdin", "--json", "--expect-head", "b".repeat(40)];
+      const argv = ["review", "--pr", "9", "--app-id", "1", "--key-stdin", "--json", "--expect-head", "b".repeat(40), ...HUB_ARGS];
       const code = await main(argv, fixtureIo("a".repeat(40)));
       expect(code).toBe(2);
       const parsed = JSON.parse(printed.join("\n"));
@@ -726,7 +734,7 @@ describe("main(): --expect-head wiring and refusal shape (#167)", () => {
     const error = console.error;
     console.error = (...args: unknown[]) => printed.push(args.join(" "));
     try {
-      const argv = ["review", "--pr", "9", "--app-id", "1", "--key-stdin", "--expect-head", "1".repeat(40)];
+      const argv = ["review", "--pr", "9", "--app-id", "1", "--key-stdin", "--expect-head", "1".repeat(40), ...HUB_ARGS];
       const code = await main(argv, fixtureIo("2".repeat(40)));
       expect(code).toBe(2);
       expect(printed.join("\n")).toContain("refused: refusing to review");
@@ -743,7 +751,7 @@ describe("main(): --expect-head wiring and refusal shape (#167)", () => {
     const log = console.log;
     console.log = (...args: unknown[]) => printed.push(args.join(" "));
     try {
-      const argv = ["snapshot", "--pr", "9", "--app-id", "1", "--key-stdin", "--expect-head", "c".repeat(40)];
+      const argv = ["snapshot", "--pr", "9", "--app-id", "1", "--key-stdin", "--expect-head", "c".repeat(40), ...HUB_ARGS];
       const code = await main(argv, fixtureIo("d".repeat(40)));
       expect(code).toBe(2);
       const parsed = JSON.parse(printed.join("\n"));
@@ -762,7 +770,7 @@ describe("main(): --expect-head wiring and refusal shape (#167)", () => {
     const log = console.log;
     console.log = (...args: unknown[]) => printed.push(args.join(" "));
     try {
-      const argv = ["snapshot", "--pr", "9", "--app-id", "1", "--key-stdin", "--expect-head", head];
+      const argv = ["snapshot", "--pr", "9", "--app-id", "1", "--key-stdin", "--expect-head", head, ...HUB_ARGS];
       const code = await main(argv, fixtureIo(head));
       expect(code).toBe(0);
       const parsed = JSON.parse(printed.join("\n"));
@@ -790,7 +798,7 @@ describe("main(): snapshot's own refusals reach the same JSON shape as review's 
     console.log = (...args: unknown[]) => printed.push(args.join(" "));
     try {
       const io = { cwd: () => NEUTRAL_DIR, exit: fakeExit, stdin: KEY_STDIN, buildSource: () => new RefusingSnapshotSource() };
-      const argv = ["snapshot", "--pr", "9", "--app-id", "1", "--key-stdin"];
+      const argv = ["snapshot", "--pr", "9", "--app-id", "1", "--key-stdin", ...HUB_ARGS];
       const code = await main(argv, io);
       expect(code).toBe(2);
       const parsed = JSON.parse(printed.join("\n"));
@@ -804,42 +812,24 @@ describe("main(): snapshot's own refusals reach the same JSON shape as review's 
   });
 });
 
-// #318: an unconfigured repository gets no review. main() resolves the policy after the BUN-CWD
-// check and before the key is read, so a refusal here never reads stdin, never builds a GitHub
-// client, and never makes a network call.
-describe("main(): the repository policy (#318)", () => {
-  const POLICY_DIR = mkdtempSync(join(tmpdir(), "pr-review-cli-policy-"));
-  afterAll(() => {
-    rmSync(POLICY_DIR, { recursive: true, force: true });
-  });
-  const writePolicy = (name: string, repos: unknown[]) => {
-    const path = join(POLICY_DIR, name);
-    writeFileSync(path, JSON.stringify({ version: 1, repos }));
-    return path;
-  };
-  const listed = writePolicy("listed.json", [
-    { repo: "owner/other", ciWorkflowPath: ".github/workflows/ci.yml", requiredChecks: [{ name: "build", appSlug: "github-actions" }] },
-    { repo: "owner/example", ciWorkflowPath: ".github/workflows/ci.yml", requiredChecks: [{ name: "build", appSlug: "github-actions" }] },
-  ]);
-  // An entry with no readable repo cannot be attributed to any repository, so the whole file refuses.
-  const invalid = writePolicy("invalid.json", [{ ciWorkflowPath: ".github/workflows/ci.yml", requiredChecks: [] }]);
-  // #349: one entry invalid on its own, beside a valid entry that reads two workflows.
-  const partlyInvalid = writePolicy("partly-invalid.json", [
-    { repo: "owner/other", ciWorkflowPath: "../x.yml", requiredChecks: [] },
-    {
-      repo: "owner/example",
-      ciWorkflowPath: ".github/workflows/ci.yml",
+// #146: a repository gets the policy its hub config entry gives it, and one with no entry gets no
+// review. main() resolves the policy after the BUN-CWD check and before the key is read, so a
+// refusal here never reads stdin, never builds a GitHub client, and never makes a network call.
+describe("main(): the repository policy (#146)", () => {
+  const listed = writeHubConfig("listed.json", [
+    entry({ repo: "owner/other" }),
+    entry({
       requiredChecks: [
         { name: "build", appSlug: "github-actions" },
         { name: "docs", appSlug: "github-actions", workflowPath: ".github/workflows/docs.yml" },
         { name: "CodeQL", appSlug: "github-advanced-security" },
       ],
-      cannotVouchAdd: ["scripts/"],
-    },
+    }),
   ]);
+  const partlyInvalid = writeHubConfig("partly-invalid.json", [entry({ repo: "owner/other", ciWorkflowPath: "../x.yml" }), entry()]);
 
   // Every seam that would mean the run got past the policy records the call instead.
-  function spyIo() {
+  function spyIo(snap: Partial<PrSnapshot> = {}) {
     const calls = { stdin: 0, buildSource: [] as unknown[][] };
     const io = {
       cwd: () => NEUTRAL_DIR,
@@ -853,8 +843,12 @@ describe("main(): the repository policy (#318)", () => {
       },
       buildSource: (...args: unknown[]) => {
         calls.buildSource.push(args);
-        return new FakeSource({ ...fixtureSnapshot("a".repeat(40)), repo: "owner/example" });
+        return new FakeSource({ ...fixtureSnapshot("a".repeat(40)), repo: "owner/example", ...snap });
       },
+      // A clean review, so the computed event turns on verification alone.
+      buildRunner: (): ReviewerRunner => ({
+        run: async () => ({ ok: true, output: { summary: "s", findings: [], observed_instructions: [] }, model: "claude-opus-5-5", tools: ["StructuredOutput"] }),
+      }),
       loadIdentity: () => ({ ok: true as const, decl: FIXTURE_IDENTITY, declared: true, accountEmail: false }),
     };
     return { io, calls };
@@ -878,24 +872,25 @@ describe("main(): the repository policy (#318)", () => {
 
   const base = ["--pr", "9", "--app-id", "1", "--key-stdin"];
 
-  test("another repository with no --policy refuses with exit 2, before the key is read", async () => {
-    const { io, calls } = spyIo();
-    const result = await capture(["review", ...base, "--json", "--repo", "owner/example"], io);
-    expect(result.code).toBe(2);
-    const parsed = JSON.parse(result.out);
-    expect(parsed.status).toBe("refused");
-    expect(parsed.refusal).toContain("--policy");
-    expect(calls.stdin).toBe(0);
-    expect(calls.buildSource).toEqual([]);
+  // This repository included: nothing is built in, so its own pull requests need the file too.
+  test.each(["review", "snapshot"])("%s with no --config or no --repo is a usage error, before the key is read", async (command) => {
+    for (const flags of [["--repo", DEFAULT_REPO], ["--config", listed], []]) {
+      const { io, calls } = spyIo();
+      const result = await capture([command, ...base, ...flags], io);
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("usage error");
+      expect(calls.stdin).toBe(0);
+      expect(calls.buildSource).toEqual([]);
+    }
   });
 
-  test("a repository the policy file does not list refuses, naming no path and no other repository", async () => {
+  test.each(["owner/unlisted", DEFAULT_REPO])("%s, which the file does not list, refuses, naming no path and no other repository", async (repo) => {
     const { io, calls } = spyIo();
-    const result = await capture(["review", ...base, "--json", "--repo", "owner/unlisted", "--policy", listed], io);
+    const result = await capture(["review", ...base, "--json", "--repo", repo, "--config", listed], io);
     expect(result.code).toBe(2);
     expect(JSON.parse(result.out).status).toBe("refused");
     for (const text of [result.out, result.err]) {
-      expect(text).not.toContain(POLICY_DIR);
+      expect(text).not.toContain(CONFIG_DIR);
       expect(text).not.toContain("listed.json");
       expect(text).not.toContain("owner/other");
       expect(text).not.toContain("owner/example");
@@ -905,76 +900,66 @@ describe("main(): the repository policy (#318)", () => {
     expect(calls.buildSource).toEqual([]);
   });
 
-  test("an invalid policy file refuses even for the built-in repository", async () => {
+  // One invalid entry stops every repository in the file, the valid one included.
+  test.each(["owner/other", "owner/example"])("a file with one invalid entry refuses %s before the key is read, naming the entry's key path", async (repo) => {
     const { io, calls } = spyIo();
-    const result = await capture(["snapshot", ...base, "--repo", CORE_POLICY.repo, "--policy", invalid], io);
-    expect(result.code).toBe(2);
-    expect(JSON.parse(result.out).refusal).toContain("policy file is invalid");
-    expect(result.out).not.toContain(POLICY_DIR);
-    expect(calls.stdin).toBe(0);
-    expect(calls.buildSource).toEqual([]);
-  });
-
-  test("an entry invalid on its own refuses its repository before the key is read, naming the entry's key path", async () => {
-    const { io, calls } = spyIo();
-    const result = await capture(["snapshot", ...base, "--repo", "owner/other", "--policy", partlyInvalid], io);
+    const result = await capture(["snapshot", ...base, "--repo", repo, "--config", partlyInvalid], io);
     expect(result.code).toBe(2);
     const refusal = JSON.parse(result.out).refusal as string;
-    expect(refusal).toContain("entry for this repository is invalid");
-    expect(refusal).toContain("repos[0].");
-    expect(refusal).not.toContain("owner/example");
-    expect(result.out).not.toContain(POLICY_DIR);
+    expect(refusal).toContain("the hub config is invalid");
+    expect(refusal).toContain("repos[0].ciWorkflowPath");
+    expect(refusal).not.toContain("owner/");
+    expect(result.out).not.toContain(CONFIG_DIR);
     expect(calls.stdin).toBe(0);
     expect(calls.buildSource).toEqual([]);
   });
 
-  test("another repository's invalid entry does not stop this one, and the client gets its extra workflow paths", async () => {
+  test("a listed repository proceeds, and the client is built with that entry's workflow paths", async () => {
     const { io, calls } = spyIo();
-    const result = await capture(["snapshot", ...base, "--repo", "owner/example", "--policy", partlyInvalid], io);
-    expect(result.code).toBe(0);
-    expect(calls.buildSource.length).toBe(1);
-    expect(calls.buildSource[0]![4]).toBe(".github/workflows/ci.yml");
-    expect(calls.buildSource[0]![5]).toEqual([".github/workflows/docs.yml"]);
-  });
-
-  test("another repository's invalid entry does not stop the built-in repository", async () => {
-    const { io, calls } = spyIo();
-    const result = await capture(["snapshot", ...base, "--repo", CORE_POLICY.repo, "--policy", partlyInvalid], io);
-    expect(result.code).toBe(0);
-    expect(calls.buildSource[0]![4]).toBe(CORE_POLICY.ciWorkflowPath);
-    expect(calls.buildSource[0]![5]).toEqual([]);
-  });
-
-  test("a listed repository proceeds, and the client is built with that entry's workflow path", async () => {
-    const { io, calls } = spyIo();
-    const result = await capture(["snapshot", ...base, "--repo", "owner/example", "--policy", listed], io);
+    const result = await capture(["snapshot", ...base, "--repo", "owner/example", "--config", listed], io);
     expect(result.code).toBe(0);
     expect(calls.buildSource.length).toBe(1);
     expect(calls.buildSource[0]![0]).toBe("owner/example");
     expect(calls.buildSource[0]![4]).toBe(".github/workflows/ci.yml");
+    expect(calls.buildSource[0]![5]).toEqual([".github/workflows/docs.yml"]);
     // Verification in the summary is computed under the entry's checks, not this repository's.
     const summary = JSON.parse(result.out);
     expect(summary.verification.reasons.join(" ")).toContain('"build"');
-    expect(summary.verification.reasons.join(" ")).not.toContain(CORE_POLICY.requiredChecks[0]!.name);
+    expect(summary.verification.reasons.join(" ")).not.toContain(EXAMPLE_POLICY.requiredChecks[0]!.name);
   });
 
-  // main() must hand runReview the resolved policy. With CORE_POLICY passed
-  // instead, the pipeline's repo guard refuses this owner/example snapshot, and even without the
-  // guard the verification would name CORE_POLICY's checks rather than "build".
-  test("a review run passes the resolved policy, not CORE_POLICY, to runReview", async () => {
+  // main() must hand runReview the resolved policy. With another entry's passed instead, the
+  // pipeline's repo guard refuses this owner/example snapshot.
+  test("a review run passes the resolved policy to runReview", async () => {
     const { io } = spyIo();
-    const result = await capture(["review", ...base, "--json", "--repo", "owner/example", "--policy", listed], io);
+    const result = await capture(["review", ...base, "--json", "--repo", "owner/example", "--config", listed], io);
     expect(result.code).toBe(0);
     const outcome = JSON.parse(result.out);
     expect(outcome.status).toBe("dry-run");
     expect(outcome.verification.reasons.join(" ")).toContain('"build"');
-    for (const check of CORE_POLICY.requiredChecks) expect(outcome.verification.reasons.join(" ")).not.toContain(check.name);
+    for (const check of EXAMPLE_POLICY.requiredChecks) expect(outcome.verification.reasons.join(" ")).not.toContain(check.name);
   });
 
-  test("the built-in repository with no --policy still proceeds with CORE_POLICY's workflow path", async () => {
-    const { io, calls } = spyIo();
-    const result = await capture(["snapshot", ...base], io);
-    expect(result.code).toBe(0);
-    expect(calls.buildSource[0]![4]).toBe(CORE_POLICY.ciWorkflowPath);
+  // The entry's mode decides whether an approval can be posted at all. A dry run reports the event
+  // a posting run would post, and both runs here compute APPROVE.
+  test("an entry in comment-only mode limits the run to COMMENT with no --comment-only flag, and one in post mode does not", async () => {
+    const approvable = (repo: string): Partial<PrSnapshot> => ({
+      repo,
+      diff: "diff --git a/a.ts b/a.ts",
+      workflowText: "jobs:\n  build:\n    runs-on: x\n",
+      checkRuns: syntheticCheckRuns("passed", [{ name: "build", appSlug: "github-actions" }]),
+    });
+    const modes = writeHubConfig("modes.json", [entry(), entry({ repo: "owner/quiet", mode: "comment-only" })]);
+    const events: Record<string, unknown> = {};
+    for (const repo of ["owner/example", "owner/quiet"]) {
+      const { io } = spyIo(approvable(repo));
+      const result = await capture(["review", ...base, "--json", "--repo", repo, "--config", modes], io);
+      const outcome = JSON.parse(result.out);
+      events[repo] = [outcome.status, outcome.computedEvent, outcome.event];
+    }
+    expect(events).toEqual({
+      "owner/example": ["dry-run", "APPROVE", "APPROVE"],
+      "owner/quiet": ["dry-run", "APPROVE", "COMMENT"],
+    });
   });
 });

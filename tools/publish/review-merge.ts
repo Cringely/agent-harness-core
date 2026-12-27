@@ -2,14 +2,13 @@
 // repository at an explicit pin, and merge only on what merge-decision.ts allows. In order:
 //
 //   1. config names an owner identity for the repository. This tool's own checkout is clean, cloned
-//      from the repository this tool comes from (cli.ts passes CORE_POLICY.repo), at --tool-head, and
+//      from the repository this tool comes from (cli.ts passes DEFAULT_REPO), at --tool-head, and
 //      --tool-head is that repository's default branch head, because the code that holds the token
 //      and makes the merge decision must be reviewed code. A fork's default branch head is not
 //      reviewed code, so any other origin refuses
-//   2. config names a reviewer for the repository, with a policy file for any repository but the
-//      reviewer's built-in one (tools/pr-review refuses those without --policy). With
-//      --allow-admin, the reason file reads and passes the same text gates as a body. The reviewer
-//      checkout holds tools/pr-review/cli.ts
+//   2. config names a reviewer for the repository, with a policyFile (the hub config tools/pr-review
+//      requires as --config). With --allow-admin, the reason file reads and passes the same text
+//      gates as a body. The reviewer checkout holds tools/pr-review/cli.ts
 //   3. the pull request is open, not a draft, from this repository, and into the default branch.
 //      Its head is pinned here as the head to review
 //   4. closing keywords in the title, the body and every commit message equal --closes (early, so
@@ -24,8 +23,8 @@
 //      owner's token, so a checkout of the reviewed repository would hand both to whatever anyone who
 //      can write to that repository's default branch put there
 //   7. the reviewer runs from the work directory, outside every checkout, with the key piped from
-//      the configured key command, --expect-head pinned, --post, --json and, for any repository
-//      but the reviewer's built-in one, --policy
+//      the configured key command, --expect-head pinned, --post, --json
+//      and --config
 //   8. the pull request is read again (waiting out an UNKNOWN merge state), the closing-keyword
 //      audit repeats, and decideMerge rules. What tells it whether the change touches a code-owned
 //      path is read first, on every run: CODEOWNERS at the default branch head (the base, never the
@@ -72,7 +71,6 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { stripControlChars } from "../pr-review/cli";
 import type { IdentityLoad } from "../pr-review/identity";
-import { CORE_POLICY } from "../pr-review/repo-policy";
 import { ownerIdentity, reviewerConfig, type OwnerIdentity, type PublishConfig, type ReviewerConfig } from "./config";
 import { AfterWriteError, PublishError, PublishRefusal } from "./errors";
 import { parseRepo } from "../pr-review/types";
@@ -109,7 +107,7 @@ export interface ReviewMergeContext {
   workDir: string;
   // The checkout this tool runs from. cli.ts passes the repository root above tools/publish.
   toolRoot: string;
-  // The repository that checkout must be cloned from, as owner/name. cli.ts passes CORE_POLICY.repo.
+  // The repository that checkout must be cloned from, as owner/name. cli.ts passes DEFAULT_REPO.
   toolRepo: string;
   bunPath: string;
   exists: (path: string) => boolean;
@@ -156,14 +154,13 @@ function assertMergeMessageClean(ctx: ReviewMergeContext, args: ReviewMergeArgs,
   ]);
 }
 
-// tools/pr-review reviews its built-in repository without --policy and refuses every other one
-// without it. It compares the name exactly, so this does too.
-export function reviewerPolicyArgs(repo: string, reviewer: Pick<ReviewerConfig, "policyFile">): string[] {
-  if (repo === CORE_POLICY.repo) return [];
+// tools/pr-review reviews no repository without --config, which it accepts only beside the --repo
+// every reviewer run below passes.
+export function reviewerPolicyArgs(reviewer: Pick<ReviewerConfig, "policyFile">): string[] {
   if (reviewer.policyFile === null) {
-    throw new PublishRefusal("the publish config's reviewer entry for this repository names no policyFile, which the reviewer needs for any repository but its built-in one");
+    throw new PublishRefusal("the publish config's reviewer entry for this repository names no policyFile, the hub config the reviewer needs");
   }
-  return ["--policy", reviewer.policyFile];
+  return ["--config", reviewer.policyFile];
 }
 
 // True when GitHub's closing links for the merged pull request are exactly --closes, all in repo.
@@ -263,7 +260,7 @@ function assertToolCurrent(ctx: ReviewMergeContext, gh: Gh, owner: OwnerIdentity
 // reviewer exited 2. Every other end is handed back, with the reason it cannot proceed, for
 // reviewMerge to report as a stop after a write.
 async function runReviewer(ctx: ReviewMergeContext, reviewer: ReviewerConfig, cli: string, repo: string, pr: number, head: string): Promise<{ stdout: string; failure: string | null }> {
-  const policy = reviewerPolicyArgs(repo, reviewer);
+  const policy = reviewerPolicyArgs(reviewer);
   const run = await ctx.runner.runPiped(
     { argv: reviewer.keyCommand, cwd: ctx.workDir, env: childEnv(ctx.env, reviewer.keyCommandEnv) },
     {
@@ -397,7 +394,7 @@ export async function reviewMerge(ctx: ReviewMergeContext, args: ReviewMergeArgs
     if (findClosingRefs(adminReason, args.repo).length > 0) throw new PublishRefusal("the admin reason carries a closing keyword");
   }
   const reviewer = reviewerConfig(ctx.config, args.repo);
-  reviewerPolicyArgs(args.repo, reviewer);
+  reviewerPolicyArgs(reviewer);
   const cli = join(reviewer.checkout, "tools", "pr-review", "cli.ts");
   if (!ctx.exists(cli)) throw new PublishRefusal("the reviewer checkout holds no tools/pr-review/cli.ts");
 
