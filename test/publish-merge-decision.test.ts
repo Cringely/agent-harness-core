@@ -67,7 +67,7 @@ const ownership = (...changedFiles: { path: string; previousPath: string | null 
 const file = (path: string, previousPath: string | null = null) => ({ path, previousPath });
 const NOTHING_OWNED = ownership(file("README.md"));
 const TOUCHES_OWNED = ownership(file("README.md"), file("tools/x.ts"));
-const base = { review: APPROVED, reviewedHead: HEAD, currentHead: HEAD, checks: GREEN, mergeState: "CLEAN", allowAdmin: false, ownership: NOTHING_OWNED, bypass: null, method: "merge" };
+const base = { review: APPROVED, reviewedHead: HEAD, currentHead: HEAD, checks: GREEN, mergeState: "CLEAN", allowAdmin: false, ownership: NOTHING_OWNED, bypass: null };
 type Input = Parameters<typeof decideMerge>[0];
 const decide = (overrides: Partial<Input>) => decideMerge({ ...base, ...overrides });
 
@@ -458,7 +458,7 @@ describe("decideMerge(): refuses the bypass when the block is not shown to be th
     ["resolved review threads", { required_review_thread_resolution: true }],
     ["named required reviewers", { required_reviewers: [{ reviewer: { id: 1 } }] }],
     ["an extra approval for unattributed changes", { require_extra_approval_for_unattributed_changes: true }],
-    ["a merge method list without the one used", { allowed_merge_methods: ["squash"] }],
+    ["a merge method list without merge commits", { allowed_merge_methods: ["squash"] }],
     ["a parameter this tool does not know", { novel_requirement: false }],
     ["a count that is not an integer", { required_approving_review_count: "1" }],
     ["a code-owner flag that is not a boolean", { require_code_owner_review: "true" }],

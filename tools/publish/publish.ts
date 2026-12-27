@@ -7,7 +7,7 @@
 //      (tools/pr-review/identity.ts), and title, body and head branch carry no identifying string,
 //      session link or attribution line (scan.ts)
 //   4. the closing keywords equal --closes (none for an issue). A pull request's title counts with
-//      its body: a --merge merge commit carries the title, and a keyword in any commit message
+//      its body: the merge commit carries the title, and a keyword in any commit message
 //      reaching the default branch closes its issue
 //   5. gh is present and holds the configured account's token
 //   6. closing keywords only on a pull request into the default branch

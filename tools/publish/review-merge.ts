@@ -13,8 +13,8 @@
 //   3. the pull request is open, not a draft, from this repository, and into the default branch.
 //      Its head is pinned here as the head to review
 //   4. closing keywords in the title, the body and every commit message equal --closes (early, so
-//      a mismatch costs no model run). The title counts because a --merge merge commit carries it.
-//      For --merge, the title and body also pass the identity scan a published body passes,
+//      a mismatch costs no model run). The title counts because the merge commit carries it.
+//      The title and body also pass the identity scan a published body passes,
 //      because the merge commit carries both onto the default branch
 //   5. `gh pr checks --watch`, bounded by --checks-timeout-min. Then every check must have
 //      succeeded on the pinned head, which must not have moved
@@ -46,13 +46,13 @@
 //      CONTRIBUTING.md requires it for a bypass merge, and it runs before every merge here
 //  10. step 8 runs again in full on fresh reads, because premerge can take up to 10 minutes. Nothing is
 //      merged unless this second decision is also a merge, of the same kind (plain or bypass), and
-//      the title and body equal the ones step 8 read. For --merge, the subject and body built from
+//      the title and body equal the ones step 8 read. The subject and body built from
 //      that audited text pass the identity scan again, since this is the text that lands in git
 //      history and no push hook sees a commit GitHub writes
 //  11. for an administrator-bypass merge, the reason is posted as a pull request comment
 //      (CONTRIBUTING.md has every bypass say why). It is the last write before the merge, after
 //      every check that can refuse, so a refused bypass leaves only the App review behind. Then gh
-//      pr merge with --match-head-commit and, for --merge, that explicit subject and body, so the
+//      pr merge with --match-head-commit and that explicit subject and body, so the
 //      merge commit never carries GitHub's default message built from whatever the title and body
 //      say at merge time
 //  12. the merge is confirmed, and the issues GitHub links the merged pull request to close must be
@@ -95,7 +95,6 @@ export interface ReviewMergeArgs {
   // Required with allowAdmin (cli.ts enforces it). CONTRIBUTING.md has every administrator
   // bypass say why in the pull request, so this text is posted as a comment before such a merge.
   adminReasonFile: string | null;
-  method: "merge" | "rebase";
   checksTimeoutMin: number;
   // The commit of this tool's own repository that every credential-holding step runs from: this
   // tool's checkout and the reviewer checkout must both be clean and at it. cli.ts requires it as
@@ -140,7 +139,7 @@ function auditClosing(gh: Gh, repo: string, view: PrState, declared: number[]): 
   if (!verdict.ok) throw new PublishRefusal(`not merged: ${verdict.reason} across the title, body and commit messages`);
 }
 
-// The merge commit message for a --merge merge: the tool's own subject, and the title and body as
+// The merge commit message: the tool's own subject, and the title and body as
 // auditClosing read them, never as they stand when GitHub writes the commit.
 export function mergeMessage(pr: number, audited: PrState): { subject: string; body: string } {
   const body = audited.body.trim() === "" ? audited.title : `${audited.title}\n\n${audited.body}`;
@@ -148,9 +147,8 @@ export function mergeMessage(pr: number, audited: PrState): { subject: string; b
 }
 
 // The merge commit message lands in the default branch's history, where only a history rewrite
-// removes it, so it is scanned like any published text. A rebase merge writes no message of its own.
+// removes it, so it is scanned like any published text.
 function assertMergeMessageClean(ctx: ReviewMergeContext, args: ReviewMergeArgs, view: PrState): void {
-  if (args.method !== "merge") return;
   const message = mergeMessage(args.pr, view);
   assertClean(ctx, [
     { label: "merge subject", text: message.subject },
@@ -458,7 +456,6 @@ function judgeMerge(ctx: ReviewMergeContext, gh: Gh, args: ReviewMergeArgs, defa
     allowAdmin: args.allowAdmin,
     ownership,
     bypass: args.allowAdmin ? readBypassEvidence(gh, args.repo, args.pr, defaultBranch, head, ownership) : null,
-    method: args.method,
   });
   if (decision.action === "refuse") throw new PublishRefusal(`not merged: ${decision.reason}`);
   return { view, admin: decision.admin };
@@ -498,7 +495,7 @@ async function afterReview(
     gh.commentPr(args.repo, args.pr, adminReason!);
     written.push(`the bypass reason comment on #${args.pr}`);
   }
-  gh.mergePr(args.repo, args.pr, head, args.method, admin, mergeMessage(args.pr, final));
+  gh.mergePr(args.repo, args.pr, head, admin, mergeMessage(args.pr, final));
   written.push(`the merge of #${args.pr}`);
   const merged = gh.mergedState(args.repo, args.pr);
   if (merged.state !== "MERGED" || merged.mergeSha === null) {

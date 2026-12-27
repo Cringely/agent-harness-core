@@ -30,7 +30,6 @@ const ARGS: ReviewMergeArgs = {
   closes: [],
   allowAdmin: false,
   adminReasonFile: null,
-  method: "merge",
   checksTimeoutMin: 30,
   toolHead: TOOL_HEAD,
 };
@@ -467,7 +466,7 @@ describe("review-merge: refuses before the reviewer runs", () => {
     expect(runner.calls.some((call) => call.argv[1] === "pr")).toBe(false);
   });
 
-  // A --merge merge commit carries the title and body onto the default branch, where only a
+  // The merge commit carries the title and body onto the default branch, where only a
   // history rewrite removes them, so they pass the same identity scan a body does when published.
   for (const [name, view] of [
     ["a declared name in the body", { ...VIEW, body: `${VIEW.body}
@@ -475,7 +474,7 @@ Thanks, Fixture Person.
 ` }],
     ["a session link in the title", { ...VIEW, title: "fix: see https://claude.ai/code/session_0123456789abcdef" }],
   ] as const) {
-    test(`a --merge whose title and body carry ${name}`, async () => {
+    test(`a merge whose title and body carry ${name}`, async () => {
       const runner = withReviewer(scenario({ views: [view] }), reviewerSays(APPROVE_OUTPUT));
       await refusal(reviewMerge(ctx(runner), ARGS), runner, "refusing to publish", false);
     });
@@ -569,7 +568,7 @@ Thanks, Fixture Person.
     await refusal(reviewMerge(ctx(runner), ARGS), runner, "default branch", false);
   });
 
-  // Review Focus 5: a --merge merge commit carries the title onto the default branch.
+  // Review Focus 5: the merge commit carries the title onto the default branch.
   test("an undeclared closing keyword in the title", async () => {
     const runner = scenario({ views: [{ ...VIEW, title: "Fixes #12: wait for checks" }] });
     await refusal(reviewMerge(ctx(runner), ARGS), runner, "undeclared: 1", false);
@@ -673,7 +672,7 @@ Thanks, Fixture Person.
 describe("review-merge: refuses after the reviewer runs", () => {
   // The title and body can change while the reviewer runs. The last read before the merge is the
   // text the merge commit carries, so the scan repeats on it.
-  test("a --merge whose title and body gained an identifying string after the first read", async () => {
+  test("a merge whose title and body gained an identifying string after the first read", async () => {
     const dirty = { ...VIEW, body: `${VIEW.body}
 Thanks, Fixture Person.
 ` };
@@ -761,10 +760,10 @@ Thanks, Fixture Person.
     }
   }
 
-  test("an administrator bypass by a merge method the base branch's review rule does not allow", async () => {
-    const rules = RULES.map((rule) => (rule.type === "pull_request" ? { ...rule, parameters: { ...rule.parameters, allowed_merge_methods: ["merge"] } } : rule));
+  test("an administrator bypass when the base branch's review rule does not allow a merge commit", async () => {
+    const rules = RULES.map((rule) => (rule.type === "pull_request" ? { ...rule, parameters: { ...rule.parameters, allowed_merge_methods: ["squash", "rebase"] } } : rule));
     const runner = withReviewer(scenario({ files: OWNED_FILES, rules, views: BLOCKED, extra: [on(["gh", "pr", "comment"], {})] }), reviewerSays(APPROVE_OUTPUT));
-    await refusal(reviewMerge(ctx(runner), { ...ADMIN_ARGS, method: "rebase" }), runner, "pull_request rule", true);
+    await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, "pull_request rule", true);
   });
 
   // #373: GitHub reported CLEAN for pull requests on an owned path, so the tool checks ownership
@@ -1106,15 +1105,6 @@ describe("reviewerPolicyArgs()", () => {
     expect(() => reviewerPolicyArgs(REPO, { policyFile: null })).toThrow(PublishRefusal);
     // tools/pr-review compares the built-in repository's name exactly, so a case-shifted name is another repository.
     expect(() => reviewerPolicyArgs(CORE_POLICY.repo.toUpperCase(), { policyFile: null })).toThrow(PublishRefusal);
-  });
-});
-
-describe("review-merge: rebase", () => {
-  test("a rebase merge writes no merge message, so its title and body are not held to the merge-message scan", async () => {
-    const runner = withReviewer(scenario({ views: [{ ...VIEW, body: `${VIEW.body}
-Thanks, Fixture Person.
-` }] }), reviewerSays(APPROVE_OUTPUT));
-    expect(await reviewMerge(ctx(runner), { ...ARGS, method: "rebase" })).toContain("merged #9");
   });
 });
 

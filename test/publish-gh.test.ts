@@ -316,13 +316,13 @@ describe("publishing calls", () => {
     expect(() => gh(runner).createIssue(REPO, "t", "b")).toThrow(PublishError);
   });
 
-  test("mergePr pins the head, sets a --merge commit's message, and adds --admin only when asked", () => {
+  test("mergePr pins the head, sets the merge commit's message, and adds --admin only when asked", () => {
     const runner = new FakeRunner([TOKEN, on(["gh", "pr", "merge"], {})]);
     const client = gh(runner);
     const message = { subject: "Merge pull request #7", body: "title" };
-    client.mergePr(REPO, 7, HEAD, "merge", false, message);
-    client.mergePr(REPO, 7, HEAD, "rebase", true, message);
-    expect(runner.calls[1]!.argv).toEqual([
+    client.mergePr(REPO, 7, HEAD, false, message);
+    client.mergePr(REPO, 7, HEAD, true, message);
+    const argv = [
       "gh",
       "pr",
       "merge",
@@ -332,10 +332,10 @@ describe("publishing calls", () => {
       `--match-head-commit=${HEAD}`,
       "--subject=Merge pull request #7",
       "--body-file=-",
-    ]);
-    expect(runner.calls[1]!.options.stdin).toBe("title");
-    expect(runner.calls[2]!.argv).toEqual(["gh", "pr", "merge", "7", `--repo=${REPO}`, "--rebase", `--match-head-commit=${HEAD}`, "--admin"]);
-    expect(runner.calls[2]!.options.stdin).toBeUndefined();
+    ];
+    expect(runner.calls[1]!.argv).toEqual(argv);
+    expect(runner.calls[2]!.argv).toEqual([...argv, "--admin"]);
+    for (const call of [runner.calls[1]!, runner.calls[2]!]) expect(call.options.stdin).toBe("title");
   });
 
   test("mergedState reads the closing references, and an unreadable list as null", () => {

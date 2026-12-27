@@ -177,7 +177,9 @@ One entry per consequential choice, written when the choice is made. Roles only,
 
 ## 2026-12-27: review-merge checks protected paths itself on every merge (#373)
 
-- Choice: `review-merge` reads CODEOWNERS and the changed files on every merge, and refuses a change to a protected path unless `--allow-admin` was passed. With the flag, such a change merges only through the administrator bypass and its checks, whatever merge state GitHub reports. It also refuses when it cannot tell whether a path is protected.
+- Choice: `review-merge` reads CODEOWNERS and the files GitHub's test merge changes on every run, and refuses a change to a protected path unless `--allow-admin` was passed. With the flag, such a change merges only when every administrator bypass check passes, whatever merge state GitHub reports. It also refuses when it cannot tell whether a path is protected. It decides again from fresh reads just before the merge.
+- Choice: `review-merge` makes only merge commits. The rebase method is removed, because a rebase can write changes the test merge does not show.
 - Rejected: relying on GitHub's merge state, because it reported `CLEAN` on such pull requests.
 - Rejected: merging under `--allow-admin` without the bypass checks when GitHub reports `CLEAN`, because the cause of those reports is not known, so `CLEAN` does not show that the rules on the base branch are met.
+- Rejected: keeping rebase behind an ancestor check, because nothing uses it.
 - Drafted by: coordinator. Decided by: operator.

@@ -43,7 +43,7 @@ export const USAGE = [
   "bun --cwd <home>/.claude-publish/work <abs>/tools/publish/cli.ts issue edit --repo <owner/name> --issue <n> [--title <t>] [--body-file <abs path>]",
   "bun --cwd <home>/.claude-publish/work <abs>/tools/publish/cli.ts pr create --repo <owner/name> --base <branch> --head <branch> --title <t> --body-file <abs path> [--closes <n,n>] [--draft]",
   "bun --cwd <home>/.claude-publish/work <abs>/tools/publish/cli.ts pr edit --repo <owner/name> --pr <n> --base <branch> [--title <t>] [--body-file <abs path> [--closes <n,n>]]",
-  "bun --cwd <home>/.claude-publish/work <abs>/tools/publish/cli.ts review-merge --repo <owner/name> --pr <n> --tool-head <commit> [--closes <n,n>] [--allow-admin --admin-reason-file <abs path>] [--method merge|rebase] [--checks-timeout-min <1-180>]",
+  "bun --cwd <home>/.claude-publish/work <abs>/tools/publish/cli.ts review-merge --repo <owner/name> --pr <n> --tool-head <commit> [--closes <n,n>] [--allow-admin --admin-reason-file <abs path>] [--method merge] [--checks-timeout-min <1-180>]",
 ].join("\n");
 
 export type Command =
@@ -163,8 +163,7 @@ export function parseCommand(argv: readonly string[]): Command {
     if (reason !== undefined && (typeof reason !== "string" || reason === "" || reason === "-")) {
       throw new UsageError("--admin-reason-file takes an absolute path");
     }
-    const method = v.method ?? "merge";
-    if (method !== "merge" && method !== "rebase") throw new UsageError("--method must be merge or rebase");
+    if ((v.method ?? "merge") !== "merge") throw new UsageError("--method must be merge: a rebase can write changes the ownership check does not see");
     const timeout = v["checks-timeout-min"] ?? "30";
     if (typeof timeout !== "string" || !/^[0-9]{1,3}$/.test(timeout) || Number(timeout) < 1 || Number(timeout) > 180) {
       throw new UsageError("--checks-timeout-min must be a whole number from 1 to 180");
@@ -176,7 +175,6 @@ export function parseCommand(argv: readonly string[]): Command {
       closes: parseClosesList(v.closes as string | undefined),
       allowAdmin,
       adminReasonFile: typeof reason === "string" ? reason : null,
-      method,
       checksTimeoutMin: Number(timeout),
       toolHead,
     };

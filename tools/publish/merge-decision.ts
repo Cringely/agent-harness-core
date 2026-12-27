@@ -267,7 +267,7 @@ function protectionRules(protection: Record<string, unknown>): BranchRule[] | st
 // which no read here names. Thread resolution, named reviewers and the extra approval for
 // unattributed changes are not read either, so each refuses when on. A parameter this tool does not
 // know refuses whatever its value.
-function reviewRuleBlocker(parameters: Record<string, unknown>, opinions: readonly ReviewEntry[], head: string, method: string): string | null {
+function reviewRuleBlocker(parameters: Record<string, unknown>, opinions: readonly ReviewEntry[], head: string): string | null {
   const shape = "a pull_request rule this tool cannot check";
   for (const [key, value] of Object.entries(parameters)) {
     switch (key) {
@@ -284,7 +284,8 @@ function reviewRuleBlocker(parameters: Record<string, unknown>, opinions: readon
         if (!isList(value) || value.length > 0) return shape;
         break;
       case "allowed_merge_methods":
-        if (!isList(value) || !value.includes(method)) return shape;
+        // review-merge only ever makes a merge commit.
+        if (!isList(value) || !value.includes("merge")) return shape;
         break;
       case "required_approving_review_count": {
         if (!Number.isInteger(value) || (value as number) < 0) return shape;
@@ -308,7 +309,6 @@ function bypassRuleBlocker(
   checks: readonly CheckEntry[],
   runs: readonly CheckRunEntry[],
   head: string,
-  method: string,
 ): string | null {
   let codeOwnerRequired = false;
   for (const rule of rules) {
@@ -318,7 +318,7 @@ function bypassRuleBlocker(
       const blocker = statusRuleBlocker(parameters, checks, runs);
       if (blocker !== null) return blocker;
     } else if (rule.type === "pull_request") {
-      const blocker = reviewRuleBlocker(parameters, opinions, head, method);
+      const blocker = reviewRuleBlocker(parameters, opinions, head);
       if (blocker !== null) return blocker;
       if (parameters.require_code_owner_review === true) codeOwnerRequired = true;
     } else {
@@ -343,7 +343,7 @@ function touchesOwnedPath(ownership: OwnershipEvidence): boolean | string {
 // Why the bypass may not be taken, or null when only the code-owner review can be unmet. Reasons
 // name line numbers and rule types, never a path or CODEOWNERS text, which the pull request's
 // author chose.
-function bypassBlocker(bypass: BypassEvidence | null, review: ReviewResult, head: string, checks: readonly CheckEntry[], method: string): string | null {
+function bypassBlocker(bypass: BypassEvidence | null, review: ReviewResult, head: string, checks: readonly CheckEntry[]): string | null {
   if (!bypass) return "whether only the code-owner review is unmet could not be established";
   if (!bypass.readable) return `whether only the code-owner review is unmet could not be established: ${bypass.reason}`;
   if (bypass.codeowners === null) return "the base commit has no CODEOWNERS, so the block is not a code-owner review";
@@ -367,7 +367,7 @@ function bypassBlocker(bypass: BypassEvidence | null, review: ReviewResult, head
   const classic =
     bypass.protection === null ? [] : isRecord(bypass.protection) ? protectionRules(bypass.protection) : "the base branch's classic protection could not be read";
   if (typeof classic === "string") return classic;
-  return bypassRuleBlocker([...bypass.rules, ...classic], opinions, checks, bypass.checkRuns, head, method);
+  return bypassRuleBlocker([...bypass.rules, ...classic], opinions, checks, bypass.checkRuns, head);
 }
 
 export function decideMerge(input: {
@@ -380,8 +380,6 @@ export function decideMerge(input: {
   ownership: OwnershipEvidence;
   // Read only when --allow-admin was passed. Null otherwise.
   bypass: BypassEvidence | null;
-  // The merge method review-merge will use, which the base branch's review rule must allow.
-  method: string;
 }): MergeDecision {
   const { review } = input;
   const refuse = (reason: string): MergeDecision => ({ action: "refuse", reason });
@@ -408,7 +406,7 @@ export function decideMerge(input: {
       if (!input.allowAdmin) {
         return refuse(`the App approved, but the merge is blocked or touches an owned path, which that approval alone does not merge. ${ORDERED_ONLY}`);
       }
-      const blocker = bypassBlocker(input.bypass, review, input.reviewedHead, input.checks, input.method);
+      const blocker = bypassBlocker(input.bypass, review, input.reviewedHead, input.checks);
       return blocker === null ? { action: "merge", admin: true } : refuse(`${blocker}. ${OPERATOR}`);
     }
     return refuse(`the pull request is not mergeable (merge state ${state})`);

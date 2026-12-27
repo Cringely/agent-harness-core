@@ -385,14 +385,13 @@ export class Gh {
     this.ok(["pr", "comment", String(pr), `--repo=${repo}`, "--body-file=-"], "commenting on the pull request", body);
   }
 
-  // A --merge merge commit gets the given subject and body, so its message is text the caller
+  // The merge commit gets the given subject and body, so its message is text the caller
   // scanned rather than GitHub's default, which it builds from the pull request's title and body as
-  // they stand at merge time. A rebase makes no merge commit, so it takes neither.
-  mergePr(repo: string, pr: number, headSha: string, method: "merge" | "rebase", admin: boolean, message: { subject: string; body: string }): void {
-    const args = ["pr", "merge", String(pr), `--repo=${repo}`, `--${method}`, `--match-head-commit=${headSha}`];
-    if (method === "merge") args.push(`--subject=${message.subject}`, "--body-file=-");
+  // they stand at merge time.
+  mergePr(repo: string, pr: number, headSha: string, admin: boolean, message: { subject: string; body: string }): void {
+    const args = ["pr", "merge", String(pr), `--repo=${repo}`, "--merge", `--match-head-commit=${headSha}`, `--subject=${message.subject}`, "--body-file=-"];
     if (admin) args.push("--admin");
-    this.ok(args, "merging the pull request", method === "merge" ? message.body : undefined);
+    this.ok(args, "merging the pull request", message.body);
   }
 
   // closing is null when gh's closingIssuesReferences is missing or not in the expected shape, so
