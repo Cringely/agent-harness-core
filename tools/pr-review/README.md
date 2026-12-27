@@ -115,7 +115,7 @@ Size caps in `tools/pr-review/types.ts` bound the diff, the post-change file con
 
 ## The hub config
 
-Verification reads the reviewed repository's own required checks and CI workflow, never another repository's (#318). They come from the hub config (#146), one operator-only JSON file named with `--config`. `review` and `snapshot` always need `--repo owner/name --config <absolute path>`. No repository has a policy built in, this one included.
+Verification reads the reviewed repository's own required checks and CI workflow, never another repository's (#318). They come from the hub config (#146), one operator-only JSON file named with `--config`. `review` and `snapshot` always need `--repo owner/name --config <absolute path>`. No repository has a policy built in, this one included. When a repository's required jobs change, update its entry, because the reviewer demands only the checks the entry lists.
 
 `tools/pr-review/hub-config.example.json` is a complete, valid file. Its one entry is this repository's, and every reference, App and pin in it is a placeholder. To set up, copy it outside every checkout, fill in the placeholders and add an entry for each repository, such as this one:
 

@@ -10,7 +10,7 @@
 // verification is what CI reported for the exact head commit, discounted wherever CI cannot vouch.
 //
 // #318: which checks are required, and which workflow is read at the base commit, come from the
-// reviewed repository's own RepoPolicy (repo-policy.ts), never from this repository's. #349 lets a
+// reviewed repository's own RepoPolicy (hub-config.ts), never from this repository's. #349 lets a
 // check read its own workflow, exempts the code-scanning app's check from having one, and lets a
 // repository add cannot-vouch paths.
 

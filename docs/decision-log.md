@@ -199,3 +199,11 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Flips if: one repository's typo stopping every other repository's reviews costs real review time.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Configuration schema.
 - Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-27: this repository's reviewer policy is no longer built in (#146)
+
+- Choice: this repository's required checks, CI workflow path and Pester coverage rule come from its entry in the operator's hub config, like any other repository's. This replaces the built-in policy in the 2026-11-12 entry on per-repository required checks (#318).
+- Rejected: keeping a built-in copy that the file has to match, because the plan makes the hub config the only source.
+- Accepted: the code no longer refuses a hub config that asks less of this repository than `.github/workflows/test.yml` runs. A test ties only the example file to that workflow, so a new required job needs an edit to the operator's own file. The "CI required" ruleset still applies at merge.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Configuration schema.
+- Drafted by: coordinator. Decided by: operator, with the plan.
