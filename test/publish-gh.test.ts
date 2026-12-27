@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { PublishError, PublishRefusal } from "../tools/publish/errors";
 import type { RunResult } from "../tools/publish/exec";
 import { Gh } from "../tools/publish/gh";
-import { FakeRunner, HEAD, NOT_FOUND, on, REPO } from "./publish-fakes";
+import { BASE_HEAD, FakeRunner, HEAD, NOT_FOUND, on, REPO, TEST_MERGE } from "./publish-fakes";
 
 const TOKEN = on(["gh", "auth", "token", "-u", "fixture-owner"], { stdout: "fake-token\n" });
 const gh = (runner: FakeRunner) => Gh.forUser(runner, "fixture-owner", { PATH: "x", GH_TOKEN: "inherited", GITHUB_TOKEN: "inherited" });
@@ -118,52 +118,75 @@ describe("prCommitMessages()", () => {
   });
 });
 
-describe("prChangedFiles()", () => {
-  const files = (count: string, listing: string) =>
-    new FakeRunner([TOKEN, on(["gh", "api", `repos/${REPO}/pulls/7`, "--jq", ".changed_files"], { stdout: count }), on(["gh", "api", "--paginate"], { stdout: listing })]);
-
+describe("mergeChangedFiles()", () => {
   const entry = (path: unknown, status: unknown = "modified", previous: unknown = null) => `${JSON.stringify({ path, status, previous })}\n`;
+  const TEST_MERGE_READ = ["gh", "api", `repos/${REPO}/pulls/7`, "--jq", ".merge_commit_sha"];
+  const PARENTS_READ = ["gh", "api", `repos/${REPO}/git/commits/${TEST_MERGE}`, "--jq", ".parents[].sha"];
+  const COMPARE_READ = ["gh", "api", `repos/${REPO}/compare/${BASE_HEAD}...${TEST_MERGE}`, "--jq", ".files[] | {path: .filename, status, previous: .previous_filename} | @json"];
+  const merge = (listing: string, opts: { sha?: string; parents?: string[] } = {}) =>
+    new FakeRunner([
+      TOKEN,
+      on(TEST_MERGE_READ, { stdout: `${opts.sha ?? TEST_MERGE}\n` }),
+      on(PARENTS_READ, { stdout: (opts.parents ?? [BASE_HEAD, HEAD]).map((sha) => `${sha}\n`).join("") }),
+      on(COMPARE_READ, { stdout: listing }),
+    ]);
+  const read = (runner: FakeRunner) => gh(runner).mergeChangedFiles(REPO, 7, BASE_HEAD, HEAD);
 
-  test("returns every file when the count reconciles", () => {
-    const runner = files("2\n", entry("a.md") + entry("tools/x.ts", "added"));
-    expect(gh(runner).prChangedFiles(REPO, 7)).toEqual([
+  test("returns what GitHub's test merge changes against the base head, a rename under both its paths", () => {
+    const runner = merge(entry("a.md") + entry("tools/x.ts", "added") + entry("docs/y.ts", "renamed", "tools/y.ts"));
+    expect(read(runner)).toEqual([
       { path: "a.md", previousPath: null },
       { path: "tools/x.ts", previousPath: null },
+      { path: "docs/y.ts", previousPath: "tools/y.ts" },
     ]);
-    expect(runner.calls[2]!.argv).toEqual([
-      "gh",
-      "api",
-      "--paginate",
-      `repos/${REPO}/pulls/7/files?per_page=100`,
-      "--jq",
-      ".[] | {path: .filename, status, previous: .previous_filename} | @json",
-    ]);
+    expect(runner.calls.slice(1).map((call) => call.argv)).toEqual([TEST_MERGE_READ, PARENTS_READ, COMPARE_READ]);
   });
 
-  test("counts a rename once and returns both its paths", () => {
-    expect(gh(files("1\n", entry("docs/x.ts", "renamed", "tools/x.ts"))).prChangedFiles(REPO, 7)).toEqual([{ path: "docs/x.ts", previousPath: "tools/x.ts" }]);
-    expect(() => gh(files("2\n", entry("docs/x.ts", "renamed", "tools/x.ts"))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+  // gh prints a JSON null, and a missing field, as an empty line.
+  test("refuses when GitHub gives no test merge, and reads no commit", () => {
+    for (const sha of ["", "null", "abc"]) {
+      const runner = merge(entry("a.md"), { sha });
+      expect(() => read(runner)).toThrow(PublishRefusal);
+      expect(runner.calls).toHaveLength(2);
+    }
+  });
+
+  test("refuses a test merge whose parents are not exactly the base head, then the reviewed head", () => {
+    const other = "e".repeat(40);
+    for (const parents of [[other, HEAD], [BASE_HEAD, other], [HEAD, BASE_HEAD], [BASE_HEAD], [BASE_HEAD, HEAD, other], []]) {
+      const runner = merge(entry("a.md"), { parents });
+      expect(() => read(runner)).toThrow(PublishRefusal);
+      expect(runner.calls).toHaveLength(3);
+    }
   });
 
   test("refuses a rename without its old path, which could be an owned one", () => {
-    expect(() => gh(files("1\n", entry("docs/x.ts", "renamed"))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+    expect(() => read(merge(entry("docs/x.ts", "renamed")))).toThrow(PublishRefusal);
   });
 
-  // gh prints a JSON null as an empty line, which would read as a count of 0 and match no files.
-  test("refuses an empty list, whether the count is 0 or missing", () => {
-    expect(() => gh(files("0\n", "")).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
-    expect(() => gh(files("\n", "")).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+  test("refuses an empty list", () => {
+    expect(() => read(merge(""))).toThrow(PublishRefusal);
   });
 
-  test("refuses a list shorter than the pull request's changed-file count, as past GitHub's 3000-file cap", () => {
-    expect(() => gh(files("3001\n", entry("a.md"))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+  // GitHub's compare lists at most 300 files and gives no total, so 300 may be a cut-off list.
+  test("refuses a list of 300 files, and reads one of 299", () => {
+    const listing = (count: number) => Array.from({ length: count }, (_, i) => entry(`docs/${i}.md`)).join("");
+    expect(read(merge(listing(299)))).toHaveLength(299);
+    expect(() => read(merge(listing(300)))).toThrow(PublishRefusal);
   });
 
-  test("refuses a count that is not a number, and an entry that is not a path", () => {
-    expect(() => gh(files("null\n", entry("a.md"))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
-    expect(() => gh(files("1\n", entry(7))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
-    expect(() => gh(files("1\n", entry("a.md", null))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
-    expect(() => gh(files("1\n", "7\n")).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
+  test("refuses an entry that is not a path, and throws on one that is not JSON", () => {
+    for (const bad of [entry(7), entry(""), entry("a.md", null), entry("a.md", "modified", 7), "7\n", "null\n"]) {
+      expect(() => read(merge(entry("b.md") + bad))).toThrow(PublishRefusal);
+    }
+    expect(() => read(merge("not json\n"))).toThrow(PublishError);
+  });
+
+  test("throws when any of its reads fails", () => {
+    for (const failing of [TEST_MERGE_READ, PARENTS_READ, COMPARE_READ]) {
+      const runner = new FakeRunner([on(failing, { code: 1, stderr: "gh: Server Error (HTTP 500)" }), (argv, options) => merge(entry("a.md")).run(argv, options)]);
+      expect(() => read(runner)).toThrow(PublishError);
+    }
   });
 });
 

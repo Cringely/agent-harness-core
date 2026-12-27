@@ -6,8 +6,9 @@
 // token for the account, is a refusal.
 //
 // Read failures are PublishError (exit 1). A lookup that can legitimately be absent is reported as
-// null instead: a branch on any 404, a file only on GitHub's "Not Found" (see fileAt). Titles and
-// bodies go to gh as `--title=<value>` and on stdin through `--body-file -`, so a value starting with
+// null instead: a branch on any 404, a file only on GitHub's "Not Found" (see fileAt). A list that
+// may be incomplete is a refusal. What a merge changes is read from GitHub's test merge of the pull
+// request, never from the pull request's own file list (see mergeChangedFiles). Titles and bodies go to gh as `--title=<value>` and on stdin through `--body-file -`, so a value starting with
 // "-" is never read as a flag and a body is never written to a temp file between the scan and the
 // publish.
 
@@ -37,7 +38,7 @@ export interface PrState {
   checks: CheckEntry[];
 }
 
-// One file a pull request changes. previousPath is the old name of a rename, null for any other change.
+// One file the merge changes. previousPath is the old name of a rename, null for any other change.
 export interface ChangedFile {
   path: string;
   previousPath: string | null;
@@ -67,6 +68,8 @@ const PR_FIELDS = "number,state,isDraft,baseRefName,headRefName,headRefOid,isCro
 const PR_URL_RE = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/;
 const ISSUE_URL_RE = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+$/;
 const NOT_FOUND_RE = /HTTP 404/;
+// The most files GitHub's compare endpoint lists (REST docs, "Compare two commits").
+const COMPARE_FILE_CAP = 300;
 export const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 
 const REVIEWS_QUERY =
@@ -209,15 +212,23 @@ export class Gh {
     return messages;
   }
 
-  // Every changed file, one entry each with a rename's old path beside its new one, or a refusal when
-  // the list cannot be read whole (GitHub's files endpoint stops at 3000), because an unread file or
-  // old name decides whether the change is code-owned. An empty list refuses too: gh prints a missing
-  // count as an empty line, which reads as 0.
-  prChangedFiles(repo: string, pr: number): ChangedFile[] {
-    const total = Number(this.ok(["api", `repos/${repo}/pulls/${pr}`, "--jq", ".changed_files"], "counting the pull request's changed files").trim());
+  // Every file the merge changes, one entry each with a rename's old path beside its new one. It
+  // reads GitHub's test merge of the pull request and compares that with the base head. The base head
+  // must be the test merge's first parent, so it is also their merge base and the listing is exactly
+  // what the merge changes. The pull request's own file list is a diff from a merge base, which can
+  // leave out a file the merge changes. Refuses when the test merge is missing or is not of base
+  // and head, and when the list cannot be read whole. GitHub's compare lists at most 300 files and
+  // gives no total, so a list that long refuses, and so does an empty one.
+  mergeChangedFiles(repo: string, pr: number, base: string, head: string): ChangedFile[] {
+    const testMerge = this.ok(["api", `repos/${repo}/pulls/${pr}`, "--jq", ".merge_commit_sha"], "reading the pull request's test merge").trim();
+    if (!SHA_RE.test(testMerge)) throw new PublishRefusal("GitHub gives no test merge for the pull request");
+    const parents = lines(this.ok(["api", `repos/${repo}/git/commits/${testMerge}`, "--jq", ".parents[].sha"], "reading the test merge's parents"));
+    if (parents.join(" ") !== `${base} ${head}`) {
+      throw new PublishRefusal("GitHub's test merge is not of the default branch head and the reviewed head");
+    }
     const out = this.ok(
-      ["api", "--paginate", `repos/${repo}/pulls/${pr}/files?per_page=100`, "--jq", ".[] | {path: .filename, status, previous: .previous_filename} | @json"],
-      "reading the changed files",
+      ["api", `repos/${repo}/compare/${base}...${testMerge}`, "--jq", ".files[] | {path: .filename, status, previous: .previous_filename} | @json"],
+      "reading what the merge changes",
     );
     let files: ({ path?: unknown; status?: unknown; previous?: unknown } | null)[];
     try {
@@ -229,8 +240,8 @@ export class Gh {
     const wellFormed = files.every(
       (file) => isPath(file?.path) && isPath(file?.status) && (isPath(file?.previous) || (file?.previous === null && file.status !== "renamed")),
     );
-    if (files.length === 0 || files.length !== total || !wellFormed) {
-      throw new PublishRefusal("the pull request's changed-file list could not be read whole");
+    if (files.length === 0 || files.length >= COMPARE_FILE_CAP || !wellFormed) {
+      throw new PublishRefusal("the list of files the merge changes could not be read whole");
     }
     return files.map((file) => ({ path: file!.path as string, previousPath: file!.previous as string | null }));
   }

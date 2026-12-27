@@ -718,7 +718,7 @@ once the job has run on a pull request.
 approving review, a fresh one after any push, and a code-owner review on the paths
 `.github/CODEOWNERS` assigns (configured, pending live verification under #235). Outside those paths the `tools/pr-review/` App's approval supplies
 the review. On an owned path (hooks, agent definitions, rules, `install/`, `tools/pr-review/`,
-`test/` and the rest of that file's list) it is not enough. A code-owner review is also needed, and
+`test/` and the rest of that file's list) it is not meant to be enough. A code-owner review is also required, and
 the only code owner is the operator, who authors these pull requests and whom GitHub bars from
 approving them. Those merges go through the administrator bypass the operator orders, which GitHub
 is configured to record as a rule-suite bypass (pending live verification under #235), and each one carries a comment in the pull request saying why. A
@@ -737,14 +737,15 @@ so a CI outage blocks every merge until the operator edits the ruleset. The bypa
 pull request, so a direct push to `master` is refused for every writer, administrators included (an
 administrator's push was tried and refused on 2026-12-25). An administrator can still edit the rulesets themselves. The bypass is policy, not
 enforcement. Any agent shell that can mint the operator's token can run `gh pr merge --admin` and
-skip the review rule, and no ruleset stops that. What the code-owner rule does is stop the App's
-approval from merging an enforcement path on its own. A push after approval dismisses it, and the
+skip the review rule, and no ruleset stops that. The code-owner rule is configured to stop the App's
+approval from merging an enforcement path on its own, but it did not hold on pull requests 370 and
+372 (#373). A push after approval dismisses it, and the
 `tools/pr-review/` reviewer runs by hand rather than on a trigger, so a new push needs a fresh
 manual run before the PR can merge again.
 
 Merges go through `tools/publish/cli.ts review-merge`, which waits for CI, runs the App reviewer
 and merges only on the App's APPROVE of the reviewed head. It reads CODEOWNERS at the base commit
-and the changed files on every run, and does not rely on GitHub's merge state to show an owned path,
+and the files the merge changes on every run, once before `premerge` and once after it, and does not rely on GitHub's merge state to show an owned path,
 because GitHub reported pull requests 370 and 372 as `CLEAN` on owned paths with only the App's
 approval (#373). It refuses when it cannot tell whether a path is owned, and refuses an owned path
 without `--allow-admin`, which is only for a merge the operator ordered. Under `--allow-admin` it

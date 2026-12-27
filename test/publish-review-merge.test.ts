@@ -9,7 +9,7 @@ import { AfterWriteError, PublishError, PublishRefusal } from "../tools/publish/
 import type { PipedResult, RunResult } from "../tools/publish/exec";
 import { CORE_POLICY } from "../tools/pr-review/repo-policy";
 import { remoteMatches, reviewerPolicyArgs, reviewMerge, type ReviewMergeArgs, type ReviewMergeContext } from "../tools/publish/review-merge";
-import { BASE_HEAD, FakeRunner, HEAD, NOT_FOUND, on, REPO, type Responder } from "./publish-fakes";
+import { BASE_HEAD, FakeRunner, HEAD, NOT_FOUND, on, REPO, TEST_MERGE, type Responder } from "./publish-fakes";
 
 const CHECKOUT = process.platform === "win32" ? "C:/fixture/reviewer-checkout" : "/fixture/reviewer-checkout";
 const WORK = process.platform === "win32" ? "C:/fixture/work" : "/fixture/work";
@@ -87,6 +87,21 @@ function views(...states: object[]): Responder {
       : undefined;
 }
 
+// Passes to the given responders only once premerge has run, so a test can change what the second
+// decision reads and nothing the first one read.
+function afterPremerge(...responders: Responder[]): Responder {
+  let ran = false;
+  return (argv, options) => {
+    if (isPremerge(argv)) ran = true;
+    if (!ran) return undefined;
+    for (const responder of responders) {
+      const hit = responder(argv, options);
+      if (hit !== undefined) return hit;
+    }
+    return undefined;
+  };
+}
+
 function gitSub(argv: readonly string[]): string[] {
   const at = argv.indexOf("-C");
   return argv[0] === "git" && at !== -1 ? argv.slice(at + 2) : [];
@@ -124,8 +139,18 @@ const PROTECTION = ["gh", "api", `repos/${REPO}/branches/main/protection`];
 const UNPROTECTED: Partial<RunResult> = { code: 1, stderr: "gh: Branch not protected (HTTP 404)" };
 const RUNS = [{ total: 1, name: "bun test", status: "completed", conclusion: "success", app: 15368 }];
 const RUNS_PATH = `repos/${REPO}/commits/${HEAD}/check-runs?per_page=100`;
-const paginated = (path: string, lines: unknown[]): Responder =>
-  on(["gh", "api", "--paginate", path], { stdout: lines.map((line) => JSON.stringify(line)).join("\n") + "\n" });
+const jsonLines = (lines: unknown[]) => ({ stdout: lines.map((line) => JSON.stringify(line)).join("\n") + "\n" });
+const paginated = (path: string, lines: unknown[]): Responder => on(["gh", "api", "--paginate", path], jsonLines(lines));
+// The three reads that say what the merge changes: GitHub's test merge, its parents, and its
+// comparison with the base head. A file is a path, or an entry as gh's --jq prints it.
+const TEST_MERGE_READ = ["gh", "api", `repos/${REPO}/pulls/9`, "--jq", ".merge_commit_sha"];
+const PARENTS_READ = ["gh", "api", `repos/${REPO}/git/commits/${TEST_MERGE}`];
+const compareRead = (base: string) => ["gh", "api", `repos/${REPO}/compare/${base}...${TEST_MERGE}`];
+const testMerge = (files: (string | object)[], base = BASE_HEAD): Responder[] => [
+  on(TEST_MERGE_READ, { stdout: `${TEST_MERGE}\n` }),
+  on(PARENTS_READ, { stdout: `${base}\n${HEAD}\n` }),
+  on(compareRead(base), jsonLines(files.map((file) => (typeof file === "string" ? { path: file, status: "modified", previous: null } : file)))),
+];
 
 function scenario(
   opts: {
@@ -134,9 +159,7 @@ function scenario(
     extra?: Responder[];
     merged?: string;
     closing?: unknown;
-    // A path, or a changed file as gh's --jq prints it.
     files?: (string | object)[];
-    fileCount?: number;
     reviews?: object[];
     rules?: object[];
     protection?: Partial<RunResult>;
@@ -145,11 +168,9 @@ function scenario(
   } = {},
 ): FakeRunner {
   const commits = opts.commits ?? ["feat: x"];
-  const files = (opts.files ?? ["README.md", "src/x.ts"]).map((file) => (typeof file === "string" ? { path: file, status: "modified", previous: null } : file));
   return new FakeRunner([
     ...(opts.extra ?? []),
-    on(["gh", "api", `repos/${REPO}/pulls/9`, "--jq", ".changed_files"], { stdout: `${opts.fileCount ?? files.length}\n` }),
-    paginated(`repos/${REPO}/pulls/9/files?per_page=100`, files),
+    ...testMerge(opts.files ?? ["README.md", "src/x.ts"]),
     on(["gh", "api", "graphql", "--paginate"], { stdout: (opts.reviews ?? REVIEWS).map((line) => JSON.stringify(line)).join("\n") + "\n" }),
     paginated(RULES_PATH, opts.rules ?? RULES),
     on(PROTECTION, opts.protection ?? UNPROTECTED),
@@ -317,26 +338,28 @@ describe("review-merge: merges", () => {
     expect(runner.publishing().map((argv) => argv[2])).toEqual(["merge"]);
   });
 
-  // GitHub uses the first CODEOWNERS it finds in .github/, then the root, then docs/.
+  // GitHub uses the first CODEOWNERS it finds in .github/, then the root, then docs/. Each run reads
+  // them twice, once for each decision.
+  const twice = (reads: string[]) => [...reads, ...reads];
   const codeownersReads = (runner: FakeRunner) => runner.calls.map((call) => call.argv.join(" ")).filter((line) => line.includes("CODEOWNERS"));
 
   test("uses the first CODEOWNERS found and reads no later one", async () => {
     const free = "/other/ @fixture-owner\n";
     const inGithub = withReviewer(scenario({ files: OWNED_FILES, codeowners: { stdout: free }, extra: [on(codeownersAt("CODEOWNERS"), { stdout: CODEOWNERS })] }), reviewerSays(APPROVE_OUTPUT));
     expect(await reviewMerge(ctx(inGithub), ARGS)).toContain("App approval");
-    expect(codeownersReads(inGithub)).toEqual([CODEOWNERS_AT_BASE.join(" ")]);
+    expect(codeownersReads(inGithub)).toEqual(twice([CODEOWNERS_AT_BASE.join(" ")]));
     const inRoot = withReviewer(
       scenario({ files: OWNED_FILES, codeowners: NOT_FOUND, extra: [on(codeownersAt("CODEOWNERS"), { stdout: free }), on(codeownersAt("docs/CODEOWNERS"), { stdout: CODEOWNERS })] }),
       reviewerSays(APPROVE_OUTPUT),
     );
     expect(await reviewMerge(ctx(inRoot), ARGS)).toContain("App approval");
-    expect(codeownersReads(inRoot)).toEqual([CODEOWNERS_AT_BASE.join(" "), codeownersAt("CODEOWNERS").join(" ")]);
+    expect(codeownersReads(inRoot)).toEqual(twice([CODEOWNERS_AT_BASE.join(" "), codeownersAt("CODEOWNERS").join(" ")]));
   });
 
   test("merges on CLEAN when none of the three CODEOWNERS locations has one, since nothing is owned", async () => {
     const runner = withReviewer(scenario({ files: OWNED_FILES, codeowners: NOT_FOUND }), reviewerSays(APPROVE_OUTPUT));
     expect(await reviewMerge(ctx(runner), ARGS)).toContain("App approval");
-    expect(codeownersReads(runner)).toEqual([".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"].map((path) => codeownersAt(path).join(" ")));
+    expect(codeownersReads(runner)).toEqual(twice([".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"].map((path) => codeownersAt(path).join(" "))));
   });
 
   test("uses the administrator bypass for an APPROVE on a blocked merge with --allow-admin, posting the reason first", async () => {
@@ -357,17 +380,16 @@ describe("review-merge: merges", () => {
       reviewerSays(APPROVE_OUTPUT),
     );
     await reviewMerge(ctx(runner), ADMIN_ARGS);
-    const reads = runner.calls.map((call) => call.argv.join(" ")).filter((line) => line.includes("CODEOWNERS"));
-    expect(reads).toEqual([CODEOWNERS_AT_BASE.join(" ")]);
+    expect(codeownersReads(runner)).toEqual(twice([CODEOWNERS_AT_BASE.join(" ")]));
   });
 
-  test("reads only CODEOWNERS and the changed-file list for ownership without --allow-admin, and nothing for the bypass", async () => {
+  test("reads only CODEOWNERS and what the test merge changes for ownership without --allow-admin, once per decision, and nothing for the bypass", async () => {
     const runner = withReviewer(scenario(), reviewerSays(APPROVE_OUTPUT));
     await reviewMerge(ctx(runner), ARGS);
     const lines = runner.calls.map((call) => call.argv.join(" "));
-    const reads = lines.filter((line) => /CODEOWNERS|\/files|graphql|rules\/branches|changed_files|protection|check-runs/.test(line));
-    expect(reads.map((line) => line.split(" --jq ")[0]).sort()).toEqual(
-      [CODEOWNERS_AT_BASE.join(" "), `gh api repos/${REPO}/pulls/9`, `gh api --paginate repos/${REPO}/pulls/9/files?per_page=100`].sort(),
+    const reads = lines.filter((line) => /CODEOWNERS|\/files|graphql|rules\/branches|merge_commit_sha|git\/commits|compare|protection|check-runs/.test(line));
+    expect(reads.map((line) => line.split(" --jq ")[0]!)).toEqual(
+      twice([CODEOWNERS_AT_BASE.join(" "), `gh api repos/${REPO}/pulls/9`, PARENTS_READ.join(" "), compareRead(BASE_HEAD).join(" ")]),
     );
   });
 
@@ -703,7 +725,7 @@ Thanks, Fixture Person.
     ["the base commit has no CODEOWNERS", { codeowners: { code: 1, stderr: "gh: Not Found (HTTP 404)" } }, "no CODEOWNERS"],
   ];
   const bypassCases: BypassCase[] = [
-    ["the changed-file list is shorter than GitHub's count", { files: ["README.md"], fileCount: 2 }, "could not be read whole"],
+    ["the list of what the merge changes is at GitHub's cap", { files: Array(300).fill("tools/x.ts") }, "could not be read whole"],
     ["the only owned path is the old name of a rename", { files: [{ path: "docs/x.ts", status: "renamed", previous: "tools/x.ts" }] }, "no changed file is code-owned"],
     ["CODEOWNERS could not be read", { codeowners: { code: 1, stderr: "gh: Server Error (HTTP 500)" } }, "could not be established"],
     ["a CODEOWNERS line this tool does not accept", { codeowners: { stdout: "/tools/ @fixture-owner\n*.md @fixture-owner\n" } }, "(line 2)"],
@@ -753,6 +775,17 @@ Thanks, Fixture Person.
     expect(runner.calls.some((call) => isPremerge(call.argv))).toBe(false);
   });
 
+  // The pull request's own file list is a diff from a merge base, which can leave out an owned file
+  // the merge changes. What GitHub's test merge changes against the base head decides.
+  test("a CLEAN merge that changes an owned path the pull request's own file list leaves out", async () => {
+    const own = [
+      on(["gh", "api", `repos/${REPO}/pulls/9`, "--jq", ".changed_files"], { stdout: "1\n" }),
+      paginated(`repos/${REPO}/pulls/9/files?per_page=100`, [{ path: "docs/x", status: "modified", previous: null }]),
+    ];
+    const runner = withReviewer(scenario({ files: ["tools/x.ts"], extra: own }), reviewerSays(APPROVE_OUTPUT));
+    await refusal(reviewMerge(ctx(runner), ARGS), runner, "owned path", true);
+  });
+
   test("a CLEAN merge that renames an owned file to a path nothing owns", async () => {
     const files = [{ path: "docs/x.ts", status: "renamed", previous: "tools/x.ts" }];
     const runner = withReviewer(scenario({ files }), reviewerSays(APPROVE_OUTPUT));
@@ -772,8 +805,11 @@ Thanks, Fixture Person.
     ["GitHub could not find the base commit", { codeowners: { code: 1, stderr: `gh: No commit found for the ref ${BASE_HEAD} (HTTP 404)` } }, "reading CODEOWNERS"],
     ["a later CODEOWNERS location could not be read", { codeowners: NOT_FOUND, extra: [on(codeownersAt("CODEOWNERS"), SERVER_ERROR)] }, "reading CODEOWNERS"],
     ["a CODEOWNERS line is not one this tool accepts", { codeowners: { stdout: "/tools/ @fixture-owner\n*.md @fixture-owner\n" } }, "(line 2)"],
-    ["the changed-file list is shorter than GitHub's count", { fileCount: 3 }, "could not be read whole"],
-    ["the changed-file read failed", { extra: [on(["gh", "api", "--paginate", `repos/${REPO}/pulls/9/files?per_page=100`], SERVER_ERROR)] }, "reading the changed files"],
+    ["the list of what the merge changes is at GitHub's cap", { files: Array(300).fill("README.md") }, "could not be read whole"],
+    ["the list of what the merge changes is empty", { files: [] }, "could not be read whole"],
+    ["that list could not be read", { extra: [on(compareRead(BASE_HEAD), SERVER_ERROR)] }, "reading what the merge changes"],
+    ["GitHub has no test merge", { extra: [on(TEST_MERGE_READ, { stdout: "\n" })] }, "gives no test merge"],
+    ["the test merge is on an older base head", { extra: [on(PARENTS_READ, { stdout: `${"e".repeat(40)}\n${HEAD}\n` })] }, "test merge is not"],
     ["the default branch head could not be read", { extra: [on(["gh", "api", `repos/${REPO}/branches/main`], NOT_FOUND)] }, "default branch could not be read"],
   ];
   for (const [name, opts, fragment] of unreadable) {
@@ -862,16 +898,51 @@ Thanks, Fixture Person.
 
   // The merge call pins the head but not the base branch. Run as an owned-path merge, which posts a
   // reason comment just before merging, so refusal() shows neither the comment nor the merge ran.
-  for (const [name, moved] of [
-    ["base branch", { baseRefName: "release" }],
-    ["head", { headRefOid: "e".repeat(40) }],
+  for (const [name, moved, fragment] of [
+    ["base branch", { baseRefName: "release" }, "does not target the default branch"],
+    ["head", { headRefOid: "e".repeat(40) }, "not the one that was reviewed"],
   ] as const) {
     test(`a ${name} changed between the audit and the merge`, async () => {
       const runner = withReviewer(
         scenario({ files: OWNED_FILES, views: [VIEW, VIEW, VIEW, { ...VIEW, ...moved }], extra: [on(["gh", "pr", "comment"], {})] }),
         reviewerSays(APPROVE_OUTPUT),
       );
-      await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, "the base branch or the head changed", true);
+      await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, fragment, true);
+    });
+  }
+
+  // Premerge can run for minutes, so the merge is decided again after it from fresh reads. Each case
+  // passes the first decision (premerge ran) and changes one thing before the second.
+  const NEW_BASE = "c".repeat(40);
+  const requested = { id: 6, state: "CHANGES_REQUESTED", canPush: true, author: "someone", commit: HEAD };
+  const red = [{ __typename: "CheckRun", name: "bun test", status: "COMPLETED", conclusion: "FAILURE" }];
+  // The default branch moved to a commit whose CODEOWNERS owns src/, which the change touches.
+  const nowOwned = [
+    on(["gh", "api", `repos/${REPO}/branches/main`], { stdout: `${NEW_BASE}\n` }),
+    on(["gh", "api", "-H", "Accept: application/vnd.github.raw", `repos/${REPO}/contents/.github/CODEOWNERS?ref=${NEW_BASE}`], { stdout: "/src/ @fixture-owner\n" }),
+    ...testMerge(["README.md", "src/x.ts"], NEW_BASE),
+  ];
+  const windowCases: [string, ReviewMergeArgs, Parameters<typeof scenario>[0], Responder[], string][] = [
+    ["a reviewer requested changes", ADMIN_ARGS, { files: OWNED_FILES }, [on(["gh", "api", "graphql", "--paginate"], jsonLines([...REVIEWS, requested]))], "not the latest review"],
+    [
+      "the base branch gained a rule the tool cannot check",
+      ADMIN_ARGS,
+      { files: OWNED_FILES },
+      [paginated(RULES_PATH, [...RULES, { type: "code_quality", parameters: { severity: "errors" } }])],
+      "code_quality rule",
+    ],
+    ["CODEOWNERS started owning a changed path", ARGS, {}, nowOwned, "--allow-admin is only for a merge the operator ordered"],
+    ["CODEOWNERS started owning a changed path, with --allow-admin", ADMIN_ARGS, {}, nowOwned, "the way to merge changed"],
+    ["CODEOWNERS stopped owning the changed path", ADMIN_ARGS, { files: OWNED_FILES }, [on(CODEOWNERS_AT_BASE, NOT_FOUND)], "the way to merge changed"],
+    ["a check failed", ARGS, {}, [views({ ...VIEW, statusCheckRollup: red })], "1 not successful"],
+    ["the merge state became BLOCKED", ARGS, {}, [views({ ...VIEW, mergeStateStatus: "BLOCKED" })], "the merge is blocked"],
+    ["the merge state became DIRTY", ADMIN_ARGS, { files: OWNED_FILES }, [views({ ...VIEW, mergeStateStatus: "DIRTY" })], "merge state DIRTY"],
+  ];
+  for (const [name, args, opts, changed, fragment] of windowCases) {
+    test(`a merge when ${name} while premerge ran`, async () => {
+      const runner = withReviewer(scenario({ ...opts, extra: [afterPremerge(...changed), on(["gh", "pr", "comment"], {})] }), reviewerSays(APPROVE_OUTPUT));
+      await refusal(reviewMerge(ctx(runner), args), runner, fragment, true);
+      expect(runner.calls.some((call) => isPremerge(call.argv))).toBe(true);
     });
   }
 

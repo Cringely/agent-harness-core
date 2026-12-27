@@ -9,6 +9,8 @@ export type Responder = (argv: readonly string[], options: RunOptions) => Partia
 export const REPO = "fixture-owner/fixture-repo";
 export const HEAD = "a".repeat(40);
 export const BASE_HEAD = "b".repeat(40);
+// GitHub's test merge of HEAD into BASE_HEAD.
+export const TEST_MERGE = "9".repeat(40);
 
 // Answers any call whose argv starts with the given prefix.
 export function on(prefix: readonly string[], result: Partial<RunResult>): Responder {

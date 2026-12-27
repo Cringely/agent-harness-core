@@ -7,7 +7,8 @@
 //   - its verification passed, the merge state is CLEAN and no changed file is code-owned: a plain
 //     merge. CLEAN does not show that nothing is owned, or that the base branch's rules are met:
 //     GitHub reported it for pull requests on an owned path with only the App's approval (#373). So
-//     ownership is read on every run, a rename counting under its old path and its new one. When
+//     ownership is read on every run, for the files GitHub's test merge changes against the base head
+//     (Gh.mergeChangedFiles), a rename counting under its old path and its new one. When
 //     ownership cannot be established, a CLEAN merge refuses with or without --allow-admin. A base
 //     with no CODEOWNERS owns nothing.
 //   - its verification passed but the merge is BLOCKED, or CLEAN with a changed file code-owned: the
@@ -28,7 +29,8 @@
 //     Anything that cannot be read refuses, and the merge is left to the operator.
 // Both also require the review to have been posted, the reviewer to have run, no finding at or
 // above the severity floor, every check to have succeeded, and the head to be the one reviewed. A
-// severity this file does not know counts as at or above the floor.
+// severity this file does not know counts as at or above the floor. review-merge asks for this
+// decision twice, before and after premerge, each time from fresh reads.
 //
 // A COMMENT never merges, whatever its verification reasons, including the ones CI cannot vouch
 // for by design. CONTRIBUTING.md allows the administrator bypass on the App's APPROVE plus a
@@ -79,8 +81,9 @@ export interface CheckRunEntry {
 }
 
 // What review-merge reads on every run to tell whether the change touches a code-owned path.
-// codeowners is the base commit's CODEOWNERS, or null when the base has none. A read that failed or
-// came back incomplete is readable: false.
+// codeowners is the base commit's CODEOWNERS, or null when the base has none. changedFiles are the
+// files the merge changes against that commit. A read that failed or came back incomplete is
+// readable: false.
 export type OwnershipEvidence =
   | { readable: false; reason: string }
   | { readable: true; codeowners: string | null; changedFiles: ChangedFile[] };
