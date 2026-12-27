@@ -41,7 +41,7 @@ Commands:
 
 Write every body to a file in your scratchpad first and pass its absolute path. There is no inline body option. Push the head branch before `pr create`, because the tool never pushes.
 
-review-merge serves agent-harness-core, and any other repository whose reviewer entry in the operator's publish config names a `policyFile`. Without one it refuses before anything runs, so ask the operator how to merge there.
+review-merge serves any repository whose reviewer entry in the operator's publish config names a `policyFile`, agent-harness-core included. Without one it refuses before anything runs, so ask the operator how to merge there.
 
 review-merge runs from the dedicated clone at `~/.claude-publish/tool` instead, which also serves as its reviewer checkout. It refuses unless that clone is clean and at `--tool-head`, and `--tool-head` is agent-harness-core's default branch head, because that code holds the token and the App key and makes the merge decision. It can also run for over an hour: up to `--checks-timeout-min` (30 by default) for checks, then up to 45 minutes for the reviewer, past a tool shell's 10-minute foreground limit. So bring the clone up to date, start the run in the background with its output in a log file in your scratchpad, and poll that log with a bounded wait until its `exit=` line appears. In Bash, each line its own command, with `<n>` the pull request number:
 

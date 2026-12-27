@@ -151,7 +151,7 @@ export function computeVerification(input: {
   const failed: string[] = [];
   const incomplete: string[] = [];
 
-  // A policy with no checks, or none at all, can never read passed. repo-policy.ts already refuses
+  // A policy with no checks, or none at all, can never read passed. hub-config.ts already refuses
   // an empty list, and this is the second line behind it, for a policy built by hand.
   const requiredChecks = Array.isArray(input.policy?.requiredChecks) ? input.policy.requiredChecks : [];
   if (requiredChecks.length === 0) incomplete.push("no required checks are configured for this repository");
@@ -292,11 +292,11 @@ export function computeVerification(input: {
 
   if (input.workflowText === null) {
     incomplete.push(`${input.policy?.ciWorkflowPath ?? "the CI workflow"} is absent at the base commit`);
-  } else if (input.policy?.pesterCoverage !== false) {
+  } else if (input.policy?.powershellSuiteCoverage !== false) {
     // Skipped only on a literal false: running this check is the branch that
     // withholds approval, so a missing or non-boolean value must keep it, the reverse of I4's
-    // strict-true reads above. Only CORE_POLICY runs it: SHARED_MODULE_SUITES and the sibling
-    // .Tests.ps1 convention describe this repository, not any other.
+    // strict-true reads above. SHARED_MODULE_SUITES and the sibling .Tests.ps1 convention describe
+    // this repository, so any other repository's entry sets powershellSuiteCoverage to false.
     const uncovered = uncoveredPowerShellFiles(input.changedFiles, input.workflowText);
     if (uncovered.length > 0) incomplete.push(`CI runs no Pester suite for: ${uncovered.join(", ")}`);
   }

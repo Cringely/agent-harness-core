@@ -3,8 +3,8 @@
 // anywhere: nothing under install/ copies tools/.
 //
 // The App's private key is read only from stdin, piped from 1Password (operator ruling, 2026-09-11):
-//   op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts review --pr <n> --app-id <id> --key-stdin [--post [--comment-only]] [--json] [--repo owner/name --policy <absolute path>] [--expect-head <sha40>]
-//   op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts snapshot --pr <n> --app-id <id> --key-stdin [--repo owner/name --policy <absolute path>] [--expect-head <sha40>]
+//   op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts review --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--post [--comment-only]] [--json] [--expect-head <sha40>]
+//   op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts snapshot --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--expect-head <sha40>]
 // review without --post is a dry run. snapshot mints a token and reads the pull request, runs no model
 // and posts nothing, and prints what the reviewer would be given plus the computed verification.
 // --app-id may come from PR_REVIEW_APP_ID instead.
@@ -13,10 +13,10 @@
 //   bun <absolute path>/tools/pr-review/cli.ts premerge --pr <n> --closes <n[,n...]|none> --terms <absolute path> [--repo owner/name] [--identity "<name> <email>"] [--expect-head <sha40>]
 // Exit codes: 0 every channel passed, 2 blocked, 1 usage or runtime error.
 //
-// #318: verification uses the reviewed repository's own required checks and CI workflow path
-// (repo-policy.ts). This repository's are built in. Any other repository needs --repo and
-// --policy, an operator-only JSON file outside every checkout. A repository without a valid entry
-// refuses before the key is read, and nothing is posted.
+// #146: the reviewed repository's policy (its required checks, CI workflow path and mode) comes from
+// --config, the operator-only hub config outside every checkout (hub-config.ts). No repository has
+// one built in. A repository without an entry in a valid file refuses before the key is read, and
+// nothing is posted.
 //
 // BUN-CWD: Bun auto-loads bunfig.toml and .env from the current working directory rather than the
 // script's own directory (live capture, 2026-09-11), and only from the literal cwd, never an
@@ -38,17 +38,19 @@ import { isAbsolute, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AppTokenMinter, readPrivateKey } from "./app-auth";
 import { GitHubClient } from "./github";
+import { resolvePolicy } from "./hub-config";
 import { findIdentityHits, loadIdentity, type IdentityDecl, type IdentityLoad } from "./identity";
 import { runReview, type ReviewOutcome } from "./pipeline";
 import { PremergeReadError, evaluatePremerge, formatPremerge, ghPremergeSource, loadTerms, type PremergeSource } from "./premerge";
-import { CORE_POLICY, extraWorkflowPaths, resolvePolicy } from "./repo-policy";
+import { extraWorkflowPaths } from "./repo-policy";
 import { ClaudeCliRunner } from "./runner";
 import { REPO_ROOT, toolState } from "./tool-state";
-import { RefusalError, SHA_RE, parseRepo, type PrSnapshot, type PrSource, type RepoPolicy, type ReviewPoster } from "./types";
+import { RefusalError, SHA_RE, parseRepo, type PrSnapshot, type PrSource, type RepoPolicy, type ReviewPoster, type ReviewerRunner } from "./types";
 import { verificationOf } from "./verdict";
 
-// The repository CORE_POLICY is built in for (test/pr-review-cli.test.ts pins the two equal).
-export const DEFAULT_REPO = CORE_POLICY.repo;
+// The repository this tool comes from: premerge's --repo default, and the origin tools/publish holds
+// its own and the reviewer's checkout to. review and snapshot have no default repository.
+export const DEFAULT_REPO = "Cringely/agent-harness-core";
 
 export class UsageError extends Error {}
 
@@ -65,9 +67,8 @@ export type CliCommand =
       // #155: the head the caller means to review or snapshot, if it knows one (a 40-character
       // lowercase hex commit SHA). null when --expect-head was not given.
       expectHead: string | null;
-      // #318: the operator's policy file, an absolute path. null when --policy was not given, and
-      // then only DEFAULT_REPO resolves.
-      policyPath: string | null;
+      // #146: the operator's hub config, an absolute path.
+      configPath: string;
     }
   | {
       command: "premerge";
@@ -81,8 +82,8 @@ export type CliCommand =
     };
 
 const USAGE = [
-  'op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts review --pr <n> --app-id <id> --key-stdin [--post [--comment-only]] [--json] [--repo owner/name --policy <absolute path>] [--expect-head <sha40>]',
-  'op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts snapshot --pr <n> --app-id <id> --key-stdin [--repo owner/name --policy <absolute path>] [--expect-head <sha40>]',
+  'op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts review --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--post [--comment-only]] [--json] [--expect-head <sha40>]',
+  'op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts snapshot --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--expect-head <sha40>]',
   'bun <absolute path>/tools/pr-review/cli.ts premerge --pr <n> --closes <n[,n...]|none> --terms <absolute path> [--repo owner/name] [--identity "<name> <email>"] [--expect-head <sha40>]',
 ].join("\n");
 
@@ -160,7 +161,7 @@ export function parseCliArgs(argv: readonly string[], env: Record<string, string
     "app-id": { type: "string" },
     "key-stdin": { type: "boolean" },
     "expect-head": { type: "string" },
-    policy: { type: "string" },
+    config: { type: "string" },
     ...(command === "review" ? { post: { type: "boolean" }, "comment-only": { type: "boolean" }, json: { type: "boolean" } } : {}),
   };
   let values: Record<string, string | boolean | undefined>;
@@ -192,28 +193,24 @@ export function parseCliArgs(argv: readonly string[], env: Record<string, string
     expectHead = values["expect-head"];
   }
 
-  // #318: flag only, no environment fallback. --policy without --repo is refused:
-  // an operator who meant another repository's pull request and forgot --repo would otherwise get
-  // this repository's pull request of the same number reviewed, and with --post, approved.
-  let policyPath: string | null = null;
-  if (values.policy !== undefined) {
-    if (typeof values.policy !== "string" || !isAbsolute(values.policy)) {
-      throw new UsageError(`${command} needs --policy to be an absolute path`);
-    }
-    if (typeof values.repo !== "string") throw new UsageError(`${command} needs --repo with --policy, naming the repository to review`);
-    policyPath = values.policy;
+  // #146: flags only, no environment fallback and no default for either. With a default --repo, an
+  // operator who meant another repository's pull request and forgot the flag would get the default
+  // repository's pull request of the same number reviewed, and with --post, approved.
+  if (typeof values.repo !== "string") throw new UsageError(`${command} needs --repo <owner/name>, naming the repository to review`);
+  if (typeof values.config !== "string" || !isAbsolute(values.config)) {
+    throw new UsageError(`${command} needs --config <absolute path> to the hub config`);
   }
 
   return {
     command,
-    repo: typeof values.repo === "string" ? values.repo : DEFAULT_REPO,
+    repo: values.repo,
     pr: Number(values.pr),
     appId,
     post: values.post === true,
     commentOnly: values["comment-only"] === true,
     json: command === "snapshot" || values.json === true,
     expectHead,
-    policyPath,
+    configPath: values.config,
   };
 }
 
@@ -405,6 +402,9 @@ interface CliIo {
   // IdentityDecl calls it itself and hands the closure here, rather than main() always reading the
   // account's real ~/.claude-account-identity.json and claude CLI state.
   loadIdentity?: () => IdentityLoad;
+  // #146: same optional-and-defaulted shape, so a test can hand runReview a chosen reviewer result
+  // with no claude process, which is what proves the entry's mode reaches the event.
+  buildRunner?: () => ReviewerRunner;
   // #174: same optional-and-defaulted shape, so a test can hand premerge chosen facts with no gh call.
   buildPremergeSource?: (repo: string, pr: number) => PremergeSource;
 }
@@ -476,12 +476,12 @@ export async function main(argv: string[], io: CliIo = REAL_IO): Promise<number>
   // it shares the working-directory refusal above.
   if (parsed.command === "premerge") return runPremerge(parsed, io);
 
-  // #318: before the key is read, so a repository with no valid policy entry costs no key read, no
+  // Before the key is read, so a repository with no valid policy entry costs no key read, no
   // token and no network call. resolvePolicy throws only RefusalError for a refusal, and its
   // messages carry no file path and no other repository from the file.
   let policy: RepoPolicy;
   try {
-    policy = resolvePolicy(parsed.repo, parsed.policyPath);
+    policy = resolvePolicy(parsed.repo, parsed.configPath);
   } catch (error) {
     if (error instanceof RefusalError) return reportRefusal(error.message, parsed.json);
     throw error;
@@ -537,7 +537,7 @@ export async function main(argv: string[], io: CliIo = REAL_IO): Promise<number>
     const outcome = await runReview(
       {
         source: github,
-        runner: new ClaudeCliRunner(),
+        runner: (io.buildRunner ?? (() => new ClaudeCliRunner()))(),
         poster: parsed.post ? github : null,
         identity: identity.decl,
         // A11.6: without this, ReviewDeps.accountEmail defaults to undefined, and pipeline.ts's
@@ -548,7 +548,9 @@ export async function main(argv: string[], io: CliIo = REAL_IO): Promise<number>
         toolDirty: tool.dirty,
         policy,
       },
-      { commentOnly: parsed.commentOnly, expectHead: parsed.expectHead },
+      // #146: the entry's mode limits the run as --comment-only does, whether or not the flag was
+      // given. Only the literal "post" lifts it, so any other value takes the safer COMMENT branch.
+      { commentOnly: parsed.commentOnly || policy.mode !== "post", expectHead: parsed.expectHead },
     );
     return reportOutcome(outcome, parsed.json, identity.decl);
   } catch (error) {

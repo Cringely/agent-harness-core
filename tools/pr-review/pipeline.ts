@@ -158,7 +158,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   // other than the literal `false` takes the safer COMMENT branch, the same reasoning as the
   // toolDirty and isOpen checks below.
   const event: ReviewEvent = options.commentOnly === false ? computed.event : "COMMENT";
-  const eventNote = event !== computed.event ? "this run was limited to COMMENT reviews (--comment-only)" : null;
+  const eventNote = event !== computed.event ? "this run was limited to COMMENT reviews (--comment-only, or the repository's comment-only mode)" : null;
 
   const body = renderReviewBody({
     event,

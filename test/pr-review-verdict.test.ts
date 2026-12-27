@@ -5,7 +5,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CORE_POLICY } from "../tools/pr-review/repo-policy";
 import {
   ciCoveredPesterSuites,
   computeEvent,
@@ -23,12 +22,13 @@ import {
   type RequiredCheck,
   type Verification,
 } from "../tools/pr-review/types";
+import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
 
-const REQUIRED_CHECKS = CORE_POLICY.requiredChecks;
+const REQUIRED_CHECKS = EXAMPLE_POLICY.requiredChecks;
 const REPO_ROOT = join(import.meta.dir, "..");
-// Built from the policy's own path, so moving CORE_POLICY to another workflow
+// Built from the policy's own path, so moving the example entry to another workflow
 // moves the job-name pin with it.
-const REAL_WORKFLOW = readFileSync(join(REPO_ROOT, ...CORE_POLICY.ciWorkflowPath.split("/")), "utf8");
+const REAL_WORKFLOW = readFileSync(join(REPO_ROOT, ...EXAMPLE_POLICY.ciWorkflowPath.split("/")), "utf8");
 
 const greenFor = (checks: readonly RequiredCheck[]): CheckRun[] =>
   checks.map((c) => ({ name: c.name, appSlug: c.appSlug, status: "completed", conclusion: "success" }));
@@ -72,24 +72,21 @@ const verify = (
   changedFiles: string[] = ["README.md"],
   workflowText: string | null = WORKFLOW,
   changedFilesComplete = true,
-  policy: RepoPolicy = CORE_POLICY,
+  policy: RepoPolicy = EXAMPLE_POLICY,
 ) => computeVerification({ checkRuns, changedFiles, workflowText, changedFilesComplete, policy });
 
 const PASSED: Verification = { state: "passed", reasons: [] };
 const FAILED: Verification = { state: "failed", reasons: ["x"] };
 const INCOMPLETE: Verification = { state: "incomplete", reasons: ["x"] };
 
-describe("CORE_POLICY's required checks are tied to the workflow they measure", () => {
-  // Pinned on the real file rather than restated: renaming a job in test.yml without updating
-  // CORE_POLICY turns every future review into COMMENT, and this test names the cause. The second
-  // assertion is the same matcher verification itself applies at the base commit (#318).
-  test.each(REQUIRED_CHECKS.map((c) => c.name))("the workflow has a name: line for %p", (name) => {
-    const lines = REAL_WORKFLOW.split(/\r?\n/).map((line) => line.trim());
-    expect(lines).toContain(`name: ${name}`);
+describe("this repository's required checks are tied to the workflow they measure", () => {
+  // The same matcher verification itself applies at the base commit (#318). The `name:` line itself
+  // is pinned in test/pr-review-hub-config.test.ts.
+  test.each(REQUIRED_CHECKS.map((c) => c.name))("the workflow declares exactly one job for %p", (name) => {
     expect(workflowJobMatch(REAL_WORKFLOW, name)).toBe("declared");
   });
 
-  test("CORE_POLICY verifies against its real workflow as passed when every check is green", () => {
+  test("the example entry verifies against its real workflow as passed when every check is green", () => {
     expect(verify(green(), ["README.md"], REAL_WORKFLOW).state).toBe("passed");
   });
 });
@@ -395,14 +392,14 @@ describe("verificationOf() reads exactly the four fields from a PrSnapshot", () 
   });
 
   test("changedFilesComplete true, isOpen false", () => {
-    expect(verificationOf(buildSnapshot(true, false), CORE_POLICY)).toEqual({
+    expect(verificationOf(buildSnapshot(true, false), EXAMPLE_POLICY)).toEqual({
       state: "incomplete",
       reasons: ["CI runs no Pester suite for: install/Install-Harness.ps1"],
     });
   });
 
   test("changedFilesComplete false, isOpen true", () => {
-    expect(verificationOf(buildSnapshot(false, true), CORE_POLICY)).toEqual({
+    expect(verificationOf(buildSnapshot(false, true), EXAMPLE_POLICY)).toEqual({
       state: "incomplete",
       reasons: [
         "the changed-file listing is incomplete, so files this review never saw could decide it",
@@ -491,10 +488,11 @@ describe("a .gitattributes edit can blank the scan's diff, so the scan cannot vo
 // #318: verification reads the reviewed repository's own policy, never this repository's.
 describe("computeVerification() under a repository's own policy (#318)", () => {
   const FOREIGN: RepoPolicy = {
+    ...EXAMPLE_POLICY,
     repo: "owner/example",
     ciWorkflowPath: ".github/workflows/ci.yml",
     requiredChecks: [{ name: "ci", appSlug: "github-actions" }],
-    pesterCoverage: false,
+    powershellSuiteCoverage: false,
   };
   const FOREIGN_WORKFLOW = ["name: ci", "on: pull_request", "jobs:", "  ci:", "    name: ci", "    runs-on: ubuntu-latest"].join("\n");
 
@@ -508,12 +506,12 @@ describe("computeVerification() under a repository's own policy (#318)", () => {
     expect(result.reasons.join("\n")).toContain('"ci"');
   });
 
-  test("a foreign repository with pesterCoverage false: a changed .ps1 with no suite still passes", () => {
+  test("a foreign repository with powershellSuiteCoverage false: a changed .ps1 with no suite still passes", () => {
     const result = verify(greenFor(FOREIGN.requiredChecks), ["scripts/tool.ps1"], FOREIGN_WORKFLOW, true, FOREIGN);
     expect(result).toEqual({ state: "passed", reasons: [] });
   });
 
-  test("the same .ps1 under CORE_POLICY stays incomplete", () => {
+  test("the same .ps1 with powershellSuiteCoverage on stays incomplete", () => {
     expect(verify(green(), ["scripts/tool.ps1"]).state).toBe("incomplete");
   });
 
@@ -523,9 +521,9 @@ describe("computeVerification() under a repository's own policy (#318)", () => {
     ["missing", undefined],
     ["a string", "false"],
     ["null", null],
-  ])("a policy whose pesterCoverage is %s still reports the uncovered .ps1", (_label, value) => {
-    const policy = { ...FOREIGN, pesterCoverage: value } as unknown as RepoPolicy;
-    if (value === undefined) delete (policy as unknown as Record<string, unknown>).pesterCoverage;
+  ])("a policy whose powershellSuiteCoverage is %s still reports the uncovered .ps1", (_label, value) => {
+    const policy = { ...FOREIGN, powershellSuiteCoverage: value } as unknown as RepoPolicy;
+    if (value === undefined) delete (policy as unknown as Record<string, unknown>).powershellSuiteCoverage;
     const result = verify(greenFor(FOREIGN.requiredChecks), ["scripts/tool.ps1"], FOREIGN_WORKFLOW, true, policy);
     expect(result.state).toBe("incomplete");
     expect(result.reasons.join("\n")).toContain("scripts/tool.ps1");
@@ -568,7 +566,7 @@ describe("computeVerification() under a repository's own policy (#318)", () => {
     expect(verify(greenFor(FOREIGN.requiredChecks), ["src/a.ts"], stepOnly, true, FOREIGN).state).toBe("incomplete");
   });
 
-  test("under CORE_POLICY, a workflow missing one core check's job name: incomplete, naming it", () => {
+  test("under this repository's entry, a workflow missing one check's job name: incomplete, naming it", () => {
     // The job stays, without its name, so it reports under its id instead.
     const missing = WORKFLOW.split("\r\n")
       .map((line) => (line.trim() === `name: ${REQUIRED_CHECKS[3]!.name}` ? "    runs-on: ubuntu-latest" : line))
@@ -600,7 +598,7 @@ describe("computeVerification() under a repository's own policy (#318)", () => {
       checkRuns: greenFor(FOREIGN.requiredChecks),
     } satisfies PrSnapshot;
     expect(verificationOf(snap, FOREIGN)).toEqual({ state: "passed", reasons: [] });
-    expect(verificationOf(snap, CORE_POLICY).state).toBe("incomplete");
+    expect(verificationOf(snap, EXAMPLE_POLICY).state).toBe("incomplete");
   });
 });
 
@@ -625,10 +623,11 @@ describe("job matching, per-check workflows, code-scanning checks and cannotVouc
   const CI = ".github/workflows/ci.yml";
   const DOCS = ".github/workflows/docs-gate.yml";
   const policyWith = (requiredChecks: RequiredCheck[], extra: Partial<RepoPolicy> = {}): RepoPolicy => ({
+    ...EXAMPLE_POLICY,
     repo: "owner/example",
     ciWorkflowPath: CI,
     requiredChecks,
-    pesterCoverage: false,
+    powershellSuiteCoverage: false,
     ...extra,
   });
   const run = (

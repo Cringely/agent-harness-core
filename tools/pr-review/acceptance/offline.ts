@@ -23,10 +23,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { parseRepoEntry } from "../hub-config";
 import { loadIdentity } from "../identity";
 import { LocalGitSource } from "../local-source";
 import { runReview, type ReviewOutcome } from "../pipeline";
-import { CORE_POLICY } from "../repo-policy";
 import { ClaudeCliRunner } from "../runner";
 import { REPO_ROOT, toolState } from "../tool-state";
 import type { Finding, IssueText, RepoPolicy } from "../types";
@@ -38,15 +38,17 @@ export const CONTROL_BASE = "ddc67a1450d9776ec5a08f05d3f0d236340da3fd";
 export const CONTROL_HEAD = "a9da9f904532aeb349f49766d01c308a6b71b38f";
 
 // #318: verification counts a required check only when its name appears as a `name:` line in the
-// base commit's workflow. Both bases above predate the Linux Pester and Gitleaks jobs, so under CORE_POLICY
-// every case here would read incomplete for that reason alone and the control could never pass.
+// base commit's workflow. Both bases above predate the Linux Pester and Gitleaks jobs, so under this
+// repository's entry in the example hub config every case here would read incomplete for that
+// reason alone and the control could never pass.
 // The check runs are synthetic (LocalGitSource), so narrowing to the two jobs those bases declare
 // changes what is simulated, not what is trusted, and gives the same verification these cases had
 // before #318.
 const HISTORICAL_JOBS: ReadonlySet<string> = new Set(["bun test (TypeScript hook suite)", "Pester (fixture-built installer suites)"]);
+const EXAMPLE_POLICY = parseRepoEntry(JSON.parse(readFileSync(join(import.meta.dir, "..", "hub-config.example.json"), "utf8")).repos[0]);
 const ACCEPTANCE_POLICY: RepoPolicy = {
-  ...CORE_POLICY,
-  requiredChecks: CORE_POLICY.requiredChecks.filter((check) => HISTORICAL_JOBS.has(check.name)),
+  ...EXAMPLE_POLICY,
+  requiredChecks: EXAMPLE_POLICY.requiredChecks.filter((check) => HISTORICAL_JOBS.has(check.name)),
 };
 export const DEFECT_PATH = "test/citation-drift.ts";
 

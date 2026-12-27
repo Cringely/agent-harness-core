@@ -174,3 +174,28 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Accepted: an agent holding the operator's login can still bypass the review rule on a pull request, or edit the ruleset.
 - Rejected: removing the bypass, because the operator is the only code owner and cannot approve their own pull requests, so changes to owned paths could not merge.
 - Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-27: the merge guard's fields live in the hub config (#146)
+
+- Choice: `mergeGuard` on each repository's entry and the top-level `guardReadAccount` are keys of the one hub config, beside the review policy.
+- Why: the spec needs both fields and its schema left them out. The guard's repository list and read account may come only from operator-only local config.
+- Rejected: keeping them in this repository or in a reviewed one, which the spec rules out.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Approval enforcement.
+- Drafted by: coordinator. Decided by: operator, with the plan.
+
+## 2026-12-27: secrets reach the hub over framed stdin (#146)
+
+- Choice: the hub receives the App key and its other secrets as named frames on stdin, written by the operator's runner around each `op read`. The hub config holds only `op://` references.
+- Rejected: command-line arguments, a long-lived process's environment, files and logs, which the spec's rule I3 rules out for secrets, with two named exceptions.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, I3.
+- Drafted by: coordinator. Decided by: operator, with the plan.
+
+## 2026-12-27: how the current reviewer reads the hub config (#146)
+
+- Choice: three rules. `workflowPath` on a required check stays the one optional key. One invalid entry refuses the whole file, for every repository in it. An entry's `comment-only` mode takes effect in the current command line, without waiting for the hub.
+- Why: a check whose job lives in the main CI workflow has no second path to name. The approved spec refuses a partly valid file. A mode the tool accepted and ignored would let it post an approval on a repository its operator set to comment-only.
+- Rejected: keeping the per-entry isolation #349 added, because the approved spec refuses a partly valid file.
+- Accepted: a typo in one entry stops every other repository's reviews until it is fixed.
+- Flips if: one repository's typo stopping every other repository's reviews costs real review time.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Configuration schema.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
