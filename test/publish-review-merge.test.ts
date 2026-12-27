@@ -771,6 +771,7 @@ Thanks, Fixture Person.
   const SERVER_ERROR = { code: 1, stderr: "gh: Server Error (HTTP 500)" };
   const unreadable: [string, Parameters<typeof scenario>[0], string][] = [
     ["CODEOWNERS could not be read", { codeowners: SERVER_ERROR }, "reading CODEOWNERS"],
+    ["GitHub could not find the base commit", { codeowners: { code: 1, stderr: `gh: No commit found for the ref ${BASE_HEAD} (HTTP 404)` } }, "reading CODEOWNERS"],
     ["a later CODEOWNERS location could not be read", { codeowners: NOT_FOUND, extra: [on(codeownersAt("CODEOWNERS"), SERVER_ERROR)] }, "reading CODEOWNERS"],
     ["a CODEOWNERS line is not one this tool accepts", { codeowners: { stdout: "/tools/ @fixture-owner\n*.md @fixture-owner\n" } }, "(line 2)"],
     ["the changed-file list is shorter than GitHub's count", { fileCount: 3 }, "could not be read whole"],

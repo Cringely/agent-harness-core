@@ -55,14 +55,16 @@ describe("lookups", () => {
     expect(runner.calls).toHaveLength(1);
   });
 
-  test("fileAt returns the raw file, null on a 404, and throws on any other failure", () => {
+  test("fileAt returns the raw file, null when the file is not there, and throws on any other failure, a 404 for the commit included", () => {
     const path = `repos/${REPO}/contents/.github/CODEOWNERS?ref=main`;
     const present = new FakeRunner([TOKEN, on(["gh", "api", "-H", "Accept: application/vnd.github.raw", path], { stdout: "* @owner\n" })]);
     expect(gh(present).fileAt(REPO, ".github/CODEOWNERS", "main", "reading CODEOWNERS")).toBe("* @owner\n");
     const missing = new FakeRunner([TOKEN, on(["gh", "api"], NOT_FOUND)]);
     expect(gh(missing).fileAt(REPO, ".github/CODEOWNERS", "main", "reading CODEOWNERS")).toBeNull();
-    const broken = new FakeRunner([TOKEN, on(["gh", "api"], { code: 1, stderr: "HTTP 502" })]);
-    expect(() => gh(broken).fileAt(REPO, ".github/CODEOWNERS", "main", "reading CODEOWNERS")).toThrow(PublishError);
+    for (const stderr of ["HTTP 502", "gh: HTTP 404", "gh: No commit found for the ref main (HTTP 404)"]) {
+      const broken = new FakeRunner([TOKEN, on(["gh", "api"], { code: 1, stderr })]);
+      expect(() => gh(broken).fileAt(REPO, ".github/CODEOWNERS", "main", "reading CODEOWNERS")).toThrow(PublishError);
+    }
   });
 });
 

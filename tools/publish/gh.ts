@@ -144,10 +144,12 @@ export class Gh {
     return sha;
   }
 
+  // The file's text, or null when GitHub answers "Not Found". Any other failure throws, the 404
+  // "No commit found for the ref" included, since it does not show the file is absent.
   fileAt(repo: string, path: string, ref: string, what: string): string | null {
     const result = this.call(["api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${path}?ref=${encodeURIComponent(ref)}`]);
     if (result.code !== 0) {
-      if (NOT_FOUND_RE.test(result.stderr)) return null;
+      if (/Not Found \(HTTP 404\)/.test(result.stderr)) return null;
       throw new PublishError(`gh failed while ${what}`);
     }
     return result.stdout;
