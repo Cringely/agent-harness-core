@@ -744,15 +744,15 @@ manual run before the PR can merge again.
 
 Merges go through `tools/publish/cli.ts review-merge`, which waits for CI, runs the App reviewer
 and merges only on the App's APPROVE of the reviewed head. It reads CODEOWNERS at the base commit
-and the changed files on every run, and refuses a change to an owned path unless `--allow-admin` was
-passed, which is only for a merge the operator ordered. It does not rely on GitHub's merge state for
-this, because GitHub reported pull requests 370 and 372 as `CLEAN` on owned paths with only the App's
-approval (#373). It also refuses when it cannot tell whether a path is owned. Under `--allow-admin` a
-`CLEAN` owned-path change merges without the administrator bypass. A `BLOCKED` one takes the bypass,
-once the tool has found the App's approval as the latest review and every other active rule on
-`master` shown met. Under the current rulesets it cannot show that, so it refuses and the operator
-merges a `BLOCKED` one by hand. Either merge posts its reason just before the merge, after every
-check that can refuse. A COMMENT makes it
+and the changed files on every run, and does not rely on GitHub's merge state to show an owned path,
+because GitHub reported pull requests 370 and 372 as `CLEAN` on owned paths with only the App's
+approval (#373). It refuses when it cannot tell whether a path is owned, and refuses an owned path
+without `--allow-admin`, which is only for a merge the operator ordered. Under `--allow-admin` it
+takes the administrator bypass on an owned path, whatever merge state GitHub reports, once it has
+found a changed file owned by its current path, the App's approval as the latest review, and every
+other active rule on `master` shown met, and posts the bypass rationale just before the merge, after
+every check that can refuse. Under the current rulesets
+it cannot show that, so it refuses and the operator merges those by hand. A COMMENT makes it
 refuse, whatever its reasons: merging that pull request is an operator override, done by hand with a
 bypass-rationale comment. The project installer denies raw `gh pr merge` in the Bash and PowerShell tools
 of each project it installs into, which makes the tool the default route. A project that records

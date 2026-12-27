@@ -5,10 +5,11 @@
 // and the active gh account is never consulted or switched. gh missing from PATH, or holding no
 // token for the account, is a refusal.
 //
-// Read failures are PublishError (exit 1). A 404 on a lookup that can legitimately be absent (a
-// file, a branch) is reported as null instead. Titles and bodies go to gh as `--title=<value>`
-// and on stdin through `--body-file -`, so a value starting with "-" is never read as a flag and a
-// body is never written to a temp file between the scan and the publish.
+// Read failures are PublishError (exit 1). A lookup that can legitimately be absent is reported as
+// null instead: a branch on any 404, a file only on GitHub's "Not Found" (see fileAt). Titles and
+// bodies go to gh as `--title=<value>` and on stdin through `--body-file -`, so a value starting with
+// "-" is never read as a flag and a body is never written to a temp file between the scan and the
+// publish.
 
 import { SHA_RE } from "../pr-review/types";
 import { PublishError, PublishRefusal } from "./errors";
@@ -218,15 +219,20 @@ export class Gh {
       ["api", "--paginate", `repos/${repo}/pulls/${pr}/files?per_page=100`, "--jq", ".[] | {path: .filename, status, previous: .previous_filename} | @json"],
       "reading the changed files",
     );
-    const files = lines(out).map((line) => parseLine(line, "gh returned changed files that are not JSON"));
+    let files: ({ path?: unknown; status?: unknown; previous?: unknown } | null)[];
+    try {
+      files = lines(out).map((line) => JSON.parse(line));
+    } catch {
+      throw new PublishError("gh returned changed files that are not JSON");
+    }
     const isPath = (value: unknown) => typeof value === "string" && value !== "";
     const wellFormed = files.every(
-      (file) => isPath(file.path) && isPath(file.status) && (isPath(file.previous) || (file.previous === null && file.status !== "renamed")),
+      (file) => isPath(file?.path) && isPath(file?.status) && (isPath(file?.previous) || (file?.previous === null && file.status !== "renamed")),
     );
     if (files.length === 0 || files.length !== total || !wellFormed) {
       throw new PublishRefusal("the pull request's changed-file list could not be read whole");
     }
-    return files.map((file) => ({ path: file.path as string, previousPath: file.previous as string | null }));
+    return files.map((file) => ({ path: file!.path as string, previousPath: file!.previous as string | null }));
   }
 
   // The pull request's reviews in GitHub's order, oldest first, from GraphQL, which alone says

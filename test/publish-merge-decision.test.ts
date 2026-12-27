@@ -1,5 +1,5 @@
 // Tests for tools/publish/merge-decision.ts (#274, #373): every way the merge decision refuses, and
-// the only three ways it merges, all on the App's APPROVE.
+// the only two ways it merges, both on the App's APPROVE.
 
 import { describe, expect, test } from "bun:test";
 import { PublishError } from "../tools/publish/errors";
@@ -89,8 +89,8 @@ describe("decideMerge(): merges", () => {
 // GitHub reported CLEAN for pull requests that touch a code-owned path (#373), so the merge state
 // says nothing about ownership and decideMerge checks it itself.
 describe("decideMerge(): a CLEAN merge that touches a code-owned path", () => {
-  const refusedFor = (evidence: OwnershipEvidence, allowAdmin: boolean) => {
-    const decision = decide({ ownership: evidence, allowAdmin });
+  const refusedFor = (evidence: OwnershipEvidence, allowAdmin: boolean, bypass: BypassEvidence | null = null) => {
+    const decision = decide({ ownership: evidence, allowAdmin, bypass });
     expect(decision.action).toBe("refuse");
     return decision.action === "refuse" ? decision.reason : "";
   };
@@ -102,18 +102,33 @@ describe("decideMerge(): a CLEAN merge that touches a code-owned path", () => {
     expect(reason).not.toMatch(/rerun/i);
   });
 
-  test("merges with --allow-admin, without the administrator bypass, and says the path is owned", () => {
-    expect(decide({ ownership: TOUCHES_OWNED, allowAdmin: true })).toEqual({ action: "merge", admin: false, ownedPath: true });
+  test("takes the bypass with --allow-admin when every rule is shown met, as on BLOCKED", () => {
+    expect(decide({ ownership: TOUCHES_OWNED, allowAdmin: true, bypass: OWNED })).toEqual({ action: "merge", admin: true });
   });
 
-  test("does not need the bypass-only evidence, readable or not", () => {
-    const bypass: BypassEvidence = { readable: false, reason: "gh failed while reading the branch's rules" };
-    expect(decide({ ownership: TOUCHES_OWNED, allowAdmin: true, bypass })).toEqual({ action: "merge", admin: false, ownedPath: true });
-    expect(decide({ allowAdmin: true, bypass })).toEqual({ action: "merge", admin: false });
-  });
+  const RENAMED_OUT = ownership(file("docs/x.ts", "tools/x.ts"));
+  const UNREAD: BypassEvidence = { readable: false, reason: "gh failed while reading the branch's rules" };
+  const LATER = { id: 8, state: "COMMENTED", commitId: HEAD, author: "other", authorCanPush: true };
+  // The bypass judges current paths only, so a rename out of an owned path refuses.
+  const held: [string, OwnershipEvidence, BypassEvidence, string][] = [
+    ["a rule cannot be checked", TOUCHES_OWNED, { ...OWNED, rules: [...RULES, { type: "code_quality", parameters: null }] }, "code_quality rule"],
+    ["no rule requires a code-owner review", TOUCHES_OWNED, { ...OWNED, rules: [] }, "no rule on the base branch requires a code-owner review"],
+    ["the App's approval is not the latest review", TOUCHES_OWNED, { ...OWNED, reviews: [...OWNED.reviews, LATER] }, "not the latest review"],
+    ["the bypass data could not be read", TOUCHES_OWNED, UNREAD, "reading the branch's rules"],
+    ["the only owned path is the old name of a rename", RENAMED_OUT, { ...OWNED, changedFiles: ["docs/x.ts"] }, "no changed file is code-owned"],
+  ];
+  for (const [name, evidence, bypass, fragment] of held) {
+    test(`refuses with --allow-admin when ${name}, leaving it to the operator`, () => {
+      const reason = refusedFor(evidence, true, bypass);
+      expect(reason).toContain(fragment);
+      expect(reason).toContain("operator merges it by hand");
+      // GitHub reported no block here, so the reason names none.
+      expect(reason).not.toContain("block");
+    });
+  }
 
-  test("merges plainly with --allow-admin when nothing is owned", () => {
-    expect(decide({ allowAdmin: true })).toEqual({ action: "merge", admin: false });
+  test("merges plainly with --allow-admin when nothing is owned, whether or not the bypass data could be read", () => {
+    for (const bypass of [OWNED, UNREAD]) expect(decide({ allowAdmin: true, bypass })).toEqual({ action: "merge", admin: false });
   });
 
   test("counts a rename under its old path and its new one", () => {

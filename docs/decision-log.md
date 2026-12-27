@@ -177,7 +177,7 @@ One entry per consequential choice, written when the choice is made. Roles only,
 
 ## 2026-12-27: review-merge checks protected paths itself on every merge (#373)
 
-- Choice: `review-merge` reads CODEOWNERS and the changed files on every merge, and refuses a change to a protected path unless `--allow-admin` was passed. It also refuses when it cannot tell whether a path is protected.
+- Choice: `review-merge` reads CODEOWNERS and the changed files on every merge, and refuses a change to a protected path unless `--allow-admin` was passed. With the flag, such a change merges only through the administrator bypass and its checks, whatever merge state GitHub reports. It also refuses when it cannot tell whether a path is protected.
 - Rejected: relying on GitHub's merge state, because it reported `CLEAN` on such pull requests.
-- Rejected: refusing every such merge even with `--allow-admin`, because the operator's order would then have no tool route.
+- Rejected: merging under `--allow-admin` without the bypass checks when GitHub reports `CLEAN`, because the cause of those reports is not known, so `CLEAN` does not show that the rules on the base branch are met.
 - Drafted by: coordinator. Decided by: operator.

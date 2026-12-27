@@ -163,7 +163,7 @@ describe("prChangedFiles()", () => {
     expect(() => gh(files("null\n", entry("a.md"))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
     expect(() => gh(files("1\n", entry(7))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
     expect(() => gh(files("1\n", entry("a.md", null))).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
-    expect(() => gh(files("1\n", "7\n")).prChangedFiles(REPO, 7)).toThrow(PublishError);
+    expect(() => gh(files("1\n", "7\n")).prChangedFiles(REPO, 7)).toThrow(PublishRefusal);
   });
 });
 

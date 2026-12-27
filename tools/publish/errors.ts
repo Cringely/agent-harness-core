@@ -27,7 +27,7 @@ export class PublishError extends Error {
 }
 
 // review-merge raises this for anything that stops it after its first GitHub write (the App review
-// the reviewer posts, a reason comment, the merge), so exit 2 keeps meaning nothing new was
+// the reviewer posts, a bypass reason comment, the merge), so exit 2 keeps meaning nothing new was
 // published. written lists those writes in order, and the message names them before the cause.
 export class AfterWriteError extends Error {
   readonly written: readonly string[];
