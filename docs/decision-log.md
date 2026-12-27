@@ -182,4 +182,4 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Rejected: relying on GitHub's merge state, because it reported `CLEAN` on such pull requests.
 - Rejected: merging under `--allow-admin` without the bypass checks when GitHub reports `CLEAN`, because the cause of those reports is not known, so `CLEAN` does not show that the rules on the base branch are met.
 - Rejected: keeping rebase behind an ancestor check, because nothing uses it.
-- Drafted by: coordinator. Decided by: operator.
+- Drafted by: coordinator. Decided by: operator for the check on every merge, coordinator for the bypass checks on `CLEAN` and for removing rebase.
