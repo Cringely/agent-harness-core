@@ -9,7 +9,7 @@ import { AfterWriteError, PublishError, PublishRefusal } from "../tools/publish/
 import type { PipedResult, RunResult } from "../tools/publish/exec";
 import { DEFAULT_REPO, parseCliArgs } from "../tools/pr-review/cli";
 import { remoteMatches, reviewerPolicyArgs, reviewMerge, type ReviewMergeArgs, type ReviewMergeContext } from "../tools/publish/review-merge";
-import { BASE_HEAD, FakeRunner, HEAD, on, REPO, type Responder } from "./publish-fakes";
+import { BASE_HEAD, FakeRunner, HEAD, NOT_FOUND, on, REPO, TEST_MERGE, type Responder } from "./publish-fakes";
 
 const CHECKOUT = process.platform === "win32" ? "C:/fixture/reviewer-checkout" : "/fixture/reviewer-checkout";
 const WORK = process.platform === "win32" ? "C:/fixture/work" : "/fixture/work";
@@ -30,7 +30,6 @@ const ARGS: ReviewMergeArgs = {
   closes: [],
   allowAdmin: false,
   adminReasonFile: null,
-  method: "merge",
   checksTimeoutMin: 30,
   toolHead: TOOL_HEAD,
 };
@@ -87,16 +86,33 @@ function views(...states: object[]): Responder {
       : undefined;
 }
 
+// Passes to the given responders only once premerge has run, so a test can change what the second
+// decision reads and nothing the first one read.
+function afterPremerge(...responders: Responder[]): Responder {
+  let ran = false;
+  return (argv, options) => {
+    if (isPremerge(argv)) ran = true;
+    if (!ran) return undefined;
+    for (const responder of responders) {
+      const hit = responder(argv, options);
+      if (hit !== undefined) return hit;
+    }
+    return undefined;
+  };
+}
+
 function gitSub(argv: readonly string[]): string[] {
   const at = argv.indexOf("-C");
   return argv[0] === "git" && at !== -1 ? argv.slice(at + 2) : [];
 }
 
-// What the bypass reads by default: an owned file among the changes, CODEOWNERS at the base commit,
-// the App's posted review (id 1, APPROVE_OUTPUT) as the latest review on the head, and base branch
-// rules of which only the code-owner review is unmet.
+// What is read by default: CODEOWNERS at the base commit, changed files it does not own (tests of an
+// owned path pass OWNED_FILES), the App's posted review (id 1, APPROVE_OUTPUT) as the latest review on
+// the head, and base branch rules of which only the code-owner review is unmet.
 const CODEOWNERS = "# owners\n/tools/ @fixture-owner\n";
-const CODEOWNERS_AT_BASE = ["gh", "api", "-H", "Accept: application/vnd.github.raw", `repos/${REPO}/contents/.github/CODEOWNERS?ref=${BASE_HEAD}`];
+const OWNED_FILES = ["README.md", "tools/x.ts"];
+const codeownersAt = (path: string) => ["gh", "api", "-H", "Accept: application/vnd.github.raw", `repos/${REPO}/contents/${path}?ref=${BASE_HEAD}`];
+const CODEOWNERS_AT_BASE = codeownersAt(".github/CODEOWNERS");
 const REVIEWS = [
   { id: 5, state: "COMMENTED", canPush: false, author: "scanner", commit: HEAD },
   { id: 1, state: "APPROVED", canPush: true, author: "reviewer-app", commit: HEAD },
@@ -122,8 +138,18 @@ const PROTECTION = ["gh", "api", `repos/${REPO}/branches/main/protection`];
 const UNPROTECTED: Partial<RunResult> = { code: 1, stderr: "gh: Branch not protected (HTTP 404)" };
 const RUNS = [{ total: 1, name: "bun test", status: "completed", conclusion: "success", app: 15368 }];
 const RUNS_PATH = `repos/${REPO}/commits/${HEAD}/check-runs?per_page=100`;
-const paginated = (path: string, lines: unknown[]): Responder =>
-  on(["gh", "api", "--paginate", path], { stdout: lines.map((line) => JSON.stringify(line)).join("\n") + "\n" });
+const jsonLines = (lines: unknown[]) => ({ stdout: lines.map((line) => JSON.stringify(line)).join("\n") + "\n" });
+const paginated = (path: string, lines: unknown[]): Responder => on(["gh", "api", "--paginate", path], jsonLines(lines));
+// The three reads that say what the merge changes: GitHub's test merge, its parents, and its
+// comparison with the base head. A file is a path, or an entry as gh's --jq prints it.
+const TEST_MERGE_READ = ["gh", "api", `repos/${REPO}/pulls/9`, "--jq", ".merge_commit_sha"];
+const PARENTS_READ = ["gh", "api", `repos/${REPO}/git/commits/${TEST_MERGE}`];
+const compareRead = (base: string) => ["gh", "api", `repos/${REPO}/compare/${base}...${TEST_MERGE}`];
+const testMerge = (files: (string | object)[], base = BASE_HEAD): Responder[] => [
+  on(TEST_MERGE_READ, { stdout: `${TEST_MERGE}\n` }),
+  on(PARENTS_READ, { stdout: `${base}\n${HEAD}\n` }),
+  on(compareRead(base), jsonLines(files.map((file) => (typeof file === "string" ? { path: file, status: "modified", previous: null } : file)))),
+];
 
 function scenario(
   opts: {
@@ -132,8 +158,7 @@ function scenario(
     extra?: Responder[];
     merged?: string;
     closing?: unknown;
-    files?: string[];
-    fileCount?: number;
+    files?: (string | object)[];
     reviews?: object[];
     rules?: object[];
     protection?: Partial<RunResult>;
@@ -142,16 +167,16 @@ function scenario(
   } = {},
 ): FakeRunner {
   const commits = opts.commits ?? ["feat: x"];
-  const files = opts.files ?? ["README.md", "tools/x.ts"];
   return new FakeRunner([
     ...(opts.extra ?? []),
-    on(["gh", "api", `repos/${REPO}/pulls/9`, "--jq", ".changed_files"], { stdout: `${opts.fileCount ?? files.length}\n` }),
-    paginated(`repos/${REPO}/pulls/9/files?per_page=100`, files),
+    ...testMerge(opts.files ?? ["README.md", "src/x.ts"]),
     on(["gh", "api", "graphql", "--paginate"], { stdout: (opts.reviews ?? REVIEWS).map((line) => JSON.stringify(line)).join("\n") + "\n" }),
     paginated(RULES_PATH, opts.rules ?? RULES),
     on(PROTECTION, opts.protection ?? UNPROTECTED),
     paginated(RUNS_PATH, opts.runs ?? RUNS),
     on(CODEOWNERS_AT_BASE, opts.codeowners ?? { stdout: CODEOWNERS }),
+    on(codeownersAt("CODEOWNERS"), NOT_FOUND),
+    on(codeownersAt("docs/CODEOWNERS"), NOT_FOUND),
     on(["gh", "auth", "token", "-u", "fixture-owner"], { stdout: "fake-token\n" }),
     on(["gh", "api", `repos/${REPO}`, "--jq", ".default_branch"], { stdout: "main\n" }),
     on(["gh", "api", `repos/${REPO}/branches/main`], { stdout: `${BASE_HEAD}\n` }),
@@ -287,9 +312,60 @@ describe("review-merge: merges", () => {
     }
   });
 
+  // Pull requests 370 and 372 touched an owned path and GitHub reported them CLEAN (#373), so an owned
+  // path is held to the bypass checks on that merge state too.
+  test("takes the bypass for an owned path GitHub reports CLEAN with --allow-admin, posting the reason first", async () => {
+    const runner = withReviewer(scenario({ files: OWNED_FILES, extra: [on(["gh", "pr", "comment"], {})] }), reviewerSays(APPROVE_OUTPUT));
+    expect(await reviewMerge(ctx(runner), ADMIN_ARGS)).toContain("administrator bypass");
+    const published = runner.publishing();
+    expect(published.map((argv) => argv[2])).toEqual(["comment", "merge"]);
+    expect(published[1]).toContain("--admin");
+  });
+
+  test("merges an unowned change on CLEAN with --allow-admin when every bypass-only read fails, posting no reason", async () => {
+    const failed = { code: 1, stderr: "gh: Server Error (HTTP 500)" };
+    const runner = withReviewer(
+      scenario({
+        protection: failed,
+        extra: [
+          on(["gh", "api", "graphql", "--paginate"], failed),
+          on(["gh", "api", "--paginate", RULES_PATH], failed),
+          on(["gh", "api", "--paginate", RUNS_PATH], failed),
+        ],
+      }),
+      reviewerSays(APPROVE_OUTPUT),
+    );
+    expect(await reviewMerge(ctx(runner), ADMIN_ARGS)).toContain("App approval");
+    expect(runner.publishing().map((argv) => argv[2])).toEqual(["merge"]);
+  });
+
+  // GitHub uses the first CODEOWNERS it finds in .github/, then the root, then docs/. Each run reads
+  // them twice, once for each decision.
+  const twice = (reads: string[]) => [...reads, ...reads];
+  const codeownersReads = (runner: FakeRunner) => runner.calls.map((call) => call.argv.join(" ")).filter((line) => line.includes("CODEOWNERS"));
+
+  test("uses the first CODEOWNERS found and reads no later one", async () => {
+    const free = "/other/ @fixture-owner\n";
+    const inGithub = withReviewer(scenario({ files: OWNED_FILES, codeowners: { stdout: free }, extra: [on(codeownersAt("CODEOWNERS"), { stdout: CODEOWNERS })] }), reviewerSays(APPROVE_OUTPUT));
+    expect(await reviewMerge(ctx(inGithub), ARGS)).toContain("App approval");
+    expect(codeownersReads(inGithub)).toEqual(twice([CODEOWNERS_AT_BASE.join(" ")]));
+    const inRoot = withReviewer(
+      scenario({ files: OWNED_FILES, codeowners: NOT_FOUND, extra: [on(codeownersAt("CODEOWNERS"), { stdout: free }), on(codeownersAt("docs/CODEOWNERS"), { stdout: CODEOWNERS })] }),
+      reviewerSays(APPROVE_OUTPUT),
+    );
+    expect(await reviewMerge(ctx(inRoot), ARGS)).toContain("App approval");
+    expect(codeownersReads(inRoot)).toEqual(twice([CODEOWNERS_AT_BASE.join(" "), codeownersAt("CODEOWNERS").join(" ")]));
+  });
+
+  test("merges on CLEAN when none of the three CODEOWNERS locations has one, since nothing is owned", async () => {
+    const runner = withReviewer(scenario({ files: OWNED_FILES, codeowners: NOT_FOUND }), reviewerSays(APPROVE_OUTPUT));
+    expect(await reviewMerge(ctx(runner), ARGS)).toContain("App approval");
+    expect(codeownersReads(runner)).toEqual(twice([".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"].map((path) => codeownersAt(path).join(" "))));
+  });
+
   test("uses the administrator bypass for an APPROVE on a blocked merge with --allow-admin, posting the reason first", async () => {
     const runner = withReviewer(
-      scenario({ views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }], extra: [on(["gh", "pr", "comment"], {})] }),
+      scenario({ files: OWNED_FILES, views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }], extra: [on(["gh", "pr", "comment"], {})] }),
       reviewerSays(APPROVE_OUTPUT),
     );
     expect(await reviewMerge(ctx(runner), ADMIN_ARGS)).toContain("administrator bypass");
@@ -301,19 +377,21 @@ describe("review-merge: merges", () => {
 
   test("reads CODEOWNERS for the bypass at the base commit, never at the pull request's head", async () => {
     const runner = withReviewer(
-      scenario({ views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }], extra: [on(["gh", "pr", "comment"], {})] }),
+      scenario({ files: OWNED_FILES, views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }], extra: [on(["gh", "pr", "comment"], {})] }),
       reviewerSays(APPROVE_OUTPUT),
     );
     await reviewMerge(ctx(runner), ADMIN_ARGS);
-    const reads = runner.calls.map((call) => call.argv.join(" ")).filter((line) => line.includes("CODEOWNERS"));
-    expect(reads).toEqual([CODEOWNERS_AT_BASE.join(" ")]);
+    expect(codeownersReads(runner)).toEqual(twice([CODEOWNERS_AT_BASE.join(" ")]));
   });
 
-  test("reads nothing for the bypass without --allow-admin", async () => {
+  test("reads only CODEOWNERS and what the test merge changes for ownership without --allow-admin, once per decision, and nothing for the bypass", async () => {
     const runner = withReviewer(scenario(), reviewerSays(APPROVE_OUTPUT));
     await reviewMerge(ctx(runner), ARGS);
     const lines = runner.calls.map((call) => call.argv.join(" "));
-    expect(lines.filter((line) => /CODEOWNERS|\/files|graphql|rules\/branches|changed_files|protection|check-runs/.test(line))).toEqual([]);
+    const reads = lines.filter((line) => /CODEOWNERS|\/files|graphql|rules\/branches|merge_commit_sha|git\/commits|compare|protection|check-runs/.test(line));
+    expect(reads.map((line) => line.split(" --jq ")[0]!)).toEqual(
+      twice([CODEOWNERS_AT_BASE.join(" "), `gh api repos/${REPO}/pulls/9`, PARENTS_READ.join(" "), compareRead(BASE_HEAD).join(" ")]),
+    );
   });
 
   test("runs premerge on the reviewed head, under the configured account, before it merges", async () => {
@@ -356,7 +434,7 @@ describe("review-merge: merges", () => {
 
   test("runs premerge before it posts an administrator-bypass reason", async () => {
     const runner = withReviewer(
-      scenario({ views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }], extra: [on(["gh", "pr", "comment"], {})] }),
+      scenario({ files: OWNED_FILES, views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }], extra: [on(["gh", "pr", "comment"], {})] }),
       reviewerSays(APPROVE_OUTPUT),
     );
     await reviewMerge(ctx(runner), ADMIN_ARGS);
@@ -389,7 +467,7 @@ describe("review-merge: refuses before the reviewer runs", () => {
     expect(runner.calls.some((call) => call.argv[1] === "pr")).toBe(false);
   });
 
-  // A --merge merge commit carries the title and body onto the default branch, where only a
+  // The merge commit carries the title and body onto the default branch, where only a
   // history rewrite removes them, so they pass the same identity scan a body does when published.
   for (const [name, view] of [
     ["a declared name in the body", { ...VIEW, body: `${VIEW.body}
@@ -397,7 +475,7 @@ Thanks, Fixture Person.
 ` }],
     ["a session link in the title", { ...VIEW, title: "fix: see https://claude.ai/code/session_0123456789abcdef" }],
   ] as const) {
-    test(`a --merge whose title and body carry ${name}`, async () => {
+    test(`a merge whose title and body carry ${name}`, async () => {
       const runner = withReviewer(scenario({ views: [view] }), reviewerSays(APPROVE_OUTPUT));
       await refusal(reviewMerge(ctx(runner), ARGS), runner, "refusing to publish", false);
     });
@@ -491,7 +569,7 @@ Thanks, Fixture Person.
     await refusal(reviewMerge(ctx(runner), ARGS), runner, "default branch", false);
   });
 
-  // Review Focus 5: a --merge merge commit carries the title onto the default branch.
+  // Review Focus 5: the merge commit carries the title onto the default branch.
   test("an undeclared closing keyword in the title", async () => {
     const runner = scenario({ views: [{ ...VIEW, title: "Fixes #12: wait for checks" }] });
     await refusal(reviewMerge(ctx(runner), ARGS), runner, "undeclared: 1", false);
@@ -595,7 +673,7 @@ Thanks, Fixture Person.
 describe("review-merge: refuses after the reviewer runs", () => {
   // The title and body can change while the reviewer runs. The last read before the merge is the
   // text the merge commit carries, so the scan repeats on it.
-  test("a --merge whose title and body gained an identifying string after the first read", async () => {
+  test("a merge whose title and body gained an identifying string after the first read", async () => {
     const dirty = { ...VIEW, body: `${VIEW.body}
 Thanks, Fixture Person.
 ` };
@@ -629,7 +707,7 @@ Thanks, Fixture Person.
   ] as const) {
     test(`a COMMENT for ${name}, even with --allow-admin on a blocked merge`, async () => {
       const runner = withReviewer(
-        scenario({ views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }], extra: [on(["gh", "pr", "comment"], {})] }),
+        scenario({ files: OWNED_FILES, views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }], extra: [on(["gh", "pr", "comment"], {})] }),
         reviewerSays(output),
       );
       await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, "bypass-rationale comment", true);
@@ -637,13 +715,18 @@ Thanks, Fixture Person.
     });
   }
 
-  // A BLOCKED merge state with --allow-admin gets the bypass only when the block is shown to be the
-  // code-owner review. Each case leaves the merge to the operator, and posts no bypass reason.
+  // With --allow-admin, a BLOCKED merge state, or an owned path on a CLEAN one, gets the bypass only
+  // when nothing but the code-owner review can be unmet. Each case leaves the merge to the operator,
+  // and posts no bypass reason. The first list owns nothing, so on CLEAN it merges plainly.
   const BLOCKED = [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }];
-  const bypassCases: [string, Parameters<typeof scenario>[0], string][] = [
+  type BypassCase = [string, Parameters<typeof scenario>[0], string];
+  const nothingOwned: BypassCase[] = [
     ["no changed file is code-owned", { files: ["README.md", "docs/x.md"] }, "no changed file is code-owned"],
-    ["the changed-file list is shorter than GitHub's count", { files: ["README.md"], fileCount: 2 }, "could not be read whole"],
-    ["the base commit has no CODEOWNERS", { codeowners: { code: 1, stderr: "gh: Not Found (HTTP 404)" } }, "no .github/CODEOWNERS"],
+    ["the base commit has no CODEOWNERS", { codeowners: { code: 1, stderr: "gh: Not Found (HTTP 404)" } }, "no CODEOWNERS"],
+  ];
+  const bypassCases: BypassCase[] = [
+    ["the list of what the merge changes is at GitHub's cap", { files: Array(300).fill("tools/x.ts") }, "could not be read whole"],
+    ["the only owned path is the old name of a rename", { files: [{ path: "docs/x.ts", status: "renamed", previous: "tools/x.ts" }] }, "no changed file is code-owned"],
     ["CODEOWNERS could not be read", { codeowners: { code: 1, stderr: "gh: Server Error (HTTP 500)" } }, "could not be established"],
     ["a CODEOWNERS line this tool does not accept", { codeowners: { stdout: "/tools/ @fixture-owner\n*.md @fixture-owner\n" } }, "(line 2)"],
     ["another review after the App's", { reviews: [...REVIEWS, { id: 6, state: "COMMENTED", canPush: true, author: "someone", commit: HEAD }] }, "latest review"],
@@ -666,18 +749,77 @@ Thanks, Fixture Person.
     ["the head's check runs could not be read whole", { runs: [{ ...RUNS[0], total: 2 }] }, "could not be established"],
     ["the branch rules could not be read", { extra: [on(["gh", "api", "--paginate", RULES_PATH], { code: 1, stderr: "HTTP 500" })] }, "could not be established"],
   ];
-  for (const [name, opts, fragment] of bypassCases) {
-    test(`an administrator bypass when ${name}`, async () => {
-      const runner = withReviewer(scenario({ ...opts, views: BLOCKED, extra: [...(opts?.extra ?? []), on(["gh", "pr", "comment"], {})] }), reviewerSays(APPROVE_OUTPUT));
-      await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, fragment, true);
+  for (const [state, views, cases] of [
+    ["BLOCKED", BLOCKED, [...nothingOwned, ...bypassCases]],
+    ["CLEAN", [VIEW], bypassCases],
+  ] as const) {
+    for (const [name, opts, fragment] of cases) {
+      test(`an administrator bypass on ${state} when ${name}`, async () => {
+        const runner = withReviewer(scenario({ files: OWNED_FILES, ...opts, views: [...views], extra: [...(opts?.extra ?? []), on(["gh", "pr", "comment"], {})] }), reviewerSays(APPROVE_OUTPUT));
+        await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, fragment, true);
+      });
+    }
+  }
+
+  test("an administrator bypass when the base branch's review rule does not allow a merge commit", async () => {
+    const rules = RULES.map((rule) => (rule.type === "pull_request" ? { ...rule, parameters: { ...rule.parameters, allowed_merge_methods: ["squash", "rebase"] } } : rule));
+    const runner = withReviewer(scenario({ files: OWNED_FILES, rules, views: BLOCKED, extra: [on(["gh", "pr", "comment"], {})] }), reviewerSays(APPROVE_OUTPUT));
+    await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, "pull_request rule", true);
+  });
+
+  // #373: GitHub reported CLEAN for pull requests on an owned path, so the tool checks ownership
+  // itself on every run and never merges one without the operator's order.
+  test("a CLEAN merge that touches an owned path, without --allow-admin", async () => {
+    const runner = withReviewer(scenario({ files: OWNED_FILES }), reviewerSays(APPROVE_OUTPUT));
+    await refusal(reviewMerge(ctx(runner), ARGS), runner, "--allow-admin is only for a merge the operator ordered", true);
+    expect(runner.calls.some((call) => isPremerge(call.argv))).toBe(false);
+  });
+
+  // The pull request's own file list is a diff from a merge base, which can leave out an owned file
+  // the merge changes. What GitHub's test merge changes against the base head decides.
+  test("a CLEAN merge that changes an owned path the pull request's own file list leaves out", async () => {
+    const own = [
+      on(["gh", "api", `repos/${REPO}/pulls/9`, "--jq", ".changed_files"], { stdout: "1\n" }),
+      paginated(`repos/${REPO}/pulls/9/files?per_page=100`, [{ path: "docs/x", status: "modified", previous: null }]),
+    ];
+    const runner = withReviewer(scenario({ files: ["tools/x.ts"], extra: own }), reviewerSays(APPROVE_OUTPUT));
+    await refusal(reviewMerge(ctx(runner), ARGS), runner, "owned path", true);
+  });
+
+  test("a CLEAN merge that renames an owned file to a path nothing owns", async () => {
+    const files = [{ path: "docs/x.ts", status: "renamed", previous: "tools/x.ts" }];
+    const runner = withReviewer(scenario({ files }), reviewerSays(APPROVE_OUTPUT));
+    await refusal(reviewMerge(ctx(runner), ARGS), runner, "owned path", true);
+  });
+
+  for (const path of ["CODEOWNERS", "docs/CODEOWNERS"]) {
+    test(`a CLEAN merge that touches a path owned under ${path}, when no earlier location has a CODEOWNERS`, async () => {
+      const runner = withReviewer(scenario({ files: OWNED_FILES, codeowners: NOT_FOUND, extra: [on(codeownersAt(path), { stdout: CODEOWNERS })] }), reviewerSays(APPROVE_OUTPUT));
+      await refusal(reviewMerge(ctx(runner), ARGS), runner, "owned path", true);
     });
   }
 
-  test("an administrator bypass by a merge method the base branch's review rule does not allow", async () => {
-    const rules = RULES.map((rule) => (rule.type === "pull_request" ? { ...rule, parameters: { ...rule.parameters, allowed_merge_methods: ["merge"] } } : rule));
-    const runner = withReviewer(scenario({ rules, views: BLOCKED, extra: [on(["gh", "pr", "comment"], {})] }), reviewerSays(APPROVE_OUTPUT));
-    await refusal(reviewMerge(ctx(runner), { ...ADMIN_ARGS, method: "rebase" }), runner, "pull_request rule", true);
-  });
+  const SERVER_ERROR = { code: 1, stderr: "gh: Server Error (HTTP 500)" };
+  const unreadable: [string, Parameters<typeof scenario>[0], string][] = [
+    ["CODEOWNERS could not be read", { codeowners: SERVER_ERROR }, "reading CODEOWNERS"],
+    ["GitHub could not find the base commit", { codeowners: { code: 1, stderr: `gh: No commit found for the ref ${BASE_HEAD} (HTTP 404)` } }, "reading CODEOWNERS"],
+    ["a later CODEOWNERS location could not be read", { codeowners: NOT_FOUND, extra: [on(codeownersAt("CODEOWNERS"), SERVER_ERROR)] }, "reading CODEOWNERS"],
+    ["a CODEOWNERS line is not one this tool accepts", { codeowners: { stdout: "/tools/ @fixture-owner\n*.md @fixture-owner\n" } }, "(line 2)"],
+    ["the list of what the merge changes is at GitHub's cap", { files: Array(300).fill("README.md") }, "could not be read whole"],
+    ["the list of what the merge changes is empty", { files: [] }, "could not be read whole"],
+    ["that list could not be read", { extra: [on(compareRead(BASE_HEAD), SERVER_ERROR)] }, "reading what the merge changes"],
+    ["GitHub has no test merge", { extra: [on(TEST_MERGE_READ, { stdout: "\n" })] }, "gives no test merge"],
+    ["the test merge is on an older base head", { extra: [on(PARENTS_READ, { stdout: `${"e".repeat(40)}\n${HEAD}\n` })] }, "test merge is not"],
+    ["the default branch head could not be read", { extra: [on(["gh", "api", `repos/${REPO}/branches/main`], NOT_FOUND)] }, "default branch could not be read"],
+  ];
+  for (const [name, opts, fragment] of unreadable) {
+    for (const args of [ARGS, ADMIN_ARGS]) {
+      test(`a CLEAN merge when ${name}, ${args.allowAdmin ? "with" : "without"} --allow-admin`, async () => {
+        const runner = withReviewer(scenario({ ...opts, extra: [...(opts?.extra ?? []), on(["gh", "pr", "comment"], {})] }), reviewerSays(APPROVE_OUTPUT));
+        await refusal(reviewMerge(ctx(runner), args), runner, fragment, true);
+      });
+    }
+  }
 
   test("premerge blocked", async () => {
     const runner = withReviewer(
@@ -690,6 +832,7 @@ Thanks, Fixture Person.
   test("premerge blocked before an administrator-bypass reason is posted", async () => {
     const runner = withReviewer(
       scenario({
+        files: OWNED_FILES,
         views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }],
         extra: [premergeSays({ code: 2, stdout: `PREMERGE BLOCKED  #9\n` }), on(["gh", "pr", "comment"], {})],
       }),
@@ -753,12 +896,62 @@ Thanks, Fixture Person.
     await refusal(reviewMerge(ctx(runner), ARGS), runner, "changed after the closing-keyword audit", true);
   });
 
+  // The merge call pins the head but not the base branch. Run as an owned-path merge, which posts a
+  // reason comment just before merging, so refusal() shows neither the comment nor the merge ran.
+  for (const [name, moved, fragment] of [
+    ["base branch", { baseRefName: "release" }, "does not target the default branch"],
+    ["head", { headRefOid: "e".repeat(40) }, "not the one that was reviewed"],
+  ] as const) {
+    test(`a ${name} changed between the audit and the merge`, async () => {
+      const runner = withReviewer(
+        scenario({ files: OWNED_FILES, views: [VIEW, VIEW, VIEW, { ...VIEW, ...moved }], extra: [on(["gh", "pr", "comment"], {})] }),
+        reviewerSays(APPROVE_OUTPUT),
+      );
+      await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, fragment, true);
+    });
+  }
+
+  // Premerge can run for minutes, so the merge is decided again after it from fresh reads. Each case
+  // passes the first decision (premerge ran) and changes one thing before the second.
+  const NEW_BASE = "c".repeat(40);
+  const requested = { id: 6, state: "CHANGES_REQUESTED", canPush: true, author: "someone", commit: HEAD };
+  const red = [{ __typename: "CheckRun", name: "bun test", status: "COMPLETED", conclusion: "FAILURE" }];
+  // The default branch moved to a commit whose CODEOWNERS owns src/, which the change touches.
+  const nowOwned = [
+    on(["gh", "api", `repos/${REPO}/branches/main`], { stdout: `${NEW_BASE}\n` }),
+    on(["gh", "api", "-H", "Accept: application/vnd.github.raw", `repos/${REPO}/contents/.github/CODEOWNERS?ref=${NEW_BASE}`], { stdout: "/src/ @fixture-owner\n" }),
+    ...testMerge(["README.md", "src/x.ts"], NEW_BASE),
+  ];
+  const windowCases: [string, ReviewMergeArgs, Parameters<typeof scenario>[0], Responder[], string][] = [
+    ["a reviewer requested changes", ADMIN_ARGS, { files: OWNED_FILES }, [on(["gh", "api", "graphql", "--paginate"], jsonLines([...REVIEWS, requested]))], "not the latest review"],
+    [
+      "the base branch gained a rule the tool cannot check",
+      ADMIN_ARGS,
+      { files: OWNED_FILES },
+      [paginated(RULES_PATH, [...RULES, { type: "code_quality", parameters: { severity: "errors" } }])],
+      "code_quality rule",
+    ],
+    ["CODEOWNERS started owning a changed path", ARGS, {}, nowOwned, "--allow-admin is only for a merge the operator ordered"],
+    ["CODEOWNERS started owning a changed path, with --allow-admin", ADMIN_ARGS, {}, nowOwned, "the way to merge changed"],
+    ["CODEOWNERS stopped owning the changed path", ADMIN_ARGS, { files: OWNED_FILES }, [on(CODEOWNERS_AT_BASE, NOT_FOUND)], "the way to merge changed"],
+    ["a check failed", ARGS, {}, [views({ ...VIEW, statusCheckRollup: red })], "1 not successful"],
+    ["the merge state became BLOCKED", ARGS, {}, [views({ ...VIEW, mergeStateStatus: "BLOCKED" })], "the merge is blocked"],
+    ["the merge state became DIRTY", ADMIN_ARGS, { files: OWNED_FILES }, [views({ ...VIEW, mergeStateStatus: "DIRTY" })], "merge state DIRTY"],
+  ];
+  for (const [name, args, opts, changed, fragment] of windowCases) {
+    test(`a merge when ${name} while premerge ran`, async () => {
+      const runner = withReviewer(scenario({ ...opts, extra: [afterPremerge(...changed), on(["gh", "pr", "comment"], {})] }), reviewerSays(APPROVE_OUTPUT));
+      await refusal(reviewMerge(ctx(runner), args), runner, fragment, true);
+      expect(runner.calls.some((call) => isPremerge(call.argv))).toBe(true);
+    });
+  }
+
   // Every check that can refuse runs before the bypass reason is posted, so a refused bypass leaves
   // only the App review behind.
   test("an administrator bypass whose body was edited between the audit and the merge posts no reason", async () => {
     const blocked = { ...VIEW, mergeStateStatus: "BLOCKED" };
     const runner = withReviewer(
-      scenario({ views: [VIEW, VIEW, blocked, { ...blocked, body: "## Why\n\nEdited after the audit.\n" }], extra: [on(["gh", "pr", "comment"], {})] }),
+      scenario({ files: OWNED_FILES, views: [VIEW, VIEW, blocked, { ...blocked, body: "## Why\n\nEdited after the audit.\n" }], extra: [on(["gh", "pr", "comment"], {})] }),
       reviewerSays(APPROVE_OUTPUT),
     );
     await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, "changed after the closing-keyword audit", true);
@@ -766,13 +959,13 @@ Thanks, Fixture Person.
 
   test("an administrator bypass whose merge message fails the identity scan posts no reason", async () => {
     const dirty = { ...VIEW, mergeStateStatus: "BLOCKED", body: `${VIEW.body}\nThanks, Fixture Person.\n` };
-    const runner = withReviewer(scenario({ views: [VIEW, VIEW, dirty], extra: [on(["gh", "pr", "comment"], {})] }), reviewerSays(APPROVE_OUTPUT));
+    const runner = withReviewer(scenario({ files: OWNED_FILES, views: [VIEW, VIEW, dirty], extra: [on(["gh", "pr", "comment"], {})] }), reviewerSays(APPROVE_OUTPUT));
     await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, "refusing to publish", true);
   });
 
   test("an administrator-bypass merge that fails after the reason was posted is an error that says so", async () => {
     const runner = withReviewer(
-      scenario({ views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }], extra: [on(["gh", "pr", "comment"], {}), on(["gh", "pr", "merge"], { code: 1, stderr: "HTTP 405" })] }),
+      scenario({ files: OWNED_FILES, views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }], extra: [on(["gh", "pr", "comment"], {}), on(["gh", "pr", "merge"], { code: 1, stderr: "HTTP 405" })] }),
       reviewerSays(APPROVE_OUTPUT),
     );
     const error = await reviewMerge(ctx(runner), ADMIN_ARGS).catch((caught: unknown) => caught);
@@ -913,15 +1106,6 @@ describe("reviewerPolicyArgs()", () => {
     const runner = scenario();
     const config = parsePublishConfig(JSON.stringify({ owners: { cringely: OWNERS["fixture-owner"] }, reviewers: { [DEFAULT_REPO]: REVIEWER_ENTRY } }));
     await refusal(reviewMerge(ctx(runner, { config }), { ...ARGS, repo: DEFAULT_REPO }), runner, "policyFile", false);
-  });
-});
-
-describe("review-merge: rebase", () => {
-  test("a rebase merge writes no merge message, so its title and body are not held to the merge-message scan", async () => {
-    const runner = withReviewer(scenario({ views: [{ ...VIEW, body: `${VIEW.body}
-Thanks, Fixture Person.
-` }] }), reviewerSays(APPROVE_OUTPUT));
-    expect(await reviewMerge(ctx(runner), { ...ARGS, method: "rebase" })).toContain("merged #9");
   });
 });
 

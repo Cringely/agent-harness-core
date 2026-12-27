@@ -1,6 +1,6 @@
-// CODEOWNERS matching for review-merge's administrator bypass (#274). merge-decision.ts takes the
-// bypass only when a changed file is code-owned at the base commit, so this answers one question:
-// does any of these paths have an owner under this file?
+// CODEOWNERS matching for review-merge (#274, #373). merge-decision.ts merges a change to a path
+// code-owned at the base commit only through the administrator bypass, and takes the bypass only for
+// such a change, so this answers one question: does a path have an owner under this file?
 //
 // GitHub reads CODEOWNERS with gitignore-style patterns, the last matching line wins, and a line
 // whose pattern has no owners leaves its paths unowned. This parser accepts only the form this

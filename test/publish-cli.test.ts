@@ -38,7 +38,6 @@ describe("parseCommand()", () => {
       closes: [],
       allowAdmin: false,
       adminReasonFile: null,
-      method: "merge",
       checksTimeoutMin: 30,
       toolHead: PIN,
     });
@@ -90,6 +89,11 @@ describe("parseCommand()", () => {
   test("rejects an out-of-range checks timeout and an unknown merge method", () => {
     expect(() => parseCommand([...RM, "--checks-timeout-min", "0"])).toThrow(UsageError);
     expect(() => parseCommand([...RM, "--method", "squash"])).toThrow(UsageError);
+  });
+
+  test("accepts --method merge, the default, and refuses rebase saying why", () => {
+    expect(parseCommand([...RM, "--method", "merge"])).toEqual(parseCommand(RM));
+    expect(() => parseCommand([...RM, "--method", "rebase"])).toThrow(new UsageError("--method must be merge: a rebase can write changes the ownership check does not see"));
   });
 });
 

@@ -12,8 +12,8 @@
 //   3. the pull request is open, not a draft, from this repository, and into the default branch.
 //      Its head is pinned here as the head to review
 //   4. closing keywords in the title, the body and every commit message equal --closes (early, so
-//      a mismatch costs no model run). The title counts because a --merge merge commit carries it.
-//      For --merge, the title and body also pass the identity scan a published body passes,
+//      a mismatch costs no model run). The title counts because the merge commit carries it.
+//      The title and body also pass the identity scan a published body passes,
 //      because the merge commit carries both onto the default branch
 //   5. `gh pr checks --watch`, bounded by --checks-timeout-min. Then every check must have
 //      succeeded on the pinned head, which must not have moved
@@ -26,25 +26,32 @@
 //      the configured key command, --expect-head pinned, --post, --json
 //      and --config
 //   8. the pull request is read again (waiting out an UNKNOWN merge state), the closing-keyword
-//      audit repeats, and decideMerge rules. With --allow-admin, what the bypass needs is read
-//      first: .github/CODEOWNERS at the default branch head (the base, never the pull request's
-//      head), the whole changed-file list, the pull request's reviews, the default branch's
-//      active rules and classic protection, and the head's check runs with their apps. A read that fails or
-//      comes back incomplete is handed to decideMerge as unreadable, which refuses the bypass
+//      audit repeats, and decideMerge rules. What tells it whether the change touches a code-owned
+//      path is read first, on every run: CODEOWNERS at the default branch head (the base, never the
+//      pull request's head) and every file the merge changes, renames under both names. Those files
+//      come from GitHub's test merge of the pull request, compared with that same base head, and a
+//      test merge of any other base or head refuses. GitHub's merge state does not tell it: GitHub
+//      reported CLEAN for pull requests on an owned path (#373). An owned path merges only through
+//      the administrator bypass, whatever that state is.
+//      With --allow-admin, what the bypass also needs is read next: the pull request's reviews, the
+//      default branch's active rules and classic protection, and the head's check runs with their
+//      apps. A read that fails or comes back incomplete is handed to decideMerge as unreadable.
+//      Unreadable ownership refuses every merge, and unreadable bypass data refuses only the bypass
 //   9. premerge (tools/pr-review/premerge.ts) runs from the reviewer checkout on the pinned head,
 //      with --closes, the configured term list and the owner identity, and must print its OK line
 //      for this pull request and head. It checks what the diff does not carry: closing references
 //      GitHub links outside the text (an issue linked from the sidebar still closes on merge),
 //      every commit's author and committer, and personal terms in commit messages, title and body.
 //      CONTRIBUTING.md requires it for a bypass merge, and it runs before every merge here
-//  10. the title and body are read once more and must equal the ones step 8 audited, or nothing is
-//      merged. For --merge, the subject and body built from that audited text pass the identity scan
-//      again, since this is the text that lands in git history and no push hook sees a commit
-//      GitHub writes
+//  10. step 8 runs again in full on fresh reads, because premerge can take up to 10 minutes. Nothing is
+//      merged unless this second decision is also a merge, of the same kind (plain or bypass), and
+//      the title and body equal the ones step 8 read. The subject and body built from
+//      that audited text pass the identity scan again, since this is the text that lands in git
+//      history and no push hook sees a commit GitHub writes
 //  11. for an administrator-bypass merge, the reason is posted as a pull request comment
 //      (CONTRIBUTING.md has every bypass say why). It is the last write before the merge, after
 //      every check that can refuse, so a refused bypass leaves only the App review behind. Then gh
-//      pr merge with --match-head-commit and, for --merge, that explicit subject and body, so the
+//      pr merge with --match-head-commit and that explicit subject and body, so the
 //      merge commit never carries GitHub's default message built from whatever the title and body
 //      say at merge time
 //  12. the merge is confirmed, and the issues GitHub links the merged pull request to close must be
@@ -69,7 +76,7 @@ import { AfterWriteError, PublishError, PublishRefusal } from "./errors";
 import { parseRepo } from "../pr-review/types";
 import { childEnv, type RunResult, type Runner } from "./exec";
 import { Gh, type ClosingRef, type PrState } from "./gh";
-import { checksSummary, decideMerge, enumText, parseReviewOutput, type BypassEvidence, type ReviewResult } from "./merge-decision";
+import { checksSummary, decideMerge, enumText, parseReviewOutput, type BypassEvidence, type OwnershipEvidence, type ReviewResult } from "./merge-decision";
 import { assertClean, loadBody } from "./publish";
 import { compareClosing, findClosingRefs } from "./scan";
 
@@ -86,7 +93,6 @@ export interface ReviewMergeArgs {
   // Required with allowAdmin (cli.ts enforces it). CONTRIBUTING.md has every administrator
   // bypass say why in the pull request, so this text is posted as a comment before such a merge.
   adminReasonFile: string | null;
-  method: "merge" | "rebase";
   checksTimeoutMin: number;
   // The commit of this tool's own repository that every credential-holding step runs from: this
   // tool's checkout and the reviewer checkout must both be clean and at it. cli.ts requires it as
@@ -131,7 +137,7 @@ function auditClosing(gh: Gh, repo: string, view: PrState, declared: number[]): 
   if (!verdict.ok) throw new PublishRefusal(`not merged: ${verdict.reason} across the title, body and commit messages`);
 }
 
-// The merge commit message for a --merge merge: the tool's own subject, and the title and body as
+// The merge commit message: the tool's own subject, and the title and body as
 // auditClosing read them, never as they stand when GitHub writes the commit.
 export function mergeMessage(pr: number, audited: PrState): { subject: string; body: string } {
   const body = audited.body.trim() === "" ? audited.title : `${audited.title}\n\n${audited.body}`;
@@ -139,9 +145,8 @@ export function mergeMessage(pr: number, audited: PrState): { subject: string; b
 }
 
 // The merge commit message lands in the default branch's history, where only a history rewrite
-// removes it, so it is scanned like any published text. A rebase merge writes no message of its own.
+// removes it, so it is scanned like any published text.
 function assertMergeMessageClean(ctx: ReviewMergeContext, args: ReviewMergeArgs, view: PrState): void {
-  if (args.method !== "merge") return;
   const message = mergeMessage(args.pr, view);
   assertClean(ctx, [
     { label: "merge subject", text: message.subject },
@@ -322,21 +327,44 @@ function runPremerge(ctx: ReviewMergeContext, gh: Gh, owner: OwnerIdentity, revi
   }
 }
 
-// What decideMerge needs to tell a code-owner block from any other. A failed or incomplete read
-// becomes readable: false rather than a throw, so a plain CLEAN merge is not refused over it.
-function readBypassEvidence(gh: Gh, repo: string, pr: number, defaultBranch: string, head: string): BypassEvidence {
-  try {
+// Where GitHub looks for CODEOWNERS, in its order. It uses the first one found.
+const CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
+
+// What decideMerge needs to tell whether the change touches a code-owned path. The files are the ones
+// the merge changes against the same base head CODEOWNERS is read at.
+function readOwnership(gh: Gh, repo: string, pr: number, defaultBranch: string, head: string): OwnershipEvidence {
+  return orUnreadable(() => {
     const base = gh.branchHead(repo, defaultBranch);
     if (base === null) return { readable: false, reason: "the default branch could not be read" };
-    return {
-      readable: true,
-      codeowners: gh.fileAt(repo, ".github/CODEOWNERS", base, "reading CODEOWNERS at the base commit"),
-      changedFiles: gh.prChangedFiles(repo, pr),
-      reviews: gh.prReviews(repo, pr),
-      rules: gh.branchRules(repo, defaultBranch),
-      protection: gh.branchProtection(repo, defaultBranch),
-      checkRuns: gh.checkRuns(repo, head),
-    };
+    let codeowners: string | null = null;
+    for (const path of CODEOWNERS_PATHS) {
+      codeowners = gh.fileAt(repo, path, base, "reading CODEOWNERS at the base commit");
+      if (codeowners !== null) break;
+    }
+    return { readable: true, codeowners, changedFiles: gh.mergeChangedFiles(repo, pr, base, head) };
+  });
+}
+
+// What decideMerge needs to tell whether only the code-owner review can be unmet. It judges current
+// paths only: a rename's old name could only make the bypass easier to get.
+function readBypassEvidence(gh: Gh, repo: string, pr: number, defaultBranch: string, head: string, ownership: OwnershipEvidence): BypassEvidence {
+  if (!ownership.readable) return ownership;
+  return orUnreadable(() => ({
+    readable: true,
+    codeowners: ownership.codeowners,
+    changedFiles: ownership.changedFiles.map((file) => file.path),
+    reviews: gh.prReviews(repo, pr),
+    rules: gh.branchRules(repo, defaultBranch),
+    protection: gh.branchProtection(repo, defaultBranch),
+    checkRuns: gh.checkRuns(repo, head),
+  }));
+}
+
+// A failed or incomplete read becomes readable: false rather than a throw, so decideMerge rules on
+// it, and a plain CLEAN merge is not refused over data only the bypass needs.
+function orUnreadable<T>(read: () => T): T | { readable: false; reason: string } {
+  try {
+    return read();
   } catch (error) {
     if (error instanceof PublishRefusal || error instanceof PublishError) return { readable: false, reason: error.message };
     throw error;
@@ -409,6 +437,27 @@ export async function reviewMerge(ctx: ReviewMergeContext, args: ReviewMergeArgs
   }
 }
 
+// Reads everything the merge depends on afresh and rules on it, or refuses. afterReview calls it
+// before premerge and again after it, so both decisions come from the same reads and the same rule.
+function judgeMerge(ctx: ReviewMergeContext, gh: Gh, args: ReviewMergeArgs, defaultBranch: string, head: string, review: ReviewResult): { view: PrState; admin: boolean } {
+  const view = settledView(ctx, gh, args.repo, args.pr);
+  assertReviewable(view, defaultBranch);
+  auditClosing(gh, args.repo, view, args.closes);
+  const ownership = readOwnership(gh, args.repo, args.pr, defaultBranch, head);
+  const decision = decideMerge({
+    review,
+    reviewedHead: head,
+    currentHead: view.headRefOid,
+    checks: view.checks,
+    mergeState: view.mergeStateStatus,
+    allowAdmin: args.allowAdmin,
+    ownership,
+    bypass: args.allowAdmin ? readBypassEvidence(gh, args.repo, args.pr, defaultBranch, head, ownership) : null,
+  });
+  if (decision.action === "refuse") throw new PublishRefusal(`not merged: ${decision.reason}`);
+  return { view, admin: decision.admin };
+}
+
 // Everything after the App review is posted. Each GitHub write is pushed onto written once it lands.
 async function afterReview(
   ctx: ReviewMergeContext,
@@ -423,37 +472,27 @@ async function afterReview(
   adminReason: string | null,
   written: string[],
 ): Promise<string> {
-  const final = settledView(ctx, gh, args.repo, args.pr);
-  assertReviewable(final, defaultBranch);
-  auditClosing(gh, args.repo, final, args.closes);
-  const decision = decideMerge({
-    review,
-    reviewedHead: head,
-    currentHead: final.headRefOid,
-    checks: final.checks,
-    mergeState: final.mergeStateStatus,
-    allowAdmin: args.allowAdmin,
-    bypass: args.allowAdmin ? readBypassEvidence(gh, args.repo, args.pr, defaultBranch, head) : null,
-    method: args.method,
-  });
-  if (decision.action === "refuse") throw new PublishRefusal(`not merged: ${decision.reason}`);
-
+  const first = judgeMerge(ctx, gh, args, defaultBranch, head, review);
   runPremerge(ctx, gh, owner, reviewer, cli, args, head);
-  if (decision.admin && adminReason === null) throw new PublishRefusal("an administrator-bypass merge needs a reason");
-  // GitHub links closing issues from the body as it stands at merge, so an edit after the audit
-  // would close what --closes never named. Re-read as late as possible and refuse on any change.
-  const latest = gh.prView(args.repo, args.pr);
-  if (latest.title !== final.title || latest.body !== final.body) {
+  // Premerge can run for minutes. A request for changes, a rule or CODEOWNERS change, a failed check
+  // or a moved base or head in that time is seen here, because the merge is judged again from fresh
+  // reads. A plain merge reads no reviews or rules, so it sees those only through GitHub's merge
+  // state. With --admin GitHub skips its own review rule, so nothing after this would catch it.
+  const { view: final, admin } = judgeMerge(ctx, gh, args, defaultBranch, head, review);
+  if (admin !== first.admin) throw new PublishRefusal("the way to merge changed between a plain merge and the administrator bypass while premerge ran. Nothing was merged");
+  if (admin && adminReason === null) throw new PublishRefusal("an administrator-bypass merge needs a reason");
+  // Premerge scanned the title and body as they stood before this read, so any change since refuses.
+  if (final.title !== first.view.title || final.body !== first.view.body) {
     throw new PublishRefusal("the title or body changed after the closing-keyword audit. Nothing was merged");
   }
   assertMergeMessageClean(ctx, args, final);
   // The bypass reason is the last write before the merge, after every check that can refuse, so a
   // refused bypass leaves only the review behind. A merge that fails after it names the reason too.
-  if (decision.admin) {
+  if (admin) {
     gh.commentPr(args.repo, args.pr, adminReason!);
     written.push(`the bypass reason comment on #${args.pr}`);
   }
-  gh.mergePr(args.repo, args.pr, head, args.method, decision.admin, mergeMessage(args.pr, final));
+  gh.mergePr(args.repo, args.pr, head, admin, mergeMessage(args.pr, final));
   written.push(`the merge of #${args.pr}`);
   const merged = gh.mergedState(args.repo, args.pr);
   if (merged.state !== "MERGED" || merged.mergeSha === null) {
@@ -468,5 +507,5 @@ async function afterReview(
     const wanted = args.closes.length === 0 ? "none" : [...args.closes].sort((a, b) => a - b).map((n) => `#${n}`).join(", ");
     throw new PublishError(`merged #${args.pr} at ${at}, but GitHub links it to close ${linked} where --closes named ${wanted}. Reopen what should not have closed`);
   }
-  return `merged #${args.pr} at ${at} (${decision.admin ? "administrator bypass" : "App approval"})`;
+  return `merged #${args.pr} at ${at} (${admin ? "administrator bypass" : "App approval"})`;
 }

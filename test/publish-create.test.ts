@@ -81,7 +81,7 @@ describe("pr create", () => {
     expect(seen).toEqual([process.platform === "win32" ? "C:/fixture/body.md" : "/c/fixture/body.md"]);
   });
 
-  // Review Focus 5: a --merge merge commit carries the title, and a closing keyword in any commit
+  // Review Focus 5: the merge commit carries the title, and a closing keyword in any commit
   // message reaching the default branch closes its issue, so the title counts against --closes.
   test("refuses a title that carries an undeclared closing keyword", () => {
     const runner = publishingRepo();
