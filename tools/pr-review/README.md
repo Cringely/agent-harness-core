@@ -167,7 +167,7 @@ The hub (#146, `tools/pr-review/hub.ts`) is the process that holds the App key a
 2. It mints a second token that can only read and starts `phase-a` with it.
 3. Once `phase-a` has answered that its file is there, it mints a token that can post and starts `phase-b` with it.
 
-The model run is counted first, so a `phase-a` that fails in an outage has used one, and every later pass uses another on the same head until the cap. The hub's checkout is held to the pin again before each review and before the token that can post is minted, because a pass can take hours and each phase starts from what the checkout holds then. Moving the checkout during a pass stops it with exit code 2 and a message on stderr.
+The model run is counted first, so a `phase-a` that fails in an outage has used one, and every later pass uses another on the same head until the cap. The hub's checkout is held to the pin again before each review and before the token that can post is minted, because a pass can take hours and each phase starts from what the checkout holds then. Moving the checkout during a pass stops the command, with a message on stderr (see "Exit codes" below).
 
 **What it prints.** One line of JSON on stdout for each pull request, as soon as it is done, always with these keys and no others:
 
