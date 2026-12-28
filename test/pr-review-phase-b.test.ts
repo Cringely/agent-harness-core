@@ -14,8 +14,8 @@ import { phaseBReport, runPostPhase, type PostPhaseDeps } from "../tools/pr-revi
 import type { ReviewOutcome } from "../tools/pr-review/pipeline";
 import { parseProvenance } from "../tools/pr-review/render";
 import { EXPECTED_TOOLS, REVIEWER_MODEL } from "../tools/pr-review/runner";
-import { REPO_ROOT, toolState } from "../tools/pr-review/tool-state";
-import { RefusalError, type Finding, type PrSnapshot, type RepoPolicy, type ReviewEvent } from "../tools/pr-review/types";
+import { HIDDEN_FILES_NOTE, REPO_ROOT, toolState } from "../tools/pr-review/tool-state";
+import { RefusalError, type Finding, type PrSnapshot, type RefusalCode, type RepoPolicy, type ReviewEvent } from "../tools/pr-review/types";
 import { syntheticCiEvidence } from "../tools/pr-review/local-source";
 import {
   BASE,
@@ -183,7 +183,7 @@ describe("runPostPhase()", () => {
   });
 
   // The reason is text of the other phase, which read what an attacker wrote.
-  const reasonCases: Array<[code: string, reason: string, overrides: Partial<PostPhaseDeps>]> = [
+  const reasonCases: Array<[code: RefusalCode, reason: string, overrides: Partial<PostPhaseDeps>]> = [
     ["identity-hit", "planted fixture@example.test", {}],
     // The body drops this line separator, and with it the space between the two words.
     ["identity-hit", `planted by Fixture${String.fromCharCode(0x2028)}Person`, {}],
@@ -296,9 +296,6 @@ describe("the phase-b command", () => {
     const cwd = freshDir();
     return {
       cwd: () => cwd,
-      exit: (code) => {
-        throw new Error(`exited with ${code}`);
-      },
       stdin: stdinOf(),
       fetchImpl: github.impl,
       buildRunner: never("build a model runner"),
@@ -403,6 +400,7 @@ describe("the phase-b command", () => {
     const github = privateRepo();
     expect(await start(io(github, overrides()), args())).toBe(2);
     expect(report()).toEqual(refusedLine(code));
+    if (code === "tool-dirty") expect(stderr[0]).toContain(HIDDEN_FILES_NOTE);
     expect(github.requests).toEqual([]);
     expectNoToken(stderr.join("\n"));
   });
@@ -538,6 +536,8 @@ describe("the phase-b command", () => {
     expect(await start(io(github, { stdin: stdinOf({ botUserId: BOT_USER_ID + 1 }) }))).toBe(1);
     expect([stdout, github.posts().length, stderr.length]).toEqual([['{"status":"error","code":"wrong-bot-user-id"}'], 1, 1]);
     expect(stderr[0]).toStartWith("error: the review was posted, but by another account than the configured botUserId");
+    // What the operator needs to find it. The hub keeps stderr in the phase's log.
+    expect(stderr[0]).toEndWith("(id=900, url=https://example.test/review)");
   });
 
   test("a review listing that fails posts nothing, prints no status and exits 1", async () => {

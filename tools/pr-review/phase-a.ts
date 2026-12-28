@@ -20,6 +20,7 @@ import {
 } from "./model-run";
 import { checkOutsideCheckout } from "./outside-checkout";
 import { buildPrompt } from "./prompt";
+import { HIDDEN_FILES_NOTE } from "./tool-state";
 import { RefusalError, type PrSnapshot, type PrSource, type RepoPolicy, type ReviewerRunner } from "./types";
 
 export interface ModelPhaseDeps {
@@ -53,7 +54,7 @@ async function modelResult(deps: ModelPhaseDeps, snapshot: PrSnapshot): Promise<
 export async function runModelPhase(deps: ModelPhaseDeps, options: { expectHead: string }): Promise<ModelRunArtifact> {
   // Only a literal false says clean, as in runReview().
   if (deps.toolDirty !== false) {
-    throw new RefusalError("the reviewer's checkout has uncommitted changes, so the review would not trace to committed code", "tool-dirty");
+    throw new RefusalError(`the reviewer's checkout has uncommitted changes, so the review would not trace to committed code. ${HIDDEN_FILES_NOTE}`, "tool-dirty");
   }
   const cliProblem = deps.checkCli();
   if (cliProblem !== null) throw new RefusalError(cliProblem, "cli-version");

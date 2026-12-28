@@ -317,9 +317,8 @@ export function computeVerification(input: {
   return { state: "passed", reasons: [] };
 }
 
-// The one place that draws computeVerification's input out of a PrSnapshot, so its callers (pipeline.ts
-// and cli.ts) cannot drift apart. The policy comes from the caller, never from the snapshot, which a
-// PrSource fills in.
+// The one place that draws computeVerification's input out of a PrSnapshot. The policy comes from the
+// caller, never from the snapshot, which a PrSource fills in.
 export function verificationOf(snapshot: PrSnapshot, policy: RepoPolicy): Verification {
   return computeVerification({
     ci: snapshot.ci,

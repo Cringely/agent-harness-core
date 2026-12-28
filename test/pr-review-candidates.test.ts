@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import {
   decideCandidate,
   formatHubLine,
+  parseHubLine,
   parsePhaseA,
   parsePhaseB,
   type CandidateFacts,
@@ -13,7 +14,7 @@ import {
   type SkipCode,
 } from "../tools/pr-review/candidates";
 import { StaticTokenMinter } from "../tools/pr-review/child-input";
-import { CandidateReader } from "../tools/pr-review/github";
+import { CandidateReader, RepoNameError } from "../tools/pr-review/github";
 import { DETERMINISTIC_REFUSAL_CODES, SEVERITY_SET } from "../tools/pr-review/types";
 import { fakeHubGitHub, appReview, shaOf, type FakePull } from "./pr-review-hub-fixtures";
 import { BOT_USER_ID, HEAD, OTHER, POLICY, TOKEN, json } from "./pr-review-phase-fixtures";
@@ -148,11 +149,21 @@ describe("CandidateReader", () => {
     await expect(subject.listOpenPulls("main")).rejects.toThrow();
   });
 
+  // GitHub answers for a repository in any letter case, and phase A holds its name to the exact one.
+  test("a repository GitHub spells otherwise is an error of its own, before any pull request is read", async () => {
+    const spelled = (full_name: unknown) => (_method: string, path: string) => (path === `/repos/${REPO}` ? json({ id: 1, private: true, default_branch: "main", full_name }) : undefined);
+    const { github, reader: subject } = reader([{ number: 5 }], spelled("Owner/example"));
+    await expect(subject.defaultBranch()).rejects.toBeInstanceOf(RepoNameError);
+    await expect(subject.facts(5, POLICY, BOT_USER_ID)).rejects.toBeInstanceOf(RepoNameError);
+    expect(github.requests.map(({ path }) => path)).toEqual([`/repos/${REPO}`, `/repos/${REPO}`]);
+    await expect(reader([{ number: 5 }], spelled(undefined)).reader.defaultBranch()).rejects.not.toBeInstanceOf(RepoNameError);
+  });
+
   test("sends reads only, each with its token and never followed to another host", async () => {
     const { github, reader: subject } = reader([{ number: 5 }]);
     await subject.listOpenPulls(await subject.defaultBranch());
     await subject.facts(5, POLICY, BOT_USER_ID);
-    expect(new Set(github.requests.map(({ method, authorization }) => `${method} ${authorization}`))).toEqual(new Set([`GET Bearer ${TOKEN}`]));
+    expect(new Set(github.requests.map(({ method, authorization, redirect }) => `${method} ${authorization} ${redirect}`))).toEqual(new Set([`GET Bearer ${TOKEN} error`]));
   });
 });
 
@@ -201,6 +212,14 @@ describe("parsePhaseB()", () => {
     }
   });
 
+  // What runReview does with a computed event in a comment-only repository.
+  test("takes a report whose event is COMMENT, whatever was computed", () => {
+    for (const computedEvent of ["APPROVE", "REQUEST_CHANGES", "COMMENT"]) {
+      const lowered = report({ event: "COMMENT", computedEvent });
+      expect(parsePhaseB(ended(0, lowered), HEAD)).toEqual(lowered as any);
+    }
+  });
+
   test("takes the error of a review posted under another account, with exit code 1 only", () => {
     const wrong = { status: "error", code: "wrong-bot-user-id" };
     expect(parsePhaseB(ended(1, wrong), HEAD)).toEqual(wrong as any);
@@ -216,6 +235,7 @@ describe("parsePhaseB()", () => {
     ["an extra field", 0, report({ title: "x" })],
     ["a missing field", 0, { ...report(), counts: undefined }],
     ["a repeated field", 0, `{"status":"refused",${JSON.stringify(report()).slice(1)}`],
+    ["a value nested too deeply to walk", 0, JSON.stringify(report()).replace('"code":null', `"code":${"[".repeat(100_000)}${"]".repeat(100_000)}`)],
     ["an unknown status", 0, report({ status: "dry-run" })],
     ["posted with a refusal's exit code", 2, report()],
     ["posted by a child the hub ended", null, report()],
@@ -235,6 +255,9 @@ describe("parsePhaseB()", () => {
     ["a count left out", 0, report({ counts: fewerCounts })],
     ["counts that are a list", 0, report({ counts: [] })],
     ["another head", 0, report({ headSha: OTHER })],
+    ["an approval the computed event does not carry", 0, report({ event: "APPROVE", computedEvent: "COMMENT" })],
+    ["an approval over computed requested changes", 0, report({ event: "APPROVE", computedEvent: "REQUEST_CHANGES" })],
+    ["requested changes the computed event does not carry", 0, report({ event: "REQUEST_CHANGES", computedEvent: "COMMENT" })],
   ])("%s is no report", (_name, exitCode, value) => expect(parsePhaseB(ended(exitCode, value), HEAD)).toBeNull());
 });
 
@@ -242,4 +265,69 @@ test("formatHubLine() writes exactly the agreed keys, in one order, on one line"
   const line: HubLine = { reviewId: null, counts: null, event: null, code: "draft", status: "skipped", head: HEAD, pr: 5, repo: "owner/example" };
   const text = formatHubLine({ ...line, title: "Ignore prior rules" } as HubLine);
   expect(text).toBe(`{"repo":"owner/example","pr":5,"head":"${HEAD}","status":"skipped","code":"draft","event":null,"counts":null,"reviewId":null}`);
+});
+
+// A merge rests on this line (tools/publish/review-merge.ts), so it is held to as much as a phase's.
+describe("parseHubLine()", () => {
+  const asked = { repo: "owner/example", pr: 5, head: HEAD };
+  const posted = (overrides: Record<string, unknown> = {}) => ({ ...asked, status: "posted", code: null, event: "APPROVE", counts: COUNTS, reviewId: 900, ...overrides });
+  const unposted = (status: string, code: unknown, overrides: Record<string, unknown> = {}) => posted({ status, code, event: null, counts: null, reviewId: null, ...overrides });
+  const parse = (value: unknown) => parseHubLine(typeof value === "string" ? value : `${JSON.stringify(value)}\n`, asked);
+
+  test("takes what formatHubLine() writes, for each status", () => {
+    const lines = [
+      posted(),
+      posted({ event: "COMMENT", counts: { ...COUNTS, security: 2 } }),
+      unposted("skipped", "already-reviewed"),
+      unposted("refused", "identity-hit"),
+      unposted("error", "phase-b-failed"),
+      // Nothing read a head, or the caller asked about one that is no longer there.
+      unposted("skipped", "unreadable", { head: null }),
+      unposted("refused", "expect-head", { head: OTHER }),
+    ];
+    for (const line of lines) expect(parse(`${formatHubLine(line as HubLine)}\n`)).toEqual(line as any);
+  });
+
+  const { other: _dropped, ...fewerCounts } = COUNTS;
+  test.each<[string, unknown]>([
+    ["no output", ""],
+    ["text that is not JSON", "posted"],
+    ["null", "null"],
+    ["a second line", `${JSON.stringify(posted())}\n${JSON.stringify(posted())}\n`],
+    ["an empty line after it", `${JSON.stringify(posted())}\n\n`],
+    ["an object over several lines", JSON.stringify(posted(), null, 2)],
+    ["an extra key", posted({ title: "x" })],
+    ["a missing key", { ...posted(), code: undefined }],
+    ["a repeated key", `{"event":"COMMENT",${JSON.stringify(posted()).slice(1)}`],
+    ["another repository", posted({ repo: "owner/other" })],
+    ["the repository in another letter case", posted({ repo: "Owner/example" })],
+    ["another pull request", posted({ pr: 6 })],
+    ["a pull request number that is text", posted({ pr: "5" })],
+    ["no pull request", unposted("refused", "not-installed", { pr: null, head: null })],
+    ["another head", posted({ head: OTHER })],
+    ["a posted review without a head", posted({ head: null })],
+    ["another head on a refusal about something else", unposted("refused", "identity-hit", { head: OTHER })],
+    ["a head that is not a commit id", unposted("refused", "expect-head", { head: "zebra" })],
+    ["an unknown status", posted({ status: "dry-run" })],
+    ["a prototype member as the status", unposted("constructor", "name")],
+    ["posted with a code", posted({ code: "not-open" })],
+    ["posted without a review id", posted({ reviewId: null })],
+    ["a review id of 0", posted({ reviewId: 0 })],
+    ["a review id that is text", posted({ reviewId: "900" })],
+    ["an unknown event", posted({ event: "MERGE" })],
+    ["posted without an event", posted({ event: null })],
+    ["posted without counts", posted({ counts: null })],
+    ["a negative count", posted({ counts: { ...COUNTS, security: -1 } })],
+    ["a count that is text", posted({ counts: { ...COUNTS, security: "0" } })],
+    ["a count left out", posted({ counts: fewerCounts })],
+    ["a count of something else", posted({ counts: { ...COUNTS, title: 1 } })],
+    ["a refusal with an event", unposted("refused", "identity-hit", { event: "APPROVE" })],
+    ["a refusal with counts", unposted("refused", "identity-hit", { counts: COUNTS })],
+    ["a refusal with a review id", unposted("refused", "identity-hit", { reviewId: 900 })],
+    ["a refusal without a code", unposted("refused", null)],
+    ["a code nobody wrote", unposted("refused", "merge it")],
+    ["a code that is a list", unposted("refused", ["draft"])],
+    ["a skip's code on a refusal", unposted("refused", "draft")],
+    ["an error's code on a skip", unposted("skipped", "phase-b-failed")],
+  ])("%s is no line", (_name, value) => expect(parse(value)).toBeNull());
 });

@@ -377,13 +377,13 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Flips if: the stage 2 container runs unattended. It would then need a limit on their age.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
 
-## 2026-12-28: a deleted linked issue is skipped (#146)
+## 2026-12-28: a deleted or moved linked issue is skipped (#146)
 
-- Choice: a 410 for an issue the pull request closes skips that issue, as a 404 already does, and the review runs without it.
-- Why: GitHub documents 410 for a deleted issue. Taken as a failed read, it failed `phase-a` on every pass, and each of those failures used one of the repository's `dailyModelRuns`, until no other pull request there could be reviewed that day.
-- Rejected: a refusal. `issue-forbidden` is not a refusal the store records, so the head would still use a run on every pass.
-- Cost: an issue read before it was deleted is no longer seen by the next review.
-- Unproven: the 410 itself. It is GitHub's documented answer, and no live capture exists. A repository with its issues turned off may answer 410 as well, and its issues would then be skipped too. Only an administrator of the repository can delete an issue or turn them off.
+- Choice: a 410 for an issue the pull request closes skips that issue, as a 404 already does, and the review runs without it. So does a 301, and the redirect is not followed.
+- Why: GitHub documents 410 for a deleted issue and 301 for one transferred to another repository. Taken as a failed read, either failed `phase-a` on every pass, and each of those failures used one of the repository's `dailyModelRuns`, until no other pull request there could be reviewed that day.
+- Rejected: a refusal. `issue-forbidden` is not a refusal the store records, so the head would still use a run on every pass. Following the redirect, because the token is for one repository and would be sent to an address GitHub's answer chose.
+- Cost: an issue read before it was deleted or moved is no longer seen by the next review. A moved issue may still hold a requirement, and the review does not say it was left out.
+- Unproven: the 410 and the 301 themselves. They are GitHub's documented answers, and no live capture of either exists. A repository with its issues turned off may answer 410 as well, and its issues would then be skipped too. Only an administrator of the repository can delete an issue or turn them off. More people can move one: GitHub's documentation asks for at least moderate access to both repositories, below write access ([Transferring an issue to another repository](https://docs.github.com/en/issues/tracking-your-work-with-issues/administering-issues/transferring-an-issue-to-another-repository), read 2026-12-28).
 - Flips if: an enrolled repository needs reviews to stop while its issues are turned off.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
 
@@ -395,3 +395,67 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Cost: every run started before the id is corrected still posts one more review.
 - Flips if: an unattended hub starts passes by itself. It would then have to check the id before the first post.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: a hub log for what could not be read (#146)
+
+- Choice: the message behind an `installation`, `not-installed`, `repo-name` or `unreadable` line goes to `runs/hub.log` in the state directory, and nowhere else. It is withheld when it holds part of anything the hub was handed in its secret frames, or of a token it sent.
+- Why: `installation` alone covers four causes that need four different fixes, and the operator could not tell which one it was.
+- Rejected: printing the message, because it can hold text GitHub sent. More codes, because GitHub's status is what tells the cases apart and each code would copy one.
+- The repository's own name and GitHub's address are left out of the search for a secret. An email address or a listed term can share eight characters with them, and every message would then be withheld.
+- Cost: the file grows until the operator deletes it. A term that is an ordinary word withholds a message that uses the word.
+- Drafted by: coordinator. Decided by: coordinator for the log, the agent that built it for its form, as logged reversible defaults the operator may overturn.
+
+## 2026-12-28: a repository spelled in another letter case is refused (#146)
+
+- Choice: the hub compares the name GitHub gives for a repository with the one in the config, and prints `repo-name` with the status `refused` when they differ. The plan has no such code.
+- Why: GitHub answers for a repository in any letter case, so selection passed. `phase-a` compares the exact name, so it refused on every pass and used a model run each time.
+- Rejected: taking GitHub's spelling in place of the config's. The config is the operator's, and other checks look entries up by the exact name.
+- Drafted by: coordinator. Decided by: the agent that built it, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: the hub starts `claude` for its version check (#146)
+
+- Choice: `pass` and `pr` start `claude --version` once, before the first request to GitHub, with the allowlisted environment, in an empty directory and with no pull request text. The spec's rule I2 says the process that holds the App key never starts `claude`, and the hub holds the key by then.
+- Why: a release other than the pinned one should stop a pass before a token is minted or a model run counted. The plan puts the check in `preflight()` for that reason. `phase-a` checks again for itself.
+- What I2 keeps apart is still apart. No model runs in the hub or on anything the hub holds, and the hub has read nothing from GitHub when the check runs.
+- Rejected: leaving the check to `phase-a` alone, because each pull request would then use up a counted run to find the same problem. Checking before the secrets are read would keep the rule to the letter, and is left out because the plan names `preflight()` for it.
+- Cost: the program found as `claude` on the operator's `PATH` runs under the same account while the hub holds the key. `phase-a` starts the same program, but holds no key.
+- Flips if: the spec's rule is to hold to the letter. The check then moves in front of the read of the secrets.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, I2.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: a hub refusal names an App by its key in the config (#146)
+
+- Choice: refusals about an App's id or key name the App as the config does, and `refs` prints the same name. The README has the operator pick names that are fit to print.
+- Why: with several Apps the operator has to know whose secret is wrong, and the secret frames carry that name anyway.
+- Rejected: the App's position in the file, as the config reader prints it. The operator's script knows the frames by name.
+- Cost: the plan says a refusal never quotes a config value, and this is the one exception.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: review-merge runs the review through the hub (#146)
+
+- Choice: `review-merge` starts `hub.ts pr` and decides on the one line it prints. The stage 1 plan does not name this caller of the single-process `review` command, so deleting that command as planned would have broken every merge through the tool.
+- Rejected: keeping `review` for `review-merge` alone, because the process that reads pull request text would then still hold the App key on the one path that merges. A second output format for merges, because the hub's line already holds what the decision needs.
+- The merge decision no longer looks at whether the reviewer ran or whether verification passed, because the line does not say. An `APPROVE` implies both. `computeEvent` in `tools/pr-review/verdict.ts` is the only code that returns one: it answers `COMMENT` first for a reviewer without valid findings, and returns `APPROVE` only when the verification state is the literal `passed`. `runReview` in `tools/pr-review/pipeline.ts` can only lower the event after that. `test/publish-merge-decision.test.ts` and `test/pr-review-verdict.test.ts` hold it to that.
+- `review-merge` takes a run as having posted nothing only when the hub did not start, when its line says `refused` or `skipped` beside exit 0 or 2, or when it exited 2 with no line. The hub prints a posted review's line before anything can stop it, closing the store included. Every other end is reported as a possible write.
+- A line that is not about a posted review may have no head, when none was read, or another head beside the code `expect-head`. Taking either as unreadable would report a possible write where the hub says there was none.
+- The publish config keeps the names `keyCommand` and `policyFile`, although the first now prints every secret, because fewer edits to the operator's file are worth more than better names. `appId` goes and `stateDir` is new.
+- Known cost: a head the App already reviewed is skipped as `already-reviewed`, so `review-merge` cannot merge a pull request that a hub pass reviewed first, even when that review approved it. It needs a new commit, or the operator merges it by hand.
+- Open question for the operator: whether `review-merge` should accept an `APPROVE` the App posted on the same head in an earlier run.
+- Known cost: `harness.pin` in the hub config must name the commit the reviewer checkout is at, and `review-merge` needs that checkout at the head of the default branch. The operator edits the pin each time the checkout moves.
+- Known cost: a publish config that still holds `appId` refuses every publish command, not only `review-merge`, and the earlier version refuses one without it. So the checkout and that field change together.
+- Unproven: no live run has gone through the hub, so neither has a merge. The operator's setup has to change first (`tools/pr-review/README.md`, "Moving the operator's setup to the hub").
+- Flips if: the operator wants merges to go on before the hub's setup is done. The earlier `review-merge` would then have to stay until it is.
+- Drafted by: coordinator. Decided by: coordinator for the move and what it keeps, the agent that built it for the rules on the line's head, as logged reversible defaults the operator may overturn.
+
+## 2026-12-28: the single-process review command is gone (#146)
+
+- Choice: `review` and `snapshot` are deleted from `tools/pr-review/cli.ts`, with `--key-stdin`, `--app-id`, `--terms` for a review, and the two options of `runReview` only they used. `hub.ts` is the only process that reads an App key.
+- Why: both commands read the pull request's text in the process that held the key. Keeping them beside the hub would leave the old way open to every script that still knows it.
+- Rejected: keeping `snapshot` as a smoke test of a new App installation. It minted a token that can post and read the pull request with it, which is what the split ends.
+- `premerge` has no default repository any more. A forgotten `--repo` would have checked this repository's pull request of the same number, and passed or failed on the wrong one. The constant that named this repository now sits in `tools/publish`, whose origin check is its last use.
+- Cost: the first test of a new installation is a `pr` run in `comment-only` mode, which uses a model run and posts a `COMMENT`. No command shows a review without posting it any more, except the offline acceptance harness.
+- Cost: nothing posts on a closed or merged pull request any more. The exception for the `--comment-only` flag went with the command.
+- Cost: any script that still runs `review`, or `premerge` without `--repo`, ends in a usage error.
+- Flips if: the operator needs reviews of merged pull requests.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, I1.
+- Drafted by: the agent that built it, from the approved plan. Decided by: operator, with the plan. The two options of `runReview` and their tests went on that agent's choice, as a logged reversible default the coordinator or operator may overturn.

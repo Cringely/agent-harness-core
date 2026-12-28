@@ -319,7 +319,12 @@ class GitHubRequests {
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
-  protected async request(method: "GET" | "POST", path: string, accept: string, body?: unknown): Promise<Response> {
+  protected async request(
+    method: "GET" | "POST",
+    path: string,
+    accept: string,
+    { body, redirect = "error" }: { body?: unknown; redirect?: "error" | "manual" } = {},
+  ): Promise<Response> {
     if (this.token === null) this.token = await this.minter.mint();
     const headers = { ...githubHeaders(`Bearer ${this.token.token}`), Accept: accept };
     return this.fetchImpl(`${GITHUB_API}${path}`, {
@@ -328,21 +333,27 @@ class GitHubRequests {
       body: body === undefined ? undefined : JSON.stringify(body),
       // A10.6, extended here: every request carries the installation token, so it fails closed on
       // any redirect (same reasoning as app-auth.ts's JWT- and token-bearing calls) rather than
-      // risking the Authorization header on a redirect target this tool never chose.
-      redirect: "error",
+      // risking the Authorization header on a redirect target this tool never chose. "manual" follows
+      // none either. It hands the caller the 3xx itself.
+      redirect,
     });
   }
 
   protected async json<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-    const response = await this.request(method, path, "application/vnd.github+json", body);
+    const response = await this.request(method, path, "application/vnd.github+json", { body });
     if (!response.ok) throw new Error(await describeFailure(method, path, response));
     return (await response.json()) as T;
   }
 }
 
-// What the hub reads to choose what to review (#146). Of the text an author wrote it uses only the names of
-// branches, and it hands on none of those but the base's. Anything it cannot read is an error, never a
-// fact, so a failed read ends as a pull request not reviewed.
+// GitHub finds a repository whatever the letter case it is asked in. Its own spelling is what phase A
+// compares, so a config that spells it otherwise would have every review of it refused, after a model run
+// was counted.
+export class RepoNameError extends Error {}
+
+// What the hub reads to choose what to review (#146). Of the text an author can choose it uses only
+// names, of branches, workflow files, jobs and checks, and it hands on none of them but the base branch's.
+// Anything it cannot read is an error, never a fact, so a failed read ends as a pull request not reviewed.
 export class CandidateReader extends GitHubRequests {
   private readonly repo: string;
 
@@ -356,7 +367,9 @@ export class CandidateReader extends GitHubRequests {
   private readonly get: GetJson = (path) => this.json("GET", path);
 
   private async repository() {
-    return repositoryFacts(await this.json("GET", `/repos/${this.repo}`));
+    const data = objectOf(await this.get(`/repos/${this.repo}`), "the repository");
+    if (textOf(data.full_name, "the repository's name") !== this.repo) throw new RepoNameError("GitHub spells the repository's name otherwise than the hub config does");
+    return repositoryFacts(data);
   }
 
   async defaultBranch(): Promise<string> {
@@ -520,14 +533,15 @@ export class GitHubClient extends GitHubRequests implements PrSource, ReviewPost
     }
     const { headFiles, omittedFiles } = selectHeadFiles(candidates);
 
-    // A 404 on the issue skips it, because the number may name nothing, and so does the 410 of a deleted
-    // one, which would otherwise fail every review of this pull request. A 403 does not say that, so it
+    // A 404 on the issue skips it, because the number may name nothing. So do the 410 of a deleted one and
+    // the 301 of one moved to another repository, which would otherwise fail every review of this pull
+    // request. The redirect is not followed: the token is for this repository alone. A 403 does not say that, so it
     // refuses rather than reviewing without a requirement that may exist. So does a 403 or 404 on the
     // comments of an issue just read, since the repository owner's rulings are in them.
     const linkedIssues: IssueText[] = [];
     for (const number of linkedIssueNumbers(pull.body ?? "")) {
-      const response = await this.request("GET", `/repos/${repo}/issues/${number}`, "application/vnd.github+json");
-      if (response.status === 404 || response.status === 410) continue;
+      const response = await this.request("GET", `/repos/${repo}/issues/${number}`, "application/vnd.github+json", { redirect: "manual" });
+      if (response.status === 301 || response.status === 404 || response.status === 410) continue;
       if (response.status === 403) throw new RefusalError(LINKED_ISSUE_UNREADABLE, "issue-forbidden");
       if (!response.ok) throw new Error(await describeFailure("GET", `/repos/${repo}/issues/${number}`, response));
       const issue = (await response.json()) as { title?: string; body?: string | null; pull_request?: unknown };
@@ -601,7 +615,7 @@ export class GitHubClient extends GitHubRequests implements PrSource, ReviewPost
         throw new RefusalError("the repository's visibility changed after it was read, or GitHub did not say; nothing was posted, so run the review again", "visibility-changed");
       }
       // #146: the snapshot's isOpen is as old as its first request. A pull request that was already closed
-      // then is runReview()'s decision, since a COMMENT may still go to one.
+      // then is runReview()'s to refuse, which it does before it asks this.
       if (this.baseline.isOpen && pull.state !== "open") {
         throw new RefusalError("the pull request was closed or merged after it was read; nothing was posted", "not-open");
       }
@@ -650,7 +664,8 @@ export class GitHubClient extends GitHubRequests implements PrSource, ReviewPost
     // because the review is there.
     if (data.user?.id !== input.botUserId) {
       throw new WrongBotUserError(
-        "the review was posted, but by another account than the configured botUserId, so the bot user id in the hub config is wrong. Correct it and look at the pull request before running again",
+        "the review was posted, but by another account than the configured botUserId, so the bot user id in the hub config is wrong. Correct it and look at the pull request before running again " +
+          `(id=${data.id}, url=${data.html_url})`,
       );
     }
     return { id: data.id as number, htmlUrl: data.html_url as string };

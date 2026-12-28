@@ -189,13 +189,12 @@ export function formatPremerge(pr: number, headSha: string, results: readonly Ch
   return lines.join("\n");
 }
 
-// staleIds is the file's own value, unchecked, or undefined when it has none. premerge does not use it.
-export type TermsLoad = { ok: true; terms: string[]; staleIds: unknown } | { ok: false; reason: string };
+export type TermsLoad = { ok: true; terms: string[] } | { ok: false; reason: string };
 
 const MAX_TERMS_FILE_BYTES = 64 * 1024;
 
-// The operator's personal-term list, in the shape the personal-term gate reads ({"terms": [...]};
-// staleIds is handed on unchecked and other keys are ignored). It must sit outside every git
+// The operator's personal-term list, in the shape the personal-term gate reads ({"terms": [...]},
+// with other keys ignored). It must sit outside every git
 // checkout, so a `git add -A` can never publish it. Reasons name neither the path nor any term.
 export function loadTerms(path: string): TermsLoad {
   const location = checkOutsideCheckout(path, "file");
@@ -231,7 +230,7 @@ export function loadTerms(path: string): TermsLoad {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, reason: "the term file is not a JSON object" };
   // JSON.parse keeps the last of two "terms" lists, and the first would go unchecked.
   if (repeatsKey) return { ok: false, reason: "the term file repeats a key" };
-  const { terms: list, staleIds } = parsed as Record<string, unknown>;
+  const list = (parsed as Record<string, unknown>).terms;
   if (!Array.isArray(list)) return { ok: false, reason: 'the term file has no "terms" array' };
   if (list.length === 0) return { ok: false, reason: "the term list is empty; a list naming nothing checks nothing" };
   const terms: string[] = [];
@@ -241,7 +240,7 @@ export function loadTerms(path: string): TermsLoad {
     if (normalizeForMatch(term) === "") return { ok: false, reason: "the term list holds a blank entry, which would match everything" };
     terms.push(term);
   }
-  return { ok: true, terms, staleIds };
+  return { ok: true, terms };
 }
 
 export type GhRunner = (args: string[]) => { exitCode: number; stdout: string };

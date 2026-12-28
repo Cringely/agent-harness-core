@@ -72,7 +72,8 @@ function parseOrRefuse(raw: string): Loaded {
 }
 
 // A console is refused before it is read, so nobody types a secret into one. The time limit ends a run
-// whose sender never closes its end, as in app-auth.ts's readPrivateKey().
+// whose sender never closes its end. It is also what catches a missing pipe under Git Bash's mintty, where
+// a native Windows program sees stdin as a pipe even when nothing was piped in.
 export async function readPiped(
   stdin: { isTTY: boolean; read: () => Promise<string> },
   timeoutMs: number = READ_TIMEOUT_MS,

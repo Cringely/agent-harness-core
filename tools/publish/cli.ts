@@ -13,7 +13,7 @@
 // BUN-CWD: Bun loads bunfig.toml and .env files from the working directory before any code runs,
 // and `bun --cwd <dir>` moves that load to <dir> (measured on Bun 1.3.14: a preload and a .env in
 // the launch directory both stayed unloaded under --cwd). This process holds a GitHub token and,
-// for review-merge, streams the reviewer App's key, so it refuses to run anywhere but the
+// for review-merge, streams the reviewer's secrets, so it refuses to run anywhere but the
 // dedicated work directory, which must hold no bunfig.toml or .env file and sit outside every git
 // work tree. A run started without --cwd from
 // inside a checkout has already loaded that checkout's config by the time this check refuses,
@@ -25,7 +25,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { cwdHasAutoloadFile, DEFAULT_REPO, stripControlChars } from "../pr-review/cli";
+import { cwdHasAutoloadFile, stripControlChars } from "../pr-review/cli";
 import { loadIdentity, type IdentityLoad } from "../pr-review/identity";
 import { toolState } from "../pr-review/tool-state";
 import { parseRepo, SHA_RE } from "../pr-review/types";
@@ -36,6 +36,10 @@ import { BRANCH_RE } from "./gh";
 import { issueCreate, issueEdit, prCreate, prEdit, type IssueCreateArgs, type IssueEditArgs, type PrCreateArgs, type PrEditArgs } from "./publish";
 import { realExists, reviewMerge, type ReviewMergeArgs } from "./review-merge";
 import { parseClosesList } from "./scan";
+
+// The repository this tool and the reviewer come from. review-merge holds its own checkout and the
+// reviewer's to it.
+export const DEFAULT_REPO = "Cringely/agent-harness-core";
 
 export const USAGE = [
   "bun --cwd <home>/.claude-publish/work <abs>/tools/publish/cli.ts issue create --repo <owner/name> --title <t> --body-file <abs path>",

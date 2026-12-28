@@ -16,20 +16,21 @@
 //
 // Every command refuses first when the working directory is one Bun could load code from (BUN-CWD in
 // cli.ts). Exit codes: 0 done, 2 refused, 1 a usage error or anything unexpected. For pass and pr, 0 is
-// every line posted or skipped, 2 at least one refused, 1 at least one error. No message on stderr quotes
-// an argument, a secret, a 1Password reference, a path or the config.
+// every line posted or skipped, 2 at least one refused, 1 at least one error, also when a refusal then stops
+// the command. No message on stderr quotes an argument, a secret, a 1Password reference or a path. Of the
+// config a refusal quotes at most an App's name, which the README has the operator pick fit to print.
 
 import type { KeyObject } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
-import { AppTokenMinter, NotInstalledError, parsePrivateKey, type TokenProfile } from "./app-auth";
-import { decideCandidate, formatHubLine, parsePhaseA, parsePhaseB, type CandidateFacts, type ChildEnd, type HubLine } from "./candidates";
-import { allowlistedEnv } from "./child-env";
+import { AppTokenMinter, GITHUB_API, NotInstalledError, parsePrivateKey, type TokenProfile } from "./app-auth";
+import { decideCandidate, formatHubLine, parsePhaseA, parsePhaseB, type CandidateFacts, type ChildEnd, type HubLine, type LineCode, type UnpostedLine, type UnpostedStatus } from "./candidates";
+import { allowlistedEnv, requireQuietFetch } from "./child-env";
 import { StaticTokenMinter, type ChildInput } from "./child-input";
-import { UsageError, requireNeutralCwd, stripControlChars } from "./cli";
+import { UsageError, holdsPartOf, requireNeutralCwd, stripControlChars } from "./cli";
 import { frameNames, frameRefs, readSecretFrames } from "./frames";
-import { CandidateReader } from "./github";
+import { CandidateReader, RepoNameError } from "./github";
 import { loadHubConfig } from "./hub-config";
 import { initStore, isRefusalCode, openStore, type HubStore } from "./hub-store";
 import { parseIdentityJson } from "./identity";
@@ -37,16 +38,16 @@ import { checkOutsideCheckout } from "./outside-checkout";
 import { parsePublicScan, type PublicScan } from "./public-scan";
 import { RUN_TIMEOUT_MS, checkClaudeVersion, killProcessTree } from "./runner";
 import { loadHarnessStandards } from "./standards";
-import { REPO_ROOT, toolState } from "./tool-state";
-import { RefusalError, SHA_RE, WRONG_BOT_USER, parseRepo, type FileText, type HubConfig, type PhaseRefusalCode, type RepoPolicy } from "./types";
+import { HIDDEN_FILES_NOTE, REPO_ROOT, toolState } from "./tool-state";
+import { RefusalError, SHA_RE, WRONG_BOT_USER, parseRepo, type FileText, type HubConfig, type RepoPolicy } from "./types";
 
 const APP_ID_RE = /^[0-9]{1,12}$/;
 
 // Both phases read a pull request with some dozens of requests, one after another, and ten minutes is far
 // more than those take. Phase A's limit has to leave its own limit on the model run room to end first,
 // because phase A then still writes down why, and phase B posts that.
-const PHASE_B_TIMEOUT_MS = 10 * 60 * 1000;
-const PHASE_A_TIMEOUT_MS = RUN_TIMEOUT_MS + PHASE_B_TIMEOUT_MS;
+export const PHASE_B_TIMEOUT_MS = 10 * 60 * 1000;
+export const PHASE_A_TIMEOUT_MS = RUN_TIMEOUT_MS + PHASE_B_TIMEOUT_MS;
 // Of a child's stdout and of its stderr, each. A phase prints one line and at most one message.
 const MAX_CHILD_OUTPUT_BYTES = 64 * 1024;
 
@@ -144,7 +145,7 @@ function readable<T>(read: () => T, refusal: string): T {
 function requirePinnedCheckout(config: HubConfig, io: HubIo): void {
   const tool = readable(io.toolState, "the hub does not run from a git checkout it can read");
   if (tool.revision !== config.harness.pin) throw new RefusalError("the hub's checkout is not at the commit harness.pin names");
-  if (tool.dirty) throw new RefusalError("the hub's checkout has uncommitted changes, untracked files included");
+  if (tool.dirty) throw new RefusalError(`the hub's checkout has uncommitted changes. ${HIDDEN_FILES_NOTE}`);
 }
 
 // Every check that needs no network, so a refusal here costs no token and no request. `frames` is what
@@ -182,13 +183,18 @@ interface Hub extends Preflight {
   config: HubConfig;
   stateDir: string;
   io: HubIo;
+  // What no log may hold a part of: what the frames held, and each credential this process has sent.
+  secrets: ReadonlySet<string>;
 }
 
 // No token could be minted for a repository. "installation" ends a pass: the App or its installation could
 // not be read, or is not as it has to be, and nothing says the next repository's is any better.
 class MintError extends Error {
-  constructor(readonly code: "not-installed" | "installation") {
-    super(code);
+  constructor(
+    readonly code: "not-installed" | "installation",
+    cause: unknown,
+  ) {
+    super(code, { cause });
   }
 }
 
@@ -198,7 +204,7 @@ async function mint(hub: Hub, policy: RepoPolicy, profile: TokenProfile): Promis
   try {
     return (await new AppTokenMinter({ appId, key, repo: policy.repo, profile, fetchImpl: hub.io.fetch, now: () => hub.io.now().getTime() }).mint()).token;
   } catch (error) {
-    throw new MintError(error instanceof NotInstalledError ? "not-installed" : "installation");
+    throw new MintError(error instanceof NotInstalledError ? "not-installed" : "installation", error);
   }
 }
 
@@ -207,9 +213,9 @@ async function readerFor(hub: Hub, policy: RepoPolicy): Promise<CandidateReader>
   return new CandidateReader({ repo: policy.repo, minter: new StaticTokenMinter(await mint(hub, policy, "read")), fetchImpl: hub.io.fetch });
 }
 
-const mintFailure = ({ code }: MintError) => ({ status: code === "not-installed" ? "refused" : "error", code }) as const;
+type Target = Pick<UnpostedLine, "repo" | "pr" | "head">;
 
-const unposted = (target: Pick<HubLine, "repo" | "pr" | "head">, status: "refused" | "skipped" | "error", code: string): HubLine => ({
+const unposted = (target: Target, status: UnpostedStatus, code: LineCode): HubLine => ({
   ...target,
   status,
   code,
@@ -218,16 +224,64 @@ const unposted = (target: Pick<HubLine, "repo" | "pr" | "head">, status: "refuse
   reviewId: null,
 });
 
-// Where one review keeps its file, its logs and its children's working directories. The hub deletes none of
-// it: a log is the only place the message behind a failed phase stays. It holds what the model wrote about
-// a repository that may be private, so it is the operator's to delete.
-function newRunDir({ stateDir, io }: Hub): string {
+function runsDir({ stateDir }: Hub): string {
   const runs = join(stateDir, "runs");
   mkdirSync(runs, { recursive: true, mode: 0o700 });
   // openStore() checked the state directory. runs may be a link that leads elsewhere.
   const location = checkOutsideCheckout(runs, "dir");
   if (!location.ok) throw new RefusalError(`the runs directory in the hub's state directory ${location.reason}`);
-  return mkdtempSync(join(location.real, `${io.now().toISOString().slice(0, 19).replace(/[-:]/g, "")}Z-`));
+  return location.real;
+}
+
+// Where one review keeps its file, its logs and its children's working directories. The hub deletes none of
+// it: a log is the only place the message behind a failed phase stays. It holds what the model wrote about
+// a repository that may be private, so it is the operator's to delete.
+function newRunDir(hub: Hub): string {
+  return mkdtempSync(join(runsDir(hub), `${hub.io.now().toISOString().slice(0, 19).replace(/[-:]/g, "")}Z-`));
+}
+
+// Appends through one handle, and only when the path itself is a regular file and the one the handle has
+// open. That refuses a link on Windows too, which has no O_NOFOLLOW. There, opening a link whose target is
+// missing has by then created the target, empty. O_NONBLOCK makes the open of a named pipe that nothing
+// reads fail instead of wait. The ids are bigints, because a number cannot hold every Windows file id.
+function appendToRegularFile(path: string, text: string): void {
+  const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = constants;
+  const fd = openSync(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600);
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    const atPath = lstatSync(path, { bigint: true });
+    if (!opened.isFile() || !atPath.isFile() || atPath.dev !== opened.dev || atPath.ino !== opened.ino) throw new Error("not a regular file");
+    appendFileSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// The message behind a line about something that could not be read, one JSON object a line. It can hold text
+// GitHub sent, so it goes to this file and never to the hub's own output. The repository's name and
+// GitHub's address are left out of the search for a secret: the hub wrote them there itself, and an email
+// address can share eight characters with them. A log that cannot be written stops nothing.
+function logReason(hub: Hub, { repo, pr, head }: Target, code: string, error: unknown): void {
+  const text = stripControlChars(error instanceof Error ? error.message : String(error));
+  const searched = text.replaceAll(GITHUB_API, " ").replaceAll(repo, " ");
+  const message = [...hub.secrets].some((secret) => holdsPartOf(searched, secret)) ? "(message withheld: it held part of a secret)" : text;
+  try {
+    appendToRegularFile(join(runsDir(hub), "hub.log"), `${JSON.stringify({ at: hub.io.now().toISOString(), repo, pr, head, code, message })}\n`);
+  } catch {
+    console.error("warning: the reason for a line could not be written to hub.log");
+  }
+}
+
+// The line for something that could not be read. `unreadable` is the status when no other code fits.
+function unread(hub: Hub, target: Target, error: unknown, unreadable: "skipped" | "error"): HubLine {
+  const [status, code, reason] =
+    error instanceof MintError
+      ? ([error.code === "not-installed" ? "refused" : "error", error.code, error.cause] as const)
+      : error instanceof RepoNameError
+        ? (["refused", "repo-name", error] as const)
+        : ([unreadable, "unreadable", error] as const);
+  logReason(hub, target, code, reason);
+  return unposted(target, status, code);
 }
 
 // Both phases of one review. A code a child printed is one of a closed list by the time it is used here.
@@ -251,14 +305,11 @@ async function runPhases(hub: Hub, policy: RepoPolicy, pr: number, head: string)
       return { exitCode: null, stdout: "" };
     }
   };
-  const refused = (code: PhaseRefusalCode): HubLine => {
-    if (isRefusalCode(code)) store.recordRefusal(policy.repo, head, code);
-    return unposted(target, "refused", code);
-  };
 
   const a = parsePhaseA(await run("phase-a", await mint(hub, policy, "read")));
   if (a === null) return unposted(target, "error", "phase-a-failed");
-  if (a.status === "refused") return refused(a.code);
+  // Never recorded, whatever the code. The ones that are recorded are phase B's alone to decide.
+  if (a.status === "refused") return unposted(target, "refused", a.code);
   // Again: the model run can take many minutes, and phase B is whatever code the checkout holds now.
   requirePinnedCheckout(config, io);
   // The token that can post exists only from here on. The file itself is phase B's to check: it holds text
@@ -266,7 +317,10 @@ async function runPhases(hub: Hub, policy: RepoPolicy, pr: number, head: string)
   const b = parsePhaseB(await run("phase-b", await mint(hub, policy, "post")), head);
   if (b === null) return unposted(target, "error", "phase-b-failed");
   if (b.status === "error") return unposted(target, "error", b.code);
-  if (b.code !== null) return refused(b.code);
+  if (b.code !== null) {
+    if (isRefusalCode(b.code)) store.recordRefusal(policy.repo, head, b.code);
+    return unposted(target, "refused", b.code);
+  }
   return { ...target, status: "posted", code: null, event: b.event, counts: b.counts, reviewId: b.reviewId };
 }
 
@@ -276,12 +330,11 @@ async function reviewPull(hub: Hub, policy: RepoPolicy, pr: number, expectHead: 
   const { repo, app, dailyModelRuns } = policy;
   let head: string | null = null;
   try {
-    const reader = await readerFor(hub, policy);
     let read: Omit<CandidateFacts, "recordedRefusal" | "capReached">;
     try {
-      read = await reader.facts(pr, policy, config.apps[app]!.botUserId);
-    } catch {
-      return unposted({ repo, pr, head }, "skipped", "unreadable");
+      read = await (await readerFor(hub, policy)).facts(pr, policy, config.apps[app]!.botUserId);
+    } catch (error) {
+      return unread(hub, { repo, pr, head }, error, "skipped");
     }
     head = read.headSha;
     // First, because every other answer is about the head, and the caller asked about another one.
@@ -297,8 +350,7 @@ async function reviewPull(hub: Hub, policy: RepoPolicy, pr: number, expectHead: 
     return await runPhases(hub, policy, pr, head);
   } catch (error) {
     if (!(error instanceof MintError)) throw error;
-    const { status, code } = mintFailure(error);
-    return unposted({ repo, pr, head }, status, code);
+    return unread(hub, { repo, pr, head }, error, "error");
   }
 }
 
@@ -311,9 +363,9 @@ async function* passLines(hub: Hub): AsyncGenerator<HubLine> {
       const reader = await readerFor(hub, policy);
       pulls = await reader.listOpenPulls(await reader.defaultBranch());
     } catch (error) {
-      const { status, code } = error instanceof MintError ? mintFailure(error) : ({ status: "error", code: "unreadable" } as const);
-      yield unposted({ repo: policy.repo, pr: null, head: null }, status, code);
-      if (code === "installation") return;
+      const line = unread(hub, { repo: policy.repo, pr: null, head: null }, error, "error");
+      yield line;
+      if (line.code === "installation") return;
       continue;
     }
     for (const pr of pulls) {
@@ -328,20 +380,37 @@ async function* oneLine(hub: Hub, policy: RepoPolicy, pr: number, expectHead: st
   yield await reviewPull(hub, policy, pr, expectHead);
 }
 
+function printRefusal(error: RefusalError): void {
+  console.error(`refused: ${stripControlChars(error.message)}`);
+}
+
 // The secrets, the checks before a review, then the lines, each printed as soon as it is known. The store
 // stays open, and so locked, from the first request to the last.
 async function reviewWith(io: HubIo, config: HubConfig, stateDir: string, lines: (hub: Hub) => AsyncGenerator<HubLine>): Promise<number> {
+  requireQuietFetch();
   const secrets = await readSecretFrames(io.stdin, frameNames(config));
   if (!secrets.ok) throw new RefusalError(secrets.reason);
   const ready = preflight(config, secrets.frames, stateDir, io);
+  const { identity, publicScan } = ready;
+  const held = new Set([...secrets.frames.values(), ...identity.names, ...identity.emails, ...publicScan.terms, ...publicScan.staleIds]);
+  const fetchImpl = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const credential = new Headers(init?.headers).get("Authorization")?.replace(/^Bearer /, "");
+    if (credential) held.add(credential);
+    return io.fetch(input, init);
+  }) as typeof fetch;
+  let exitCode = 0;
   try {
-    let exitCode = 0;
-    for await (const line of lines({ ...ready, config, stateDir, io })) {
+    for await (const line of lines({ ...ready, config, stateDir, io: { ...io, fetch: fetchImpl }, secrets: held })) {
       console.log(formatHubLine(line));
       if (line.status === "error") exitCode = 1;
       else if (line.status === "refused" && exitCode === 0) exitCode = 2;
     }
     return exitCode;
+  } catch (error) {
+    // The error line is already printed, and one makes the exit code 1 whatever ends the run.
+    if (exitCode !== 1 || !(error instanceof RefusalError)) throw error;
+    printRefusal(error);
+    return 1;
   } finally {
     ready.store.close();
   }
@@ -456,7 +525,7 @@ export async function hubMain(argv: string[], io: HubIo = REAL_IO): Promise<numb
       return 1;
     }
     if (error instanceof RefusalError) {
-      console.error(`refused: ${stripControlChars(error.message)}`);
+      printRefusal(error);
       return 2;
     }
     console.error("error: the hub stopped on something it did not expect");

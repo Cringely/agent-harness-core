@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_REPO, UsageError, main, parseCliArgs } from "../tools/pr-review/cli";
+import { UsageError, main, parseCliArgs } from "../tools/pr-review/cli";
 import {
   PremergeReadError,
   containsTerm,
@@ -385,7 +385,7 @@ describe("ghPremergeSource()", () => {
   }
 
   test("assembles the facts, flattening paginated commits", () => {
-    const f = ghPremergeSource(DEFAULT_REPO, 12, fakeGh()).read();
+    const f = ghPremergeSource(REPO, 12, fakeGh()).read();
     expect(f.state).toBe("OPEN");
     expect(f.headSha).toBe(HEAD);
     expect(f.closingIssues).toEqual(refs(7));
@@ -396,13 +396,13 @@ describe("ghPremergeSource()", () => {
 
   test("carries each closing reference's repository", () => {
     const other = { number: 7, repository: { name: "elsewhere", owner: { login: "someone" } } };
-    const f = ghPremergeSource(DEFAULT_REPO, 12, fakeGh({ view: { exitCode: 0, stdout: JSON.stringify({ ...view, closingIssuesReferences: [other] }) } })).read();
+    const f = ghPremergeSource(REPO, 12, fakeGh({ view: { exitCode: 0, stdout: JSON.stringify({ ...view, closingIssuesReferences: [other] }) } })).read();
     expect(f.closingIssues).toEqual([{ repo: "someone/elsewhere", number: 7 }]);
   });
 
   test("throws PremergeReadError on a closing reference without its repository", () => {
     const bare = { ...view, closingIssuesReferences: [{ number: 7 }] };
-    expect(() => ghPremergeSource(DEFAULT_REPO, 12, fakeGh({ view: { exitCode: 0, stdout: JSON.stringify(bare) } })).read()).toThrow(PremergeReadError);
+    expect(() => ghPremergeSource(REPO, 12, fakeGh({ view: { exitCode: 0, stdout: JSON.stringify(bare) } })).read()).toThrow(PremergeReadError);
   });
 
   test("names the repository on every call", () => {
@@ -416,7 +416,7 @@ describe("ghPremergeSource()", () => {
   });
 
   test("a failing check run still reads, so the checks channel can report it", () => {
-    const f = ghPremergeSource(DEFAULT_REPO, 12, fakeGh({ checks: { exitCode: 1, stdout: JSON.stringify([{ bucket: "fail" }]) } })).read();
+    const f = ghPremergeSource(REPO, 12, fakeGh({ checks: { exitCode: 1, stdout: JSON.stringify([{ bucket: "fail" }]) } })).read();
     expect(f.checks).toEqual([{ bucket: "fail" }]);
   });
 
@@ -432,7 +432,7 @@ describe("ghPremergeSource()", () => {
   ];
   for (const [label, override] of broken) {
     test(`throws PremergeReadError on ${label}`, () => {
-      expect(() => ghPremergeSource(DEFAULT_REPO, 12, fakeGh(override)).read()).toThrow(PremergeReadError);
+      expect(() => ghPremergeSource(REPO, 12, fakeGh(override)).read()).toThrow(PremergeReadError);
     });
   }
 });
@@ -459,21 +459,24 @@ describe("parseCliArgs(): premerge", () => {
     expect(parsed).toMatchObject({ closes: [], identity: { name: "owner", email: "owner@users.noreply.github.com" }, expectHead: null });
   });
 
-  const usage: Array<[string, string[]]> = [
-    ["no --closes", ["--pr", "12", "--terms", terms]],
-    ["an empty --closes", ["--pr", "12", "--closes", "", "--terms", terms]],
-    ["a non-numeric --closes", ["--pr", "12", "--closes", "7,x", "--terms", terms]],
-    ["no --terms", ["--pr", "12", "--closes", "7"]],
-    ["a relative --terms", ["--pr", "12", "--closes", "7", "--terms", "terms.json"]],
-    ["no --pr", ["--closes", "7", "--terms", terms]],
-    ["a malformed --identity", ["--pr", "12", "--closes", "7", "--terms", terms, "--identity", "no-brackets"]],
-    ["a malformed --expect-head", ["--pr", "12", "--closes", "7", "--terms", terms, "--expect-head", "abc"]],
-    ["a malformed --repo", ["--pr", "12", "--closes", "7", "--terms", terms, "--repo", "nope"]],
-    ["a review-only flag", ["--pr", "12", "--closes", "7", "--terms", terms, "--post"]],
+  const repo = ["--repo", "owner/repo"];
+  const usage: Array<[string, string[], string]> = [
+    ["no --repo", ["--pr", "12", "--closes", "7", "--terms", terms], "--repo"],
+    ["a malformed --repo", ["--pr", "12", "--closes", "7", "--terms", terms, "--repo", "nope"], "--repo"],
+    ["no --closes", ["--pr", "12", "--terms", terms, ...repo], "--closes"],
+    ["an empty --closes", ["--pr", "12", "--closes", "", "--terms", terms, ...repo], "--closes"],
+    ["a non-numeric --closes", ["--pr", "12", "--closes", "7,x", "--terms", terms, ...repo], "--closes"],
+    ["no --terms", ["--pr", "12", "--closes", "7", ...repo], "--terms"],
+    ["a relative --terms", ["--pr", "12", "--closes", "7", "--terms", "terms.json", ...repo], "--terms"],
+    ["no --pr", ["--closes", "7", "--terms", terms, ...repo], "--pr"],
+    ["a malformed --identity", ["--pr", "12", "--closes", "7", "--terms", terms, "--identity", "no-brackets", ...repo], "--identity"],
+    ["a malformed --expect-head", ["--pr", "12", "--closes", "7", "--terms", terms, "--expect-head", "abc", ...repo], "--expect-head"],
+    ["a flag it does not take", ["--pr", "12", "--closes", "7", "--terms", terms, "--post", ...repo], "--post"],
   ];
-  for (const [label, args] of usage) {
+  for (const [label, args, named] of usage) {
     test(`refuses ${label}`, () => {
       expect(() => parseCliArgs(["premerge", ...args])).toThrow(UsageError);
+      expect(() => parseCliArgs(["premerge", ...args])).toThrow(named);
     });
   }
 });
@@ -486,9 +489,6 @@ describe("main(): premerge", () => {
   const termsPath = writeTerms("main-terms.json", JSON.stringify({ terms: TERMS }));
   const io = (f: PremergeFacts | (() => PremergeFacts)) => ({
     cwd: () => neutral,
-    exit: (code: number): never => {
-      throw new Error(`exit ${code}`);
-    },
     stdin: { isTTY: false, read: async () => "" },
     buildPremergeSource: () => ({ read: typeof f === "function" ? f : () => f }),
   });

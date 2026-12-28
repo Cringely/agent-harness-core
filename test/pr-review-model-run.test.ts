@@ -423,7 +423,6 @@ describe("a recorded result in runReview()", () => {
         publicScan: null,
         botUserId: 1001,
       },
-      { commentOnly: false },
     );
 
   // The control for the tests below: the same review approves when the output is well formed.

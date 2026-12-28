@@ -3,8 +3,8 @@
 // of what it was handed.
 
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { allowlistedEnv } from "../tools/pr-review/child-env";
@@ -12,20 +12,30 @@ import { frameNames, parseSecretFrames } from "../tools/pr-review/frames";
 import { REAL_IO, hubMain, preflight, type HubIo } from "../tools/pr-review/hub";
 import { parseHubConfig } from "../tools/pr-review/hub-config";
 import { LOCK_FILE, STORE_FILE, initStore, openStore } from "../tools/pr-review/hub-store";
+import { parseHubLine } from "../tools/pr-review/candidates";
 import { main } from "../tools/pr-review/cli";
 import { readArtifactFile } from "../tools/pr-review/model-run";
 import { CLAUDE_CLI_VERSION, EXPECTED_TOOLS, REVIEWER_MODEL, RUN_TIMEOUT_MS } from "../tools/pr-review/runner";
-import { REPO_ROOT } from "../tools/pr-review/tool-state";
+import { HARNESS_STANDARDS_PATHS } from "../tools/pr-review/standards";
+import { HIDDEN_FILES_NOTE, REPO_ROOT } from "../tools/pr-review/tool-state";
 import { DETERMINISTIC_REFUSAL_CODES, RefusalError, SEVERITY_SET, type HubConfig } from "../tools/pr-review/types";
 import { appReview, fakeHubGitHub, shaOf, type FakePull } from "./pr-review-hub-fixtures";
-import { CLEAN_OUTPUT, IDENTITY, fakeGitHub, json } from "./pr-review-phase-fixtures";
-import { configWith, entry } from "./pr-review-policy-fixture";
+import { CLEAN_OUTPUT, IDENTITY, copiedReviewer, fakeGitHub, json } from "./pr-review-phase-fixtures";
+import { EXAMPLE_POLICY, configWith, entry } from "./pr-review-policy-fixture";
 
 const TMP = mkdtempSync(join(tmpdir(), "pr-review-hub-"));
 afterAll(() => {
   rmSync(TMP, { recursive: true, force: true });
 });
 const freshDir = () => mkdtempSync(join(TMP, "d-"));
+const CAN_LINK_FILES = ((): boolean => {
+  try {
+    symlinkSync(import.meta.path, join(freshDir(), "probe"), "file");
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 const PIN = "c".repeat(40);
 const HEAD = "a".repeat(40);
@@ -154,7 +164,7 @@ describe("preflight()", () => {
   };
   test.each<[string, string, () => ReadonlyMap<string, string>, Partial<HubIo>]>([
     ["tool checkout off pin", "harness.pin", frames, { toolState: () => ({ revision: "d".repeat(40), dirty: false }) }],
-    ["dirty checkout", "uncommitted", frames, { toolState: () => ({ revision: PIN, dirty: true }) }],
+    ["dirty checkout", `uncommitted changes. ${HIDDEN_FILES_NOTE}`, frames, { toolState: () => ({ revision: PIN, dirty: true }) }],
     ["a checkout that cannot be read", "checkout", frames, { toolState: throwing("git") }],
     ["missing harness standard", "harness standards", frames, { harnessStandards: throwing("standard") }],
     ["CLI version mismatch", "version 9.9.9", frames, { checkCli: () => "the claude CLI is version 9.9.9" }],
@@ -341,7 +351,11 @@ describe("pass and pr", () => {
     const hubIo = () => io({ fetch: github.impl, spawn: phases.spawn, stdin: { isTTY: false, read: async () => (calls.stdin++, FRAMES) }, ...over });
     const start = async (args: string[]) => {
       const { code, out, err } = await run([args[0]!, "--config", config, "--state", state, ...args.slice(1)], hubIo());
-      return { code, err, lines: out === "" ? [] : out.split("\n").map((line) => JSON.parse(line)) };
+      const lines = out === "" ? [] : out.split("\n").map((line) => JSON.parse(line));
+      // The caller that merges (tools/publish/review-merge.ts) refuses a code it does not know, so every
+      // line any test here has the hub print must read back.
+      for (const line of lines) expect(parseHubLine(JSON.stringify(line), line)).toEqual(line);
+      return { code, err, lines };
     };
     return { github, phases, config, pass: () => start(["pass"]), pr: (n = 5, ...rest: string[]) => start(["pr", "--repo", REPO, "--pr", String(n), ...rest]) };
   }
@@ -362,6 +376,50 @@ describe("pass and pr", () => {
       for (const secret of ["PRIVATE KEY", PEM.split("\n")[1]!, "1234567"]) expect(stdin + args.join() + JSON.stringify(env)).not.toContain(secret);
       expect(args.join() + JSON.stringify(env)).not.toContain(input.token);
     }
+  });
+
+  // With one App every lookup by name finds the same thing, so a lookup of the wrong App would not show.
+  test("with two Apps each repository is read, reviewed and told apart by its own", async () => {
+    const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }) as string;
+    const byOther = { ...appReview(6), user: { id: 2002, login: "second[bot]", type: "Bot" } };
+    const { github, phases } = hub({ repos: { [REPO]: [{ number: 5 }], [OTHER_REPO]: [{ number: 6, reviews: [byOther] }, { number: 7 }] } });
+    const parsed = JSON.parse(CONFIG_TEXT);
+    parsed.apps.second = { appIdRef: "op://vault/second/id", keyRef: "op://vault/second/key", botUserId: 2002 };
+    parsed.repos = [entry(), entry({ repo: OTHER_REPO, app: "second" })];
+    const frames = `${FRAMES}HUB-FRAME app-id:second\n7654321\nHUB-FRAME-END app-id:second\nHUB-FRAME app-key:second\n${pem}\nHUB-FRAME-END app-key:second\n`;
+    const over = { fetch: github.impl, spawn: phases.spawn, stdin: { isTTY: false, read: async () => frames } };
+    const { out } = await run(["pass", "--config", writeConfig(JSON.stringify(parsed)), "--state", state], io(over));
+    expect(out.split("\n").map((line) => JSON.parse(line))).toEqual([
+      postedLine(5),
+      lineOf({ repo: OTHER_REPO, pr: 6, head: shaOf(6), status: "skipped", code: "already-reviewed" }),
+      postedLine(7, OTHER_REPO),
+    ]);
+    expect(phases.children.map(({ pr, input }) => [pr, input.botUserId])).toEqual([[5, 1001], [5, 1001], [7, 2002], [7, 2002]]);
+    // The App's own token names the App and is signed with its key.
+    const asked = github.requests.filter(({ path }) => path.endsWith("/installation"));
+    expect(new Set(asked.map(({ path }) => path)).size).toBe(2);
+    for (const { path, authorization } of asked) {
+      const [header, payload, signature] = authorization.replace("Bearer ", "").split(".") as [string, string, string];
+      const [id, key] = path.includes(OTHER_REPO) ? ["7654321", pem] : ["1234567", PEM];
+      expect(String(JSON.parse(Buffer.from(payload, "base64url").toString()).iss)).toBe(id);
+      expect(verify("sha256", Buffer.from(`${header}.${payload}`), createPublicKey(key), Buffer.from(signature, "base64url"))).toBe(true);
+    }
+  });
+
+  test("a link in place of the runs directory refuses, and nothing is started or written through it", async () => {
+    const elsewhere = freshDir();
+    symlinkSync(elsewhere, join(state, "runs"), process.platform === "win32" ? "junction" : "dir");
+    const { pass, phases } = hub();
+    const { code, lines, err } = await pass();
+    expect([code, lines]).toEqual([2, []]);
+    expect(err).toBe("refused: the runs directory in the hub's state directory is a symbolic link");
+    expect([phases.children, readdirSync(elsewhere)]).toEqual([[], []]);
+  });
+
+  test("no request of the hub follows a redirect", async () => {
+    const { pass, github } = hub();
+    await pass();
+    expect(new Set(github.requests.map(({ redirect }) => redirect))).toEqual(new Set(["error"]));
   });
 
   test("each phase gets the pull request, the policy and the identity, and only phase B the term list", async () => {
@@ -422,18 +480,16 @@ describe("pass and pr", () => {
     expect(await pass()).toEqual({ code: 0, err: "", lines: [capped(1), capped(2)] });
   });
 
-  test.each(DETERMINISTIC_REFUSAL_CODES.flatMap((code) => [["phase-b", code], ["phase-a", code]]))(
-    "%s refusing with %s is recorded, and the next pass skips that head",
-    async (phase, code) => {
-      const { pass } = hub({ reply: refusedBy(phase, code) });
-      expect(await pass()).toMatchObject({ code: 2, lines: [lineOf({ status: "refused", code })] });
-      expect(onDisk().refusals).toEqual({ [`${REPO}@${shaOf(5)}`]: code });
-      expect(await pass()).toMatchObject({ code: 0, lines: [lineOf({ status: "skipped", code: "recorded-refusal" })] });
-      expect(log.filter((step) => step === "start a5")).toHaveLength(1);
-    },
-  );
+  test.each([...DETERMINISTIC_REFUSAL_CODES])("phase-b refusing with %s is recorded, and the next pass skips that head", async (code) => {
+    const { pass } = hub({ reply: refusedBy("phase-b", code) });
+    expect(await pass()).toMatchObject({ code: 2, lines: [lineOf({ status: "refused", code })] });
+    expect(onDisk().refusals).toEqual({ [`${REPO}@${shaOf(5)}`]: code });
+    expect(await pass()).toMatchObject({ code: 0, lines: [lineOf({ status: "skipped", code: "recorded-refusal" })] });
+    expect(log.filter((step) => step === "start a5")).toHaveLength(1);
+  });
 
-  test.each([["phase-a", "project-standards"], ["phase-b", "head-moved"], ["phase-b", "already-reviewed"]])("%s refusing with %s is printed and not recorded", async (phase, code) => {
+  // Phase A never decides one of the recorded codes, and it has read what an attacker wrote.
+  test.each([...DETERMINISTIC_REFUSAL_CODES.map((code) => ["phase-a", code]), ["phase-a", "project-standards"], ["phase-b", "head-moved"], ["phase-b", "already-reviewed"]])("%s refusing with %s is printed and not recorded", async (phase, code) => {
     const { pass } = hub({ reply: refusedBy(phase, code) });
     expect(await pass()).toMatchObject({ code: 2, lines: [lineOf({ status: "refused", code })] });
     expect(onDisk().refusals).toEqual({});
@@ -564,12 +620,22 @@ describe("pass and pr", () => {
     }
   });
 
-  test("pr for a repository the config does not name refuses before any secret is read, and prints no line", async () => {
+  // No repository has a policy built in, this one included. The lookup is exact, case and all.
+  test.each(["owner/zebra", "Owner/Example", EXAMPLE_POLICY.repo])("pr for %s, which the config does not name, refuses before any secret is read, and prints no line", async (repo) => {
     const { config } = hub();
-    const { code, out, err } = await run(["pr", "--config", config, "--state", state, "--repo", "owner/zebra", "--pr", "5"]);
+    const { code, out, err } = await run(["pr", "--config", config, "--state", state, "--repo", repo, "--pr", "5"]);
     expect([code, out]).toEqual([2, ""]);
     expect(err).toStartWith("refused: ");
-    expect(err).not.toContain("zebra");
+    for (const named of [repo, REPO, config]) expect(err).not.toContain(named);
+    expect(calls).toEqual({ fetch: 0, spawn: 0, stdin: 0 });
+  });
+
+  test("pr refuses on a config that is invalid in another repository's entry, before any secret is read", async () => {
+    const config = writeConfig(configWith([entry(), entry({ repo: "owner/zebra", mode: "x" })]));
+    const { code, out, err } = await run(["pr", "--config", config, "--state", state, "--repo", REPO, "--pr", "5"]);
+    expect([code, out]).toEqual([2, ""]);
+    expect(err).toContain("repos[1].mode");
+    for (const named of ["zebra", config]) expect(err).not.toContain(named);
     expect(calls).toEqual({ fetch: 0, spawn: 0, stdin: 0 });
   });
 
@@ -631,6 +697,162 @@ describe("pass and pr", () => {
     }
   });
 
+  // Set to anything, it would have Bun print the App's own token and every one it mints.
+  test("pass and pr refuse under BUN_CONFIG_VERBOSE_FETCH, before the secrets are read", async () => {
+    process.env.BUN_CONFIG_VERBOSE_FETCH = "false";
+    try {
+      const { pass, pr, github } = hub();
+      for (const start of [pass, () => pr()]) {
+        const { code, lines, err } = await start();
+        expect([code, lines]).toEqual([2, []]);
+        expect(err).toContain("BUN_CONFIG_VERBOSE_FETCH");
+      }
+      expect([calls.stdin, github.requests]).toEqual([0, []]);
+    } finally {
+      delete process.env.BUN_CONFIG_VERBOSE_FETCH;
+    }
+  });
+
+  test("a refusal that stops a pass after an error line exits 1, and still says why", async () => {
+    const { pass } = hub({
+      repos: { [REPO]: [{ number: 1 }, { number: 2 }] },
+      reply: () => ({ exitCode: 1, stdout: "" }),
+      over: { toolState: () => ({ revision: PIN, dirty: log.includes("end a1") }) },
+    });
+    const { code, lines, err } = await pass();
+    expect([code, lines]).toEqual([1, [lineOf({ pr: 1, head: shaOf(1), status: "error", code: "phase-a-failed" })]]);
+    expect(err).toStartWith("refused: the hub's checkout has uncommitted changes");
+    expect(existsSync(join(state, LOCK_FILE))).toBe(false);
+  });
+
+  // review-merge takes exit code 2 with no line as proof that nothing was posted. A directory where the
+  // lock was makes closing the store fail on every platform.
+  test("a store that cannot be closed after a post exits 2 with the posted line printed first", async () => {
+    const { pr } = hub({
+      reply: ({ phase }) => {
+        if (phase !== "phase-b") return undefined;
+        rmSync(join(state, LOCK_FILE));
+        mkdirSync(join(state, LOCK_FILE, "x"), { recursive: true });
+        return undefined;
+      },
+    });
+    const { code, lines, err } = await pr();
+    expect([code, lines]).toEqual([2, [postedLine(5)]]);
+    expect(err).toStartWith("refused: the hub store's lock file cannot be removed");
+  });
+
+  // Selection reads such a repository without trouble, and then phase A would refuse it on every pass.
+  test("a repository the config spells in another letter case is refused before a run is counted, and the others continue", async () => {
+    const spelled = (_method: string, path: string) => (path === `/repos/${REPO}` ? json({ id: 1, full_name: "Owner/example", private: true, default_branch: "main" }) : undefined);
+    const { pass, pr } = hub({ repos: { [REPO]: [{ number: 5 }], [OTHER_REPO]: [{ number: 3 }] }, answer: spelled });
+    expect(await pass()).toEqual({ code: 2, err: "", lines: [lineOf({ pr: null, head: null, status: "refused", code: "repo-name" }), postedLine(3, OTHER_REPO)] });
+    expect(await pr()).toEqual({ code: 2, err: "", lines: [lineOf({ head: null, status: "refused", code: "repo-name" })] });
+    expect(onDisk().runs[REPO]).toBeUndefined();
+    expect(log).not.toContain("start a5");
+  });
+
+  describe("hub.log", () => {
+    const LOG = () => join(state, "runs", "hub.log");
+    const entries = () => readFileSync(LOG(), "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
+    const on = (asked: string, response: () => Response) => (_method: string, path: string) => (path === asked ? response() : undefined);
+    const installation = `/repos/${REPO}/installation`;
+
+    test.each<[string, string, (method: string, path: string) => Response | undefined, number | null]>([
+      ["installation", "returned 502", on(installation, () => json({}, 502)), null],
+      ["installation", 'repository_selection is "all"', on(installation, () => json({ id: 40, repository_selection: "all" })), null],
+      ["installation", "administration", on("/app", () => json({ permissions: { pull_requests: "write", administration: "read" } })), null],
+      ["installation", "access_tokens returned 422", (method) => (method === "POST" ? json({}, 422) : undefined), null],
+      ["not-installed", "installation returned 404", on(installation, () => json({}, 404)), null],
+      ["unreadable", "pulls returned 503: zebra", on(`/repos/${REPO}/pulls`, () => json({ message: "zebra" }, 503)), null],
+      ["unreadable", "reviews returned 500: zebra", on(`/repos/${REPO}/pulls/5/reviews`, () => json({ message: "zebra" }, 500)), 5],
+    ])("keeps the reason of %s (%s), and the hub prints none of it", async (code, says, answer, pr) => {
+      const { pass } = hub({ answer });
+      const { lines, err } = await pass();
+      expect([err, lines]).toEqual(["", [lineOf({ pr, head: null, status: expect.any(String), code })]]);
+      expect(entries()).toEqual([{ at: "2026-12-28T12:00:00.000Z", repo: REPO, pr, head: null, code, message: expect.stringContaining(says) }]);
+      expect(await pass()).toMatchObject({ err: "" });
+      expect(entries()).toHaveLength(2);
+      if (process.platform !== "win32") expect(statSync(LOG()).mode & 0o777).toBe(0o600);
+    });
+
+    test("a mint that fails between the phases is logged with its head", async () => {
+      const { pass } = hub({ answer: (method) => (method === "POST" && log.includes("end a5") ? json({}, 502) : undefined) });
+      await pass();
+      expect(entries()).toEqual([expect.objectContaining({ pr: 5, head: shaOf(5), code: "installation" })]);
+    });
+
+    test("control characters are taken out, and a line break cannot start an entry of its own", async () => {
+      const escape = String.fromCharCode(27);
+      const { pass } = hub({ answer: on(`/repos/${REPO}/pulls`, () => json({ message: `a${escape}[31mb\n{"code":"forged"}` }, 503)) });
+      await pass();
+      expect(entries().map(({ code, message }) => [code, message.slice(message.indexOf(": "))])).toEqual([["unreadable", ': a[31mb\n{"code":"forged"}']]);
+    });
+
+    test.each<[string, (seen: string) => string]>([
+      ["the token of the request, cut short", (seen) => seen.slice(7, 20)],
+      ["a line of the App key", () => PEM.split("\n")[3]!],
+      ["the App id", () => "1234567"],
+      ["a declared name", () => "Fixture Person"],
+      ["part of a declared email", () => "fixture@example"],
+      ["a listed term", () => "walrus"],
+      ["a listed commit id", () => "abcdef1"],
+    ])("a reason that holds %s is withheld", async (_name, secret) => {
+      const { pass, github } = hub({ answer: on(`/repos/${REPO}/pulls`, () => json({ message: `no ${secret(github.requests.at(-1)!.authorization)} here` }, 503)) });
+      await pass();
+      expect(entries().map(({ message }) => message)).toEqual(["(message withheld: it held part of a secret)"]);
+    });
+
+    test("a reason that holds the App's own token is withheld", async () => {
+      const { pass, github } = hub({ answer: on(installation, () => json({ id: 40, repository_selection: github.requests.at(-1)!.authorization.slice(-20) })) });
+      await pass();
+      expect(entries().map(({ message }) => message)).toEqual(["(message withheld: it held part of a secret)"]);
+    });
+
+    // An email at GitHub's own domain, or an account's name, is part of every address the hub writes.
+    test("the repository's name and GitHub's address do not count as a secret in it", async () => {
+      const identity = '{"names":[],"emails":["owner/example@api.github.com"]}';
+      const frames = FRAMES.replace(SECRETS.identity!, identity);
+      const { pass } = hub({
+        answer: (_method, path) => {
+          if (path !== `/repos/${REPO}/pulls`) return undefined;
+          throw new Error(`UnexpectedRedirect fetching "https://api.github.com/repos/${REPO}/pulls"`);
+        },
+        over: { stdin: { isTTY: false, read: async () => frames } },
+      });
+      await pass();
+      expect(entries()[0].message).toStartWith("UnexpectedRedirect fetching");
+    });
+
+    test("a log that cannot be written changes no line, and a fixed warning says so", async () => {
+      mkdirSync(LOG(), { recursive: true });
+      const { pass } = hub({ answer: on(`/repos/${REPO}/pulls`, () => json({ message: "zebra" }, 503)) });
+      expect(await pass()).toEqual({
+        code: 1,
+        err: "warning: the reason for a line could not be written to hub.log",
+        lines: [lineOf({ pr: null, head: null, status: "error", code: "unreadable" })],
+      });
+    });
+
+    // Windows lets an account create a link to a file only with a privilege or in Developer Mode.
+    test.skipIf(!CAN_LINK_FILES)("a link in place of the log is not written through (skipped where the account may not create a link to a file)", async () => {
+      const elsewhere = join(freshDir(), "elsewhere.txt");
+      writeFileSync(elsewhere, "as it was");
+      mkdirSync(join(state, "runs"));
+      symlinkSync(elsewhere, LOG(), "file");
+      const { pass } = hub({ answer: on(`/repos/${REPO}/pulls`, () => json({ message: "zebra" }, 503)) });
+      expect((await pass()).err).toBe("warning: the reason for a line could not be written to hub.log");
+      expect(readFileSync(elsewhere, "utf8")).toBe("as it was");
+    });
+
+    // Nothing reads the pipe, so an open that waits for a reader would never return.
+    test.skipIf(process.platform === "win32")("a named pipe in place of the log is refused without waiting for a reader (skipped on Windows, which has no mkfifo)", async () => {
+      mkdirSync(join(state, "runs"));
+      expect(Bun.spawnSync(["mkfifo", LOG()]).exitCode).toBe(0);
+      const { pass } = hub({ answer: on(`/repos/${REPO}/pulls`, () => json({ message: "zebra" }, 503)) });
+      expect((await pass()).err).toBe("warning: the reason for a line could not be written to hub.log");
+    });
+  });
+
   // The phases themselves, in this process: they accept what the hub hands them, and it accepts what they print.
   test("the real phase commands run on what the hub hands them, and nothing the model wrote is printed", async () => {
     const github = fakeGitHub((path, method) => {
@@ -650,9 +872,6 @@ describe("pass and pr", () => {
       try {
         const exitCode = await main(cmd.slice(2), {
           cwd: () => cwd,
-          exit: () => {
-            throw new Error("exited");
-          },
           stdin: { isTTY: false, read: async () => stdin },
           fetchImpl: github.impl,
           buildRunner: () => ({ run: async () => ({ ok: true, output: { ...CLEAN_OUTPUT, findings: [finding] }, model: REVIEWER_MODEL, tools: [...EXPECTED_TOOLS] }) }),
@@ -798,6 +1017,51 @@ console.log(${JSON.stringify(`${CLAUDE_CLI_VERSION} (Claude Code)`)});\n`,
     expect(child.stdout.toString()).toHaveLength(41);
   }, 20_000);
 
+  // The program itself, from a checkout of its own and started in another directory, with nothing injected. In
+  // each case one thing is wrong, and in the last none is: that run gets as far as its first request, which
+  // the dead proxy stops.
+  const REFUSED: Array<[string, string, { version?: string; standard?: string; untracked?: boolean }]> = [
+    ["an uncommitted file", "the hub's checkout has uncommitted changes", { untracked: true }],
+    ["a missing harness standard", "one of the harness standards is missing", { standard: HARNESS_STANDARDS_PATHS[1] }],
+    ["another claude release", "the claude CLI is version 9.9.9", { version: "9.9.9" }],
+    ["nothing wrong", "", {}],
+  ];
+  test.each(REFUSED)("the real pass makes its own checks: %s", (_name, says, { version = CLAUDE_CLI_VERSION, standard, untracked = false }) => {
+    const { checkout, launch } = copiedReviewer(freshDir, { version });
+    const git = (...args: string[]) => Bun.spawnSync(["git", "-C", checkout, ...args], { env: allowlistedEnv(process.env), stdout: "pipe" });
+    if (standard !== undefined) {
+      rmSync(join(checkout, standard));
+      expect(git("commit", "-q", "-a", "-m", "fixture").exitCode).toBe(0);
+    }
+    const pin = git("rev-parse", "HEAD").stdout.toString().trim();
+    if (untracked) writeFileSync(join(checkout, "new.txt"), "fixture");
+    initStore(state);
+    const config = writeConfig(CONFIG_TEXT.replace(PIN, pin));
+    const proc = launch(["pass", "--config", config, "--state", state], FRAMES, "hub.ts");
+    const [out, err] = [proc.stdout.toString().trim(), proc.stderr.toString().trim()];
+    if (says !== "") {
+      expect([proc.exitCode, out]).toEqual([2, ""]);
+      expect(err).toStartWith(`refused: ${says}`);
+    } else {
+      expect([proc.exitCode, err, JSON.parse(out)]).toEqual([1, "", lineOf({ pr: null, head: null, status: "error", code: "installation" })]);
+      expect(JSON.parse(readFileSync(join(state, "runs", "hub.log"), "utf8")).message).not.toBe("");
+    }
+    expect(existsSync(join(state, LOCK_FILE))).toBe(false);
+  }, 60_000);
+
+  // No test process has a console, so the child says it has one before it loads the hub.
+  test("the real stdin knows a console", () => {
+    const caller = join(freshDir(), "caller.ts");
+    writeFileSync(
+      caller,
+      `if (process.argv[2] === "console") Object.defineProperty(process.stdin, "isTTY", { value: true });
+const { REAL_IO } = await import(${JSON.stringify(join(REPO_ROOT, "tools", "pr-review", "hub"))});
+console.log(REAL_IO.stdin.isTTY);\n`,
+    );
+    const seen = ["console", "pipe"].map((kind) => Bun.spawnSync([process.execPath, caller, kind], { stdin: Buffer.from("x"), stdout: "pipe" }).stdout.toString().trim());
+    expect(seen).toEqual(["true", "false"]);
+  }, 20_000);
+
   test("the real spawn hands a child its directory, environment and stdin, and brings back its output and exit code", async () => {
     const cwd = freshDir();
     const script = join(freshDir(), "child.ts");
@@ -864,6 +1128,8 @@ setInterval(() => {}, 1000);\n`,
     const child = Bun.spawnSync([process.execPath, join(REPO_ROOT, "tools", "pr-review", "hub.ts"), "pass"], { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
     expect([child.exitCode, child.stdout.toString()]).toEqual([2, ""]);
     expect(child.stderr.toString()).toStartWith("refused: ");
+    // Named, because a pass with no flags ends in an error without this check as well.
+    expect(child.stderr.toString()).toContain("bunfig.toml");
     expect(child.stderr.toString().trim().split("\n")).toHaveLength(1);
   }, 20_000);
 });

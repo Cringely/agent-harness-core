@@ -452,9 +452,38 @@ describe("GitHubClient.snapshot()", () => {
     expect(snap.linkedIssues[0]!.body).not.toContain("drive-by instruction");
   });
 
-  // GitHub answers 410 for an issue that was deleted.
-  test.each([404, 410])("a linked issue answering %d is skipped", async (issueStatus) => {
-    expect((await client(fakeGitHub({ issueStatus })).snapshot()).linkedIssues).toEqual([]);
+  // GitHub answers 410 for an issue that was deleted, and 301 for one that moved to another repository.
+  test.each([301, 404, 410])("a linked issue answering %d is skipped", async (issueStatus) => {
+    const fake = fakeGitHub({ issueStatus });
+    expect((await client(fake).snapshot()).linkedIssues).toEqual([]);
+    expect(fake.calls.filter(({ url }) => url.pathname.endsWith("/issues/98/comments"))).toEqual([]);
+  });
+
+  test.each([302, 307, 308, 500])("a linked issue answering %d is an error, never a skip", async (issueStatus) => {
+    await expect(client(fakeGitHub({ issueStatus })).snapshot()).rejects.toThrow(`returned ${issueStatus}`);
+  });
+
+  // Over a real connection, because only the real fetch decides whether a redirect is followed.
+  test("the redirect of a moved issue is not followed, so its target never sees the token", async () => {
+    const asked: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (request) => {
+        const { pathname } = new URL(request.url);
+        asked.push(pathname);
+        return pathname === "/moved" ? json({ title: "elsewhere", body: "b" }) : new Response(null, { status: 301, headers: { Location: "/moved" } });
+      },
+    });
+    try {
+      const fake = fakeGitHub();
+      const impl = ((input: string, init: RequestInit) =>
+        String(input).endsWith("/issues/98") ? fetch(`http://127.0.0.1:${server.port}/issues/98`, init) : fake.impl(input, init)) as unknown as typeof fetch;
+      expect((await client({ impl, calls: fake.calls }).snapshot()).linkedIssues).toEqual([]);
+      expect(asked).toEqual(["/issues/98"]);
+    } finally {
+      server.stop(true);
+    }
   });
 
   // Reviewing without the requirement, or without the owner's rulings on it, would approve against
@@ -636,13 +665,14 @@ describe("GitHubClient as a poster", () => {
     expect(fake.calls.every((c) => c.headers.get("X-GitHub-Api-Version") === "2022-11-28")).toBe(true);
   });
 
-  test("every GitHub request is made with redirect: error", async () => {
+  test("no GitHub request follows a redirect", async () => {
     // A10.6, extended to github.ts: every request carries the installation token, so it fails
-    // closed on a redirect rather than risking that header on a target this tool never chose.
+    // closed on a redirect rather than risking that header on a target this tool never chose. The read
+    // of a linked issue is handed the redirect instead, because it has to tell a moved issue.
     const fake = fakeGitHub();
     await client(fake).snapshot();
     expect(fake.calls.length).toBeGreaterThan(0);
-    for (const call of fake.calls) expect(call.redirect).toBe("error");
+    for (const { url, redirect } of fake.calls) expect([url.pathname, redirect]).toEqual([url.pathname, /\/issues\/\d+$/.test(url.pathname) ? "manual" : "error"]);
   });
 
   test("posts exactly commit_id, event and body", async () => {
@@ -813,7 +843,7 @@ describe("GitHubClient as a poster", () => {
     const error = (await posted.catch((e: Error) => e)) as Error;
     expect(error).not.toBeInstanceOf(RefusalError);
     expect(error.message).toBe(
-      "the review was posted, but by another account than the configured botUserId, so the bot user id in the hub config is wrong. Correct it and look at the pull request before running again",
+      "the review was posted, but by another account than the configured botUserId, so the bot user id in the hub config is wrong. Correct it and look at the pull request before running again (id=99, url=https://github.com/owner/name/pull/7#pullrequestreview-99)",
     );
   });
 

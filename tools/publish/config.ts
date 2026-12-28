@@ -1,10 +1,10 @@
 // Local configuration for tools/publish (#274), read from ~/.claude-publish/config.json. It names,
 // per repository owner, the git and gh identity every command uses, and, per repository, the
-// command that prints the reviewer App's private key, the App's ID, the reviewer checkout and the
-// personal-term list review-merge hands to premerge before every merge, and the hub config the
-// reviewer reads its policy from (tools/pr-review --config). None of those may be committed, so there is no default: a missing file, a missing entry or a malformed
-// field is a refusal. Messages name the field, never its value, because a value here is an
-// identity, a secret reference or a machine path.
+// command that prints the reviewer's secrets, the reviewer checkout, the personal-term list
+// review-merge hands to premerge before every merge, and the hub config and state directory the
+// reviewer's hub runs with (tools/pr-review/hub.ts). None of those may be committed, so there is no
+// default: a missing file, a missing entry or a malformed field is a refusal. Messages name the
+// field, never its value, because a value here is an identity, a secret reference or a machine path.
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -25,14 +25,15 @@ export interface OwnerIdentity {
 }
 
 export interface ReviewerConfig {
-  appId: string;
+  // Prints every secret frame the hub reads on stdin (tools/pr-review/frames.ts), not only the key.
   keyCommand: string[];
   keyCommandEnv: Record<string, string>;
   checkout: string;
   termsFile: string;
-  // The hub config tools/pr-review reads with --config. review-merge requires it for every
-  // repository. Optional here because the other commands never run the reviewer.
+  // The hub config and the hub's state directory, its --config and --state. review-merge requires both
+  // for every repository. Optional here because the other commands never run the reviewer.
   policyFile: string | null;
+  stateDir: string | null;
 }
 
 export interface PublishConfig {
@@ -99,11 +100,13 @@ export function parsePublishConfig(raw: string): PublishConfig {
     if (!isRecord(parsed.reviewers)) throw new PublishRefusal("the publish config's reviewers must be an object");
     for (const [repo, entry] of Object.entries(parsed.reviewers)) {
       if (parseRepo(repo) === null) throw new PublishRefusal("a reviewers key in the publish config is not owner/name");
-      if (!isRecord(entry) || !onlyKeys(entry, ["appId", "keyCommand", "keyCommandEnv", "checkout", "termsFile", "policyFile"])) {
-        throw new PublishRefusal("a reviewer entry may hold only appId, keyCommand, keyCommandEnv, checkout, termsFile and policyFile");
+      if (isRecord(entry) && Object.hasOwn(entry, "appId")) {
+        throw new PublishRefusal(
+          "a reviewer entry holds appId, which is no longer used. Remove it: keyCommand now prints every secret the hub reads, the App's id among them, and review-merge also needs stateDir, the hub's state directory (see tools/publish/README.md)",
+        );
       }
-      if (typeof entry.appId !== "string" || !/^[0-9]{1,12}$/.test(entry.appId)) {
-        throw new PublishRefusal("a reviewer entry's appId is missing or not numeric");
+      if (!isRecord(entry) || !onlyKeys(entry, ["keyCommand", "keyCommandEnv", "checkout", "termsFile", "policyFile", "stateDir"])) {
+        throw new PublishRefusal("a reviewer entry may hold only keyCommand, keyCommandEnv, checkout, termsFile, policyFile and stateDir");
       }
       if (!Array.isArray(entry.keyCommand) || entry.keyCommand.length === 0 || !entry.keyCommand.every(cleanString)) {
         throw new PublishRefusal("a reviewer entry's keyCommand must be a non-empty array of non-empty strings");
@@ -132,13 +135,16 @@ export function parsePublishConfig(raw: string): PublishConfig {
       if (entry.policyFile !== undefined && (typeof entry.policyFile !== "string" || !isAbsolute(entry.policyFile))) {
         throw new PublishRefusal("a reviewer entry's policyFile must be an absolute path to the reviewer's hub config");
       }
+      if (entry.stateDir !== undefined && (typeof entry.stateDir !== "string" || !isAbsolute(entry.stateDir))) {
+        throw new PublishRefusal("a reviewer entry's stateDir must be an absolute path to the hub's state directory");
+      }
       reviewers[repo.toLowerCase()] = {
-        appId: entry.appId,
         keyCommand: [...(entry.keyCommand as string[])],
         keyCommandEnv,
         checkout: entry.checkout,
         termsFile: entry.termsFile,
         policyFile: typeof entry.policyFile === "string" ? entry.policyFile : null,
+        stateDir: typeof entry.stateDir === "string" ? entry.stateDir : null,
       };
     }
   }

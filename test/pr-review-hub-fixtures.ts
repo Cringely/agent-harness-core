@@ -30,7 +30,7 @@ export function fakeHubGitHub(
   answer: (method: string, path: string) => Response | undefined = () => undefined,
   log: string[] = [],
 ) {
-  const requests: Array<{ method: string; path: string; search: string; authorization: string }> = [];
+  const requests: Array<{ method: string; path: string; search: string; authorization: string; redirect: RequestRedirect | undefined }> = [];
   const profileOf = new Map<string, string>();
   const names = Object.keys(repos);
 
@@ -46,7 +46,7 @@ export function fakeHubGitHub(
 
   async function ofRepository(repoId: number, pulls: FakePull[], url: URL, rest: string): Promise<Response> {
     const listed = pulls.map((fake) => pullOf(repoId, fake));
-    if (rest === "") return json({ id: repoId, private: true, default_branch: "main" });
+    if (rest === "") return json({ id: repoId, full_name: names[repoId - 1], private: true, default_branch: "main" });
     const number = Number(/^\/(?:pulls|issues)\/(\d+)/.exec(rest)?.[1]);
     const fake = pulls.find((candidate) => candidate.number === number);
     if (rest === `/pulls/${number}`) return fake === undefined ? json({ message: "Not Found" }, 404) : json(pullOf(repoId, fake));
@@ -106,7 +106,7 @@ export function fakeHubGitHub(
     const url = new URL(String(input));
     const method = init.method ?? "GET";
     const authorization = new Headers(init.headers).get("Authorization") ?? "";
-    requests.push({ method, path: url.pathname, search: url.search, authorization });
+    requests.push({ method, path: url.pathname, search: url.search, authorization, redirect: init.redirect });
     const replaced = answer(method, url.pathname);
     if (replaced !== undefined) return replaced;
     if (url.pathname === "/app") return json({ permissions: { pull_requests: "write", contents: "write", metadata: "read", checks: "read", issues: "read", actions: "read" } });

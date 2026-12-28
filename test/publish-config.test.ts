@@ -17,7 +17,6 @@ import { PublishRefusal } from "../tools/publish/errors";
 
 const OWNER = { gitName: "fixture-owner", gitEmail: "fixture-owner@users.noreply.example.test", ghUser: "fixture-owner" };
 const REVIEWER = {
-  appId: "1",
   keyCommand: ["fixture-key-cmd", "--print"],
   keyCommandEnv: { OP_BIOMETRIC_UNLOCK_ENABLED: "false" },
   checkout: join(tmpdir(), "fixture-checkout"),
@@ -47,7 +46,7 @@ describe("parsePublishConfig()", () => {
   test("parses a full config and looks owners and repos up case-insensitively", () => {
     const parsed = parsePublishConfig(config());
     expect(ownerIdentity(parsed, "Fixture-Owner/fixture-repo")).toEqual(OWNER);
-    expect(reviewerConfig(parsed, "FIXTURE-OWNER/Fixture-Repo")).toEqual({ ...REVIEWER, policyFile: null });
+    expect(reviewerConfig(parsed, "FIXTURE-OWNER/Fixture-Repo")).toEqual({ ...REVIEWER, policyFile: null, stateDir: null });
   });
 
   test("accepts a config with no reviewers", () => {
@@ -85,10 +84,13 @@ describe("parsePublishConfig()", () => {
     expect(refusal(config({ owners: { "fixture-owner": { ...OWNER, ghUser: "a;touch x" } } }))).toContain("ghUser");
   });
 
-  test("refuses a non-numeric appId without echoing it", () => {
-    const message = refusal(config({ reviewers: { "fixture-owner/fixture-repo": { ...REVIEWER, appId: "zz-app" } } }));
+  // The App's id is one of the secret frames now, so an entry from before says what to change.
+  test("refuses an entry that still holds appId, naming what replaced it and not the value", () => {
+    const message = refusal(config({ reviewers: { "fixture-owner/fixture-repo": { ...REVIEWER, appId: "424242" } } }));
     expect(message).toContain("appId");
-    expect(message).not.toContain("zz-app");
+    expect(message).toContain("keyCommand");
+    expect(message).toContain("stateDir");
+    expect(message).not.toContain("424242");
   });
 
   test("refuses an empty keyCommand", () => {
@@ -149,6 +151,13 @@ describe("parsePublishConfig()", () => {
     expect(parsed.reviewers["fixture-owner/fixture-repo"]!.policyFile).toBe(policyFile);
     expect(parsePublishConfig(config()).reviewers["fixture-owner/fixture-repo"]!.policyFile).toBeNull();
     expect(refusal(config({ reviewers: { "fixture-owner/fixture-repo": { ...REVIEWER, policyFile: "policy.json" } } }))).toContain("policyFile");
+  });
+
+  test("reads an optional absolute stateDir, and refuses a relative one", () => {
+    const stateDir = join(tmpdir(), "fixture-state");
+    const parsed = parsePublishConfig(config({ reviewers: { "fixture-owner/fixture-repo": { ...REVIEWER, stateDir } } }));
+    expect(parsed.reviewers["fixture-owner/fixture-repo"]!.stateDir).toBe(stateDir);
+    expect(refusal(config({ reviewers: { "fixture-owner/fixture-repo": { ...REVIEWER, stateDir: "state" } } }))).toContain("stateDir");
   });
 
   test("refuses a reviewers key that is not owner/name", () => {

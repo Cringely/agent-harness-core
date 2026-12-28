@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_HUB_CONFIG_BYTES, loadHubConfig, parseHubConfig, parseRepoEntry, resolveReviewer } from "../tools/pr-review/hub-config";
+import { MAX_HUB_CONFIG_BYTES, loadHubConfig, parseHubConfig, parseRepoEntry } from "../tools/pr-review/hub-config";
 import { checkOutsideCheckout } from "../tools/pr-review/outside-checkout";
 import { extraWorkflowPaths } from "../tools/pr-review/repo-policy";
 import { REPO_ROOT } from "../tools/pr-review/tool-state";
@@ -25,15 +25,6 @@ const mutate = (change: (config: any) => void) => {
   return parse(config);
 };
 const reasonOf = (result: ReturnType<typeof parseHubConfig>): string => (result.ok ? "" : result.reason);
-const refusalOf = (run: () => unknown): string => {
-  try {
-    run();
-  } catch (error) {
-    expect(error).toBeInstanceOf(RefusalError);
-    return (error as Error).message;
-  }
-  throw new Error("expected a refusal");
-};
 const checks = (...items: unknown[]) => entry({ requiredChecks: items });
 const BUILD = { name: "build", appSlug: "github-actions" };
 
@@ -260,9 +251,6 @@ describe("parseHubConfig(): refuses", () => {
   test.each(ENTRY_CASES)("the whole file on an entry with %s, naming %s", (_label, at, bad) => {
     const raw = configWith([entry({ repo: "owner/sibling" }), bad]);
     expect(reasonOf(parseHubConfig(raw))).toStartWith(`repos[1].${at}: `);
-    for (const repo of ["owner/sibling", "owner/example"]) {
-      expect(() => resolveReviewer(repo, "/abs/hub.json", () => parseHubConfig(raw))).toThrow(RefusalError);
-    }
     expect(parseHubConfig(configWith([entry({ repo: "owner/sibling" })])).ok).toBe(true);
   });
 
@@ -322,7 +310,7 @@ describe("parseHubConfig(): refuses", () => {
   });
 
   // Deep nesting can overflow the stack in JSON.parse or in the key count. Any error must still
-  // come back as an invalid-file reason, so --json prints the structured refusal.
+  // come back as an invalid-file reason, so the hub refuses with it rather than on an error nobody expected.
   test("deeply nested arrays under an extra key, rather than throwing", () => {
     const depth = 200_000;
     const raw = `{"version": 1, "repos": [], "extra": ${"[".repeat(depth)}${"]".repeat(depth)}}`;
@@ -491,54 +479,5 @@ describe("checkOutsideCheckout()", () => {
       },
     });
     expect(result.ok).toBe(false);
-  });
-});
-
-describe("resolveReviewer()", () => {
-  test("gives the entry with the bot user id of its own app", () => {
-    const { reviewer } = exampleConfig().apps;
-    const text = configWith([entry({ app: "other" }), entry({ repo: "owner/name" })], { apps: { reviewer, other: { ...reviewer, botUserId: 2002 } } });
-    const resolved = (repo: string) => resolveReviewer(repo, "/abs/hub.json", () => parseHubConfig(text));
-    expect([resolved("owner/example").policy.app, resolved("owner/example").botUserId]).toEqual(["other", 2002]);
-    expect([resolved("owner/name").policy.app, resolved("owner/name").botUserId]).toEqual(["reviewer", 1001]);
-  });
-});
-
-describe("resolveReviewer(): the lookup", () => {
-  const loaded = (entries: unknown[]) => () => parseHubConfig(configWith(entries));
-
-  test("a listed repository resolves to its entry", () => {
-    const { policy } = resolveReviewer("owner/example", "/abs/hub.json", loaded([entry({ repo: "owner/other" }), entry()]));
-    expect(policy.repo).toBe("owner/example");
-    expect(policy.ciWorkflowPath).toBe(".github/workflows/ci.yml");
-    expect(policy.powershellSuiteCoverage).toBe(false);
-  });
-
-  test("an unknown repository refuses, naming no check and no other repository from the file", () => {
-    const message = refusalOf(() => resolveReviewer("owner/unlisted", "/abs/hub.json", loaded([entry({ repo: "owner/other" })])));
-    expect(message).not.toContain("owner/other");
-    expect(message).not.toContain("build");
-    expect(message).not.toContain("hub.json");
-  });
-
-  // This repository has no built-in policy: a config that does not list it reviews nothing here.
-  test("this repository refuses too when the file does not list it", () => {
-    expect(() => resolveReviewer(EXAMPLE_POLICY.repo, "/abs/hub.json", loaded([entry()]))).toThrow(RefusalError);
-  });
-
-  test("lookup is exact: a case-only mismatch refuses", () => {
-    expect(() => resolveReviewer("Owner/Example", "/abs/hub.json", loaded([entry()]))).toThrow(RefusalError);
-  });
-
-  test("an invalid file refuses, naming the key path and no other repository", () => {
-    const message = refusalOf(() => resolveReviewer("owner/example", "/abs/hub.json", loaded([entry(), entry({ repo: "owner/other", mode: "x" })])));
-    expect(message).toContain("repos[1].mode");
-    expect(message).not.toContain("owner/other");
-  });
-
-  test("a real file on disk: listed resolves, unlisted refuses without the path", () => {
-    const path = writeConfig(configWith([entry()]));
-    expect(resolveReviewer("owner/example", path).policy.repo).toBe("owner/example");
-    expect(refusalOf(() => resolveReviewer("owner/unlisted", path))).not.toContain(TMP);
   });
 });

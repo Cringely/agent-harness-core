@@ -6,9 +6,9 @@
 //      --tool-head is that repository's default branch head, because the code that holds the token
 //      and makes the merge decision must be reviewed code. A fork's default branch head is not
 //      reviewed code, so any other origin refuses
-//   2. config names a reviewer for the repository, with a policyFile (the hub config tools/pr-review
-//      requires as --config). With --allow-admin, the reason file reads and passes the same text
-//      gates as a body. The reviewer checkout holds tools/pr-review/cli.ts
+//   2. config names a reviewer for the repository, with a policyFile and a stateDir (the hub's
+//      --config and --state). With --allow-admin, the reason file reads and passes the same text
+//      gates as a body. The reviewer checkout holds tools/pr-review/hub.ts and cli.ts
 //   3. the pull request is open, not a draft, from this repository, and into the default branch.
 //      Its head is pinned here as the head to review
 //   4. closing keywords in the title, the body and every commit message equal --closes (early, so
@@ -19,12 +19,14 @@
 //      succeeded on the pinned head, which must not have moved
 //   6. the reviewer checkout must be cloned from the repository this tool comes from, never from the
 //      repository under review, and be clean (tools/pr-review/tool-state.ts) and at exactly
-//      --tool-head. It is never fetched or moved here. The reviewer gets the App key and premerge the
+//      --tool-head. It is never fetched or moved here. The hub gets the App key and premerge the
 //      owner's token, so a checkout of the reviewed repository would hand both to whatever anyone who
 //      can write to that repository's default branch put there
-//   7. the reviewer runs from the work directory, outside every checkout, with the key piped from
-//      the configured key command, --expect-head pinned, --post, --json
-//      and --config
+//   7. the reviewer's hub (tools/pr-review/hub.ts pr) runs from the work directory, outside every
+//      checkout, with its secrets piped from the configured key command and --expect-head pinned. It
+//      runs the review in two processes of its own, posts it and prints one line, which
+//      parseHubLine reads. The hub skips a head the App already reviewed, so a pull request a hub
+//      pass reviewed first cannot be merged here on that head
 //   8. the pull request is read again (waiting out an UNKNOWN merge state), the closing-keyword
 //      audit repeats, and decideMerge rules. What tells it whether the change touches a code-owned
 //      path is read first, on every run: CODEOWNERS at the default branch head (the base, never the
@@ -58,29 +60,36 @@
 //      exactly --closes. A mismatch is an error naming the merge: it has already happened, so the
 //      tool reports it rather than claiming anything was undone
 //
-// Step 7 is the first GitHub write: the reviewer posts its review. Once it has run with --post and not
-// refused (exit 2), anything that stops the run, a refusal, an error, unreadable reviewer output or an
-// unexpected throw, is an AfterWriteError (exit 4) naming every write so far (the
-// review, the bypass reason comment, the merge), never a PublishRefusal, whose exit 2 says nothing
-// new was published.
+// Step 7 is the first GitHub write: the hub posts the App's review. runHub below tells the ends of a
+// hub run where nothing can have been posted from all others. After any other, whatever stops the
+// run, a refusal, an error, a line that does not parse or an unexpected throw, is an AfterWriteError
+// (exit 4) naming every write so far (the review, the bypass reason comment, the merge), never a
+// PublishRefusal, whose exit 2 says nothing new was published.
 //
 // Every git call names the configured identity and a credential helper that answers with the
 // configured account's token from the child environment, never the active gh account.
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { parseHubLine, type PostedLine } from "../pr-review/candidates";
 import { stripControlChars } from "../pr-review/cli";
+import { PHASE_A_TIMEOUT_MS, PHASE_B_TIMEOUT_MS } from "../pr-review/hub";
+import { LOCK_FILE } from "../pr-review/hub-store";
 import type { IdentityLoad } from "../pr-review/identity";
 import { ownerIdentity, reviewerConfig, type OwnerIdentity, type PublishConfig, type ReviewerConfig } from "./config";
 import { AfterWriteError, PublishError, PublishRefusal } from "./errors";
-import { parseRepo } from "../pr-review/types";
+import { HIDDEN_FILES_NOTE } from "../pr-review/tool-state";
+import { WRONG_BOT_USER, parseRepo } from "../pr-review/types";
 import { childEnv, type RunResult, type Runner } from "./exec";
 import { Gh, type ClosingRef, type PrState } from "./gh";
-import { checksSummary, decideMerge, enumText, parseReviewOutput, type BypassEvidence, type OwnershipEvidence, type ReviewResult } from "./merge-decision";
+import { checksSummary, decideMerge, type BypassEvidence, type OwnershipEvidence, type ReviewedLine } from "./merge-decision";
 import { assertClean, loadBody } from "./publish";
 import { compareClosing, findClosingRefs } from "./scan";
 
-export const REVIEWER_TIMEOUT_MS = 45 * 60_000;
+// Longer than both phases of a review at their limits, so the hub ends them itself. Killing the hub
+// would leave its lock behind and a phase running. The rest is for the hub's own checks and requests,
+// which get as long as phase B does for its own.
+export const REVIEWER_TIMEOUT_MS = PHASE_A_TIMEOUT_MS + 2 * PHASE_B_TIMEOUT_MS;
 export const PREMERGE_TIMEOUT_MS = 10 * 60_000;
 const MERGE_STATE_POLLS = 12;
 const MERGE_STATE_POLL_MS = 10_000;
@@ -154,13 +163,12 @@ function assertMergeMessageClean(ctx: ReviewMergeContext, args: ReviewMergeArgs,
   ]);
 }
 
-// tools/pr-review reviews no repository without --config, which it accepts only beside the --repo
-// every reviewer run below passes.
-export function reviewerPolicyArgs(reviewer: Pick<ReviewerConfig, "policyFile">): string[] {
-  if (reviewer.policyFile === null) {
-    throw new PublishRefusal("the publish config's reviewer entry for this repository names no policyFile, the hub config the reviewer needs");
-  }
-  return ["--config", reviewer.policyFile];
+// The hub runs only with a config and a state directory, both the operator's.
+export function reviewerHubArgs(reviewer: Pick<ReviewerConfig, "policyFile" | "stateDir">): string[] {
+  const missing = (field: string, what: string) => new PublishRefusal(`the publish config's reviewer entry for this repository names no ${field}, ${what} the reviewer's hub needs`);
+  if (reviewer.policyFile === null) throw missing("policyFile", "the hub config");
+  if (reviewer.stateDir === null) throw missing("stateDir", "the state directory");
+  return ["--config", reviewer.policyFile, "--state", reviewer.stateDir];
 }
 
 // True when GitHub's closing links for the merged pull request are exactly --closes, all in repo.
@@ -207,7 +215,7 @@ function git(ctx: ReviewMergeContext, owner: OwnerIdentity, token: string, dir: 
   return result;
 }
 
-// The reviewer reads the App key on stdin and premerge runs with the owner's token, so both must be
+// The hub reads the App key on stdin and premerge runs with the owner's token, so both must be
 // this tool's own reviewed code at the pin, held to the same bar as this tool's checkout. The origin
 // is compared with ctx.toolRepo, never with the repository under review: a clone of that repository
 // would run code anyone who can write to its default branch controls. Nothing here fetches or
@@ -224,7 +232,9 @@ function assertReviewerPinned(ctx: ReviewMergeContext, gh: Gh, owner: OwnerIdent
   } catch {
     throw new PublishRefusal("the reviewer checkout is not a readable git checkout");
   }
-  if (state.dirty || state.revision !== toolHead) throw new PublishRefusal("the reviewer checkout is not a clean copy of --tool-head");
+  if (state.dirty || state.revision !== toolHead) {
+    throw new PublishRefusal(`the reviewer checkout is not a clean copy of --tool-head${state.dirty ? `. ${HIDDEN_FILES_NOTE}` : ""}`);
+  }
 }
 
 // The tool's own checkout is often an operator's working clone, on another branch or carrying
@@ -240,7 +250,7 @@ function assertToolCurrent(ctx: ReviewMergeContext, gh: Gh, owner: OwnerIdentity
     throw new PublishRefusal("this tool is not running from a readable git checkout");
   }
   if (state.dirty) {
-    throw new PublishRefusal("this tool's own checkout has uncommitted changes. Run review-merge from a clean checkout of the default branch");
+    throw new PublishRefusal(`this tool's own checkout has uncommitted changes. ${HIDDEN_FILES_NOTE}. Run review-merge from a clean checkout of the default branch`);
   }
   const origin = git(ctx, owner, gh.token, ctx.toolRoot, ["remote", "get-url", "origin"]);
   if (origin.code !== 0 || !remoteMatches(origin.stdout, ctx.toolRepo)) {
@@ -254,40 +264,54 @@ function assertToolCurrent(ctx: ReviewMergeContext, gh: Gh, owner: OwnerIdentity
   }
 }
 
-// The reviewer's contract (tools/pr-review/README.md): exit 2 is a refusal with nothing posted, and
-// a --post run that ends any other way, exit 0, exit 1 or killed at its timeout, may have posted a
-// review. So this refuses only where nothing can have been posted: neither process started, or the
-// reviewer exited 2. Every other end is handed back, with the reason it cannot proceed, for
-// reviewMerge to report as a stop after a write.
-async function runReviewer(ctx: ReviewMergeContext, reviewer: ReviewerConfig, cli: string, repo: string, pr: number, head: string): Promise<{ stdout: string; failure: string | null }> {
-  const policy = reviewerPolicyArgs(reviewer);
+const RECHECK = "Check the pull request for a posted review before running again";
+
+// posted says whether the hub's line said that a review was posted before the run went wrong.
+type HubEnd = { ok: true; line: PostedLine } | { ok: false; posted: boolean; failure: string };
+
+// One review, through the hub. Nothing can have been posted when a process did not start, when the hub
+// exited 0 or 2 with a line that says refused or skipped, or when it exited 2 with no line, since it
+// prints the line of a posted review before anything after the post can refuse. Those ends throw a
+// PublishRefusal. Every other end may have posted, a hub killed at the time limit included, and is
+// handed back with the reason it cannot proceed, for reviewMerge to report as a stop after a write.
+async function runHub(ctx: ReviewMergeContext, reviewer: ReviewerConfig, hub: string, repo: string, pr: number, head: string): Promise<HubEnd> {
   const run = await ctx.runner.runPiped(
     { argv: reviewer.keyCommand, cwd: ctx.workDir, env: childEnv(ctx.env, reviewer.keyCommandEnv) },
     {
-      argv: [ctx.bunPath, "--cwd", ctx.workDir, cli, "review", "--pr", String(pr), "--repo", repo, "--key-stdin", "--post", "--json", "--expect-head", head, ...policy, "--terms", reviewer.termsFile],
+      argv: [ctx.bunPath, "--cwd", ctx.workDir, hub, "pr", ...reviewerHubArgs(reviewer), "--repo", repo, "--pr", String(pr), "--expect-head", head],
       cwd: ctx.workDir,
-      env: childEnv(ctx.env, { PR_REVIEW_APP_ID: reviewer.appId }),
+      env: childEnv(ctx.env),
       timeoutMs: REVIEWER_TIMEOUT_MS,
     },
   );
   if (run.producerSpawnError) throw new PublishRefusal("the configured key command could not be started");
-  if (run.consumer.spawnError) throw new PublishRefusal("bun could not start the reviewer");
-  if (!run.consumer.timedOut && run.consumer.code === 2) {
-    if (run.producerCode !== 0) throw new PublishRefusal("the configured key command failed. Nothing was merged");
-    let detail = "";
-    try {
-      const parsed = JSON.parse(run.consumer.stdout) as { refusal?: unknown };
-      if (typeof parsed.refusal === "string") detail = `: ${stripControlChars(parsed.refusal)}`;
-    } catch {
-      // A refusal raised before the reviewer reads its key prints no JSON. The exit code says enough.
-    }
-    throw new PublishRefusal(`the reviewer refused${detail}. Nothing was merged`);
+  if (run.consumer.spawnError) throw new PublishRefusal("bun could not start the reviewer's hub");
+  const { code, stdout, stderr, timedOut } = run.consumer;
+  const line = parseHubLine(stdout, { repo, pr, head });
+  // The hub gives this code only once GitHub has accepted the post.
+  const wrongAccount = line?.code === WRONG_BOT_USER;
+  const stop = (failure: string): HubEnd => ({ ok: false, posted: line?.status === "posted" || wrongAccount, failure });
+  if (timedOut) {
+    const fix = wrongAccount ? `. The hub had reported ${WRONG_BOT_USER}, so also correct botUserId in the hub config` : "";
+    return stop(`the hub did not finish in time, and a phase it started may still be running and post. Look for a posted review and for a leftover ${LOCK_FILE} in the state directory before running again${fix}`);
   }
-  const check = "Check the pull request for a posted review before running again";
-  if (run.consumer.timedOut) return { stdout: "", failure: `the reviewer did not finish in time. ${check}` };
-  if (run.consumer.code !== 0) return { stdout: "", failure: `the reviewer exited with an error. ${check}` };
-  if (run.producerCode !== 0) return { stdout: "", failure: `the configured key command failed after the reviewer exited 0. ${check}` };
-  return { stdout: run.consumer.stdout, failure: null };
+  if ((code === 0 || code === 2) && (line?.status === "refused" || line?.status === "skipped")) {
+    const next = line.code === "already-reviewed" ? ". The App gives a head one review. Push a new commit, or have the operator merge it by hand" : "";
+    throw new PublishRefusal(`the reviewer ${line.status} this pull request (${line.code}). Nothing was posted or merged${next}`);
+  }
+  if (code === 2 && stdout === "") {
+    // The hub writes this line itself. It holds no secret and no path (hub.ts).
+    const reason = /^refused: (.+)$/m.exec(stderr)?.[1];
+    const key = run.producerCode !== 0 ? ", and the configured key command failed or was cut off" : "";
+    throw new PublishRefusal(`the reviewer's hub refused${reason === undefined ? "" : `: ${stripControlChars(reason).trimEnd()}`}${key}. Nothing was posted or merged`);
+  }
+  if (wrongAccount) {
+    return stop(`the review was posted under another account than botUserId names (${WRONG_BOT_USER}). Correct botUserId in the hub config before the next run, which would otherwise review this head again and post a second review`);
+  }
+  if (code !== 0) return stop(`the hub exited with an error${line?.code ? ` (${line.code})` : ""}. ${RECHECK}`);
+  if (line?.status !== "posted") return stop(`the hub's output is not the line of a posted review. ${RECHECK}`);
+  if (run.producerCode !== 0) return stop(`the configured key command failed after the hub exited 0. ${RECHECK}`);
+  return { ok: true, line };
 }
 
 // Runs premerge from the reviewer checkout, which assertReviewerPinned found clean at --tool-head,
@@ -394,9 +418,12 @@ export async function reviewMerge(ctx: ReviewMergeContext, args: ReviewMergeArgs
     if (findClosingRefs(adminReason, args.repo).length > 0) throw new PublishRefusal("the admin reason carries a closing keyword");
   }
   const reviewer = reviewerConfig(ctx.config, args.repo);
-  reviewerPolicyArgs(reviewer);
-  const cli = join(reviewer.checkout, "tools", "pr-review", "cli.ts");
-  if (!ctx.exists(cli)) throw new PublishRefusal("the reviewer checkout holds no tools/pr-review/cli.ts");
+  reviewerHubArgs(reviewer);
+  const [hub, cli] = ["hub.ts", "cli.ts"].map((name) => {
+    const path = join(reviewer.checkout, "tools", "pr-review", name);
+    if (!ctx.exists(path)) throw new PublishRefusal(`the reviewer checkout holds no tools/pr-review/${name}`);
+    return path;
+  }) as [string, string];
 
   const defaultBranch = gh.defaultBranch(args.repo);
   const first = gh.prView(args.repo, args.pr);
@@ -418,18 +445,16 @@ export async function reviewMerge(ctx: ReviewMergeContext, args: ReviewMergeArgs
   }
 
   assertReviewerPinned(ctx, gh, owner, reviewer, args.toolHead);
-  const reviewed = await runReviewer(ctx, reviewer, cli, args.repo, args.pr, head);
-  // The reviewer ran with --post and did not refuse, so from here GitHub may hold a review this run
-  // wrote, and a refusal exit (2, nothing new published) would be false. Every stop from here,
-  // reading the reviewer's output included, leaves as an AfterWriteError naming the writes (exit 4).
-  // Each write is recorded as it lands.
-  const written: string[] = [`an App review may be posted on #${args.pr}`];
+  const end = await runHub(ctx, reviewer, hub, args.repo, args.pr, head);
+  // The hub did not end in a way that rules a post out, so from here GitHub may hold a review this run
+  // wrote, and a refusal exit (2, nothing new published) would be false. Every stop from here leaves as
+  // an AfterWriteError naming the writes (exit 4). Each write is recorded as it lands.
+  const written: string[] = [end.ok || end.posted ? `the App review on #${args.pr}` : `an App review may be posted on #${args.pr}`];
   try {
-    if (reviewed.failure !== null) throw new PublishError(reviewed.failure);
-    const review = parseReviewOutput(reviewed.stdout);
-    if (review.postedUrl !== null) written[0] = `the App review on #${args.pr}`;
-    ctx.log(`review: status=${enumText(review.status)} event=${enumText(review.event)} findings=${review.severities.length}`);
-    return await afterReview(ctx, gh, owner, reviewer, cli, args, defaultBranch, head, review, adminReason, written);
+    if (!end.ok) throw new PublishError(end.failure);
+    const { line } = end;
+    ctx.log(`review: status=${line.status} event=${line.event} findings=${Object.values(line.counts).reduce((sum, count) => sum + count, 0)}`);
+    return await afterReview(ctx, gh, owner, reviewer, cli, args, defaultBranch, head, line, adminReason, written);
   } catch (error) {
     if (error instanceof PublishRefusal || error instanceof PublishError) throw new AfterWriteError(written, error.message);
     // A library error can quote its input, so only its class is carried.
@@ -439,7 +464,7 @@ export async function reviewMerge(ctx: ReviewMergeContext, args: ReviewMergeArgs
 
 // Reads everything the merge depends on afresh and rules on it, or refuses. afterReview calls it
 // before premerge and again after it, so both decisions come from the same reads and the same rule.
-function judgeMerge(ctx: ReviewMergeContext, gh: Gh, args: ReviewMergeArgs, defaultBranch: string, head: string, review: ReviewResult): { view: PrState; admin: boolean } {
+function judgeMerge(ctx: ReviewMergeContext, gh: Gh, args: ReviewMergeArgs, defaultBranch: string, head: string, review: ReviewedLine): { view: PrState; admin: boolean } {
   const view = settledView(ctx, gh, args.repo, args.pr);
   assertReviewable(view, defaultBranch);
   auditClosing(gh, args.repo, view, args.closes);
@@ -468,7 +493,7 @@ async function afterReview(
   args: ReviewMergeArgs,
   defaultBranch: string,
   head: string,
-  review: ReviewResult,
+  review: ReviewedLine,
   adminReason: string | null,
   written: string[],
 ): Promise<string> {

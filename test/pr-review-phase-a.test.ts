@@ -11,7 +11,7 @@ import { hubIdentity } from "../tools/pr-review/identity";
 import { MAX_ARTIFACT_BYTES, MAX_ARTIFACT_REASON_CHARS, readArtifactFile, validateModelRunArtifact, type ModelRunArtifact } from "../tools/pr-review/model-run";
 import { runModelPhase, writeArtifactFile, type ModelPhaseDeps } from "../tools/pr-review/phase-a";
 import { CLAUDE_CLI_VERSION, ClaudeCliRunner, EXPECTED_TOOLS, REVIEWER_MODEL } from "../tools/pr-review/runner";
-import { REPO_ROOT } from "../tools/pr-review/tool-state";
+import { HIDDEN_FILES_NOTE, REPO_ROOT } from "../tools/pr-review/tool-state";
 import { RefusalError, type PrSnapshot, type PromptPair, type RunnerResult } from "../tools/pr-review/types";
 import {
   BASE,
@@ -303,9 +303,6 @@ describe("the phase-a command", () => {
     const cwd = freshDir();
     return {
       cwd: () => cwd,
-      exit: (code) => {
-        throw new Error(`exited with ${code}`);
-      },
       stdin: { isTTY: false, read: async () => JSON.stringify(childInput()) },
       fetchImpl: github.impl,
       buildRunner: () => runner,
@@ -461,6 +458,7 @@ describe("the phase-a command", () => {
     const over = io(github, overrides());
     expect(await start(over, args?.())).toBe(2);
     expect(stdout).toEqual([JSON.stringify({ status: "refused", code })]);
+    if (code === "tool-dirty") expect(stderr[0]).toContain(HIDDEN_FILES_NOTE);
     expect([github.requests.length, runner.calls]).toEqual([0, 0]);
     expectNoToken(stderr.join("\n"));
   });
@@ -477,6 +475,20 @@ describe("the phase-a command", () => {
     if (code === "out-path") writeFileSync(out, "earlier");
     await start(io(fakeGitHub(), { stdin, ...(code === "working-directory" ? { cwd: () => REPO_ROOT } : {}) }));
     expect([stdout, reads]).toEqual([[JSON.stringify({ status: "refused", code })], 0]);
+  });
+
+  // Set to anything, it would have Bun print the token of every request.
+  test.each(["phase-a", "phase-b"])("%s refuses under BUN_CONFIG_VERBOSE_FETCH, before stdin is read", async (command) => {
+    let reads = 0;
+    const stdin = { isTTY: false, read: async () => (reads++, JSON.stringify(childInput())) };
+    const github = fakeGitHub();
+    process.env.BUN_CONFIG_VERBOSE_FETCH = "false";
+    try {
+      expect(await start(io(github, { stdin }), [command, ...PHASE_ARGS.slice(1), command === "phase-a" ? "--out" : "--artifact", out])).toBe(2);
+    } finally {
+      delete process.env.BUN_CONFIG_VERBOSE_FETCH;
+    }
+    expect([stdout.length, JSON.parse(stdout[0]!).code, reads, github.requests.length]).toEqual([1, "verbose-fetch", 0, 0]);
   });
 
   test("an --out whose directory is a link refuses", async () => {
