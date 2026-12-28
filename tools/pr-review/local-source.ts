@@ -1,7 +1,7 @@
 // A PrSource over two commits in a local repository, with no GitHub access. It exists for the
 // offline acceptance runs in tools/pr-review/acceptance/offline.ts, where the diff under review is
-// a historical one (round one of #98) or a fixture built on top of it, neither of which can be
-// opened as a pull request against master today.
+// a historical one (round one of #98) or a fixture built in a temporary clone, neither of which is a
+// pull request to read from GitHub.
 //
 // CI's result is not something a local repository knows, so the caller states it with `checks`,
 // and syntheticCheckRuns() turns that statement into check runs with the policy's required names.
