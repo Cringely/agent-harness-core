@@ -40,7 +40,13 @@ const TAG_WITHOUT_THE_WORD = /<(?![^<>]*provenance)[^<>]*>/gi;
 
 // Checked as written too, because folding can hide the form: it turns a circled number into a digit.
 function lineHasProvenanceForm(line: string): boolean {
-  const plain = canon(line).replace(MARKDOWN_MARKS, "").replace(TAG_WITHOUT_THE_WORD, "");
+  let plain = canon(line).replace(MARKDOWN_MARKS, "");
+  // Repeated until nothing changes: removing a tag that sits inside another joins the outer one's halves
+  // into a new tag, so one pass leaves it in front of the word.
+  for (let previous = ""; plain !== previous; ) {
+    previous = plain;
+    plain = plain.replace(TAG_WITHOUT_THE_WORD, "");
+  }
   return PROVENANCE_FORM_RE.test(line) || PROVENANCE_FORM_RE.test(plain);
 }
 

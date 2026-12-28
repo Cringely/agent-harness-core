@@ -337,6 +337,8 @@ const FORMS: Array<[string, string]> = [
   ["an escaped colon", `Provenance${chr(92)}: x`],
   ["an HTML tag in front", "<b>Provenance:</b> x"],
   ["an HTML tag inside the word", "Prov<!-- -->enance: x"],
+  ["a tag inside another tag in front", "<<b>b>Provenance: x"],
+  ["a tag inside another tag inside the word", "Prov<<i><b>b>enance: x"],
   ["an angle bracket that never closes a tag", "<Provenance: x>"],
   ["a line in the middle of a text", "fine\nProvenance: x\nfine"],
   ["a line after a lone carriage return", `fine${chr(13)}Provenance: x`],
