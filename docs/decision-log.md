@@ -253,3 +253,12 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Flips if: a capture shows how GitHub lists a passed check after a re-run of only the failed jobs. The attempt number could then close the accepted case.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, `requiredChecks`.
 - Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: pull request text that looks like the provenance line is marked, not refused (#146)
+
+- Choice: when a file name or the Docs verdict line holds a line that could be read as the review's provenance line, the reviewer posts the review and puts `quoted: ` in front of that line. Text the model wrote in that form still refuses the review, as the spec says.
+- Why: the author of a pull request writes its description and file names. Refusing on them would let an author stop a review with nothing posted to show it.
+- Rejected: posting such text unchanged. The deployer's reader would then find a second line in that form and refuse a review that was honest.
+- Accepted: an author can still try to get the model to quote such a line, which refuses the review. Nothing is posted, so the pull request gets no approval.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Approval enforcement.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.

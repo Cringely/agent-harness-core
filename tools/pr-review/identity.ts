@@ -199,7 +199,7 @@ function escapeRegExp(text: string): string {
 // term to whatever sits on the far side of the line break. Order matters: whitespace maps to a
 // space first, invisible marks strip second (a BOM is Cf rather than Zs, so it is removed rather
 // than turned into a space), then runs of the resulting spaces collapse to one.
-function canon(text: string): string {
+export function canon(text: string): string {
   return text
     .normalize("NFKC")
     .replace(/[\p{Zs}\t\n\v\f\r\u0085\u2028\u2029]+/gu, " ")

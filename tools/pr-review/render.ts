@@ -3,9 +3,14 @@
 // that text was shaped by whoever opened the pull request. Inside a fence GitHub renders no links,
 // images, HTML, mentions or issue references. What renders outside a fence is template text plus
 // values this file checks itself: event names, validated enums, counts, SHAs and plain identifiers.
+//
+// The body's last line is the provenance line, in one fixed form. parseProvenance() reads it back, and
+// a deployer decides from it which head and base were reviewed (#146), so no other line may read like it.
 
 import { DOCS_VERDICT_FORMS } from "./docs-verdict";
-import { CONFIDENCE_SET, LOAD_BEARING_SET, SEVERITY_SET, SHA_RE, UNSAFE_CHARS, type Finding, type ReviewEvent, type ReviewerOutput, type Verification } from "./types";
+import { canon } from "./identity";
+import { LINE_BREAK } from "./prompt";
+import { CONFIDENCE_SET, LOAD_BEARING_SET, RefusalError, SEVERITY_SET, SHA_RE, UNSAFE_CHARS, type Finding, type ReviewEvent, type ReviewerOutput, type Verification } from "./types";
 
 export const MAX_FIELD_CHARS = 1_500;
 export const MAX_RENDERED_FINDINGS = 25;
@@ -23,6 +28,41 @@ const VERIFICATION_STATES: ReadonlySet<string> = new Set(["passed", "failed", "i
 // @, #, <, [ and newline, so basis stays safe to render outside a fence unescaped.
 const BASIS_RE = /^[a-z0-9 (),']*$/;
 
+export const PROVENANCE_LINE_RE =
+  /^Provenance: head ([0-9a-f]{40}), base ([0-9a-f]{40}), reviewer ([A-Za-z0-9._\-\[\]]+), tool revision ([0-9a-f]{40})$/;
+// What a line must not look like anywhere else: the word and a colon, with only signs and spaces in
+// front. Wider than the line itself, so a near copy is caught too.
+export const PROVENANCE_FORM_RE = /^[^A-Za-z0-9\n]*provenance\s*:/im;
+const MARKDOWN_MARKS = /[*_`~\\]/g;
+// A tag holding the word stays. Cutting a long line can remove its closing bracket, and the word would
+// then show in the body after this had passed the whole line.
+const TAG_WITHOUT_THE_WORD = /<(?![^<>]*provenance)[^<>]*>/gi;
+
+// Checked as written too, because folding can hide the form: it turns a circled number into a digit.
+function lineHasProvenanceForm(line: string): boolean {
+  const plain = canon(line).replace(MARKDOWN_MARKS, "").replace(TAG_WITHOUT_THE_WORD, "");
+  return PROVENANCE_FORM_RE.test(line) || PROVENANCE_FORM_RE.test(plain);
+}
+
+// Whether any line of the text could be read as the provenance line. The text is checked a second time
+// as sanitize() leaves it, because dropping a character can join two halves into the word. Lookalike
+// letters and signs, a list number in front and HTML entities are not caught (README, "Limits").
+export function hasProvenanceForm(text: string): boolean {
+  return [text, sanitize(text, Infinity)].some((view) => view.split(LINE_BREAK).some(lineHasProvenanceForm));
+}
+
+// Reads the provenance line back from a posted body, or null when the body is not exactly one such line
+// at its end and nothing like it before. Every caller must treat null as "not reviewed".
+export function parseProvenance(body: string): { head: string; base: string; reviewer: string; toolRevision: string } | null {
+  // The body comes from an API, where a review can have none.
+  if (typeof body !== "string") return null;
+  const lines = body.split(/\r?\n/);
+  while (lines.length > 0 && /^[ \t]*$/.test(lines.at(-1)!)) lines.pop();
+  const match = PROVENANCE_LINE_RE.exec(lines.pop() ?? "");
+  if (match === null || hasProvenanceForm(lines.join("\n"))) return null;
+  return { head: match[1]!, base: match[2]!, reviewer: match[3]!, toolRevision: match[4]! };
+}
+
 export interface RenderInput {
   event: ReviewEvent;
   computedEvent: ReviewEvent;
@@ -32,6 +72,7 @@ export interface RenderInput {
   reviewerFailure: string | null;
   verification: Verification;
   headSha: string;
+  baseSha: string;
   reviewerModel: string;
   reviewerTools: readonly string[];
   toolRevision: string;
@@ -41,6 +82,8 @@ export interface RenderInput {
   // none qualified. Attacker-supplied text like every other pull-request string, so it renders
   // through fenced() below rather than outside a fence.
   docsVerdictLine: string | null;
+  // The policy's docsVerdictLine. Only a literal false leaves the section out.
+  docsVerdictEnabled: boolean;
 }
 
 export function sanitize(text: string, maxChars: number = MAX_FIELD_CHARS): string {
@@ -55,6 +98,18 @@ export function fenced(text: string): string {
   const longest = (clean.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length), 0);
   const fence = "`".repeat(Math.max(3, longest + 1));
   return `${fence}text\n${clean}\n${fence}`;
+}
+
+// For text the pull request's author wrote and code quotes: file names and the Docs verdict line. A line
+// in the provenance form gets a word in front, which takes it out of the form. Refusing instead would let
+// an author stop the review of a pull request, with nothing posted to show it, by putting the form in its
+// description or in a file name. Text the model wrote is refused instead (pipeline.ts), as the spec says.
+function fencedPullRequestText(text: string): string {
+  const marked = sanitize(text, Infinity)
+    .split(LINE_BREAK)
+    .map((part) => (lineHasProvenanceForm(part) ? `quoted: ${part}` : part))
+    .join("");
+  return fenced(marked);
 }
 
 // Severity and confidence are validated once, for every finding, in renderReviewBody before any
@@ -88,6 +143,9 @@ function findingsSection(heading: string, findings: readonly Finding[], changed:
 export function renderReviewBody(input: RenderInput): string {
   if (typeof input.headSha !== "string" || !SHA_RE.test(input.headSha)) {
     throw new Error("headSha must be a 40-character lowercase hex SHA");
+  }
+  if (typeof input.baseSha !== "string" || !SHA_RE.test(input.baseSha)) {
+    throw new Error("baseSha must be a 40-character lowercase hex SHA");
   }
   if (typeof input.toolRevision !== "string" || !SHA_RE.test(input.toolRevision)) {
     throw new Error("toolRevision must be a 40-character lowercase hex SHA");
@@ -137,7 +195,7 @@ export function renderReviewBody(input: RenderInput): string {
   }
 
   const verification = [`#### Verification: ${input.verification.state}`];
-  if (input.verification.reasons.length > 0) verification.push("", fenced(input.verification.reasons.join("\n")));
+  if (input.verification.reasons.length > 0) verification.push("", fencedPullRequestText(input.verification.reasons.join("\n")));
 
   // #217: code-authored, never the model. The matched line is quoted verbatim so a later body
   // edit cannot change what this review evaluated (body edits do not dismiss an approval); a
@@ -145,9 +203,10 @@ export function renderReviewBody(input: RenderInput): string {
   const docsVerdict =
     input.docsVerdictLine === null
       ? ["#### Docs verdict", "", "No Docs verdict line found. Expected one of:", "", fenced(DOCS_VERDICT_FORMS.join("\n"))].join("\n")
-      : ["#### Docs verdict", "", fenced(input.docsVerdictLine)].join("\n");
+      : ["#### Docs verdict", "", fencedPullRequestText(input.docsVerdictLine)].join("\n");
 
-  const required: string[] = [header.join("\n"), verification.join("\n"), docsVerdict];
+  const required: string[] = [header.join("\n"), verification.join("\n")];
+  if (input.docsVerdictEnabled !== false) required.push(docsVerdict);
   const optional: Array<{ name: string; text: string }> = [];
 
   if (input.output === null) {
@@ -174,7 +233,8 @@ export function renderReviewBody(input: RenderInput): string {
   const footer = [
     "---",
     `The event is computed by code from finding severities and CI results on the head commit. The reviewing model ran with tools [${input.reviewerTools.join(", ")}] and cannot post, approve, or read anything outside its prompt.`,
-    `Head \`${input.headSha}\`, reviewer \`${input.reviewerModel}\`, tool revision \`${input.toolRevision}\`${input.toolDirty ? " with uncommitted changes" : ""}.`,
+    ...(input.toolDirty ? ["The reviewer ran from the tool revision below with uncommitted changes."] : []),
+    `Provenance: head ${input.headSha}, base ${input.baseSha}, reviewer ${input.reviewerModel}, tool revision ${input.toolRevision}`,
   ].join("\n");
 
   const assemble = () => [...required, ...optional.map((section) => section.text), footer].join("\n\n");
@@ -184,5 +244,9 @@ export function renderReviewBody(input: RenderInput): string {
     body = assemble();
   }
   if (body.length > MAX_BODY_CHARS) throw new Error("the review body exceeds its length cap with every optional section omitted");
+  // The last check on every string above, the model's included. A body the deployer cannot read is not posted.
+  if (parseProvenance(body) === null) {
+    throw new RefusalError("the review body carries a second line in the provenance form; nothing was posted");
+  }
   return body;
 }

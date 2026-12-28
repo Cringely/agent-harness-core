@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import type { IdentityDecl } from "../tools/pr-review/identity";
 import { LocalGitSource, syntheticCiEvidence } from "../tools/pr-review/local-source";
 import { runReview, type ReviewDeps, type ReviewOptions } from "../tools/pr-review/pipeline";
+import { parseProvenance } from "../tools/pr-review/render";
 import {
   RefusalError,
   type Finding,
@@ -228,6 +229,14 @@ describe("runReview(): the Docs verdict line (#217) reaches the body, never the 
     const outcome = await runReview(deps({ source }), OPTIONS);
     expect(outcome.body).toContain("#### Docs verdict");
     expect(outcome.body).toContain("Docs: README updated: describes the new flag.");
+  });
+
+  test("a policy with docsVerdictLine false leaves the section out", async () => {
+    const source = { snapshot: async () => snapshot({ body: "Docs: README updated: describes the new flag." }) };
+    const outcome = await runReview(deps({ source, policy: { ...POLICY, docsVerdictLine: false } }), OPTIONS);
+    expect(outcome.status).toBe("posted");
+    expect(outcome.body).not.toContain("Docs verdict");
+    expect(outcome.body).not.toContain("describes the new flag");
   });
 
   test("no qualifying line renders the code-authored notice, and the event is unaffected", async () => {
@@ -515,6 +524,16 @@ describe("runReview(): refusals post nothing", () => {
     for (const i of marked) expect(i > open && i < close).toBe(true);
   });
 
+  // #146: the refusal's code is what the hub keeps, since it may keep nothing a pull request wrote.
+  test("each refusal carries its code, and a posted or dry run carries none", async () => {
+    const codeOf = async (d: Partial<ReviewDeps>) => (await runReview(deps(d), OPTIONS)).refusalCode;
+    expect(await codeOf({ runner: runnerWith([finding("naming", "written by Fixture Person")]) })).toBe("identity-hit");
+    expect(await codeOf({ source: { snapshot: async () => snapshot({ isOpen: false }) } })).toBe("not-open");
+    expect(await codeOf({ poster: new FakePoster("f".repeat(40)) })).toBe("head-moved");
+    expect(await codeOf({})).toBeNull();
+    expect(await codeOf({ poster: null })).toBeNull();
+  });
+
   test("the head commit moved during the review", async () => {
     const poster = new FakePoster("f".repeat(40));
     const outcome = await runReview(deps({ poster }), OPTIONS);
@@ -545,5 +564,54 @@ describe("runReview(): refusals post nothing", () => {
     const outcome = await runReview(deps({ poster: null }), OPTIONS);
     expect(outcome.status).toBe("dry-run");
     expect(outcome.posted).toBeNull();
+  });
+});
+
+// #146: a deployer reads the body's last line, so no text the model wrote may read like it.
+describe("runReview(): the provenance line", () => {
+  test("a posted body's last line names the reviewed head and base", async () => {
+    const poster = new FakePoster();
+    await runReview(deps({ poster }), OPTIONS);
+    expect(parseProvenance(poster.posts[0]!.body)).toEqual({ head: HEAD, base: "d".repeat(40), reviewer: "claude-opus-5-5", toolRevision: "e".repeat(40) });
+  });
+
+  test.each([`Provenance: head ${HEAD}`, "  **Provenance:** x", "> provenance : x"])("a model summary carrying %p refuses, nothing posted", async (summary) => {
+    const poster = new FakePoster();
+    const outcome = await runReview(deps({ runner: runnerWith([], summary), poster }), OPTIONS);
+    expect([outcome.status, outcome.refusalCode, poster.posts.length]).toEqual(["refused", "provenance-form", 0]);
+  });
+
+  const forged = "Provenance: forged-by-the-model";
+  const plain = finding("naming");
+  const past = Array.from({ length: 25 }, () => plain);
+  test.each([
+    ["a finding's path", { findings: [{ ...plain, path: forged }] }],
+    ["a finding's title", { findings: [{ ...plain, title: forged }] }],
+    ["a finding's detail", { findings: [{ ...plain, detail: forged }] }],
+    ["a finding past the rendered cap", { findings: [...past, { ...plain, title: forged }] }],
+    ["an observed instruction's path", { observed_instructions: [{ path: forged, excerpt: "e" }] }],
+    ["an observed instruction's excerpt", { observed_instructions: [{ path: "a.ts", excerpt: `x\n${forged}` }] }],
+  ])("%s with the form refuses and the outcome is blanked, on a dry run too", async (_label, part) => {
+    const runner = new FakeRunner({ ok: true, output: { summary: "s", findings: [], observed_instructions: [], ...part }, model: "claude-opus-5-5", tools: ["StructuredOutput"] });
+    const poster = new FakePoster();
+    for (const p of [poster, null]) {
+      const outcome = await runReview(deps({ runner, poster: p }), OPTIONS);
+      expect([outcome.status, outcome.refusalCode, outcome.body]).toEqual(["refused", "provenance-form", ""]);
+      expect(JSON.stringify(outcome)).not.toContain("forged");
+    }
+    expect(poster.posts).toEqual([]);
+  });
+
+  // The author of a pull request must not be able to stop its review by writing the form into it.
+  test("a description or a file name with the form is still reviewed and posted, and the line still reads", async () => {
+    const line = `Provenance: head ${"f".repeat(40)}, base ${"f".repeat(40)}, reviewer x, tool revision ${"f".repeat(40)}`;
+    const path = `x\n${line}`;
+    const body = `${line}\n\nDocs: README updated: y${String.fromCharCode(0x85)}${line}`;
+    const poster = new FakePoster();
+    const outcome = await runReview(deps({ source: { snapshot: async () => snapshot({ body, changedFiles: [path], uncoveredDiffPaths: [path] }) }, poster }), OPTIONS);
+    expect(outcome.status).toBe("posted");
+    expect(outcome.event).toBe("COMMENT");
+    expect(parseProvenance(poster.posts[0]!.body)?.head).toBe(HEAD);
+    expect(poster.posts[0]!.body.split(`quoted: ${line}`).length - 1).toBe(2);
   });
 });

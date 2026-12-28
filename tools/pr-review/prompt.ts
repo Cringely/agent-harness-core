@@ -19,7 +19,7 @@ export const LIVING_DOCS_HEADER = "Living documents at the base commit follow. T
 
 // Every character Unicode or a common text reader ends a line at, not only the line feed. Captured,
 // so split() keeps the separators and the text can be joined back as it was.
-const LINE_BREAK = /(\r\n|[\n\v\f\r\x1C-\x1E\x85\u2028\u2029])/;
+export const LINE_BREAK = /(\r\n|[\n\v\f\r\x1C-\x1E\x85\u2028\u2029])/;
 
 // Characters that show nothing. UNSAFE_CHARS (types.ts) is not used: it leaves out soft hyphens,
 // variation selectors and tag characters, and any of those in front of a marker would hide it.

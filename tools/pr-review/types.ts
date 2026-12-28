@@ -263,6 +263,17 @@ export interface HubConfig {
 export const DETERMINISTIC_REFUSAL_CODES = ["identity-hit", "public-scan-hit", "provenance-form"] as const;
 export type DeterministicRefusalCode = (typeof DETERMINISTIC_REFUSAL_CODES)[number];
 
+// #146: why a review was refused, as a fixed code, so the hub can report and store the reason without
+// any text a pull request or a model wrote.
+export type RefusalCode =
+  | DeterministicRefusalCode
+  | "public-scan-unavailable"
+  | "not-open"
+  | "head-moved"
+  | "base-changed"
+  | "already-reviewed"
+  | "artifact-mismatch";
+
 // Size caps. Each bounds what an attacker-sized pull request can make one review cost.
 // MAX_DIFF_BYTES: larger diffs get COMMENT without a model run. Round one of #98, the largest
 // acceptance case, is 41,893 bytes.
