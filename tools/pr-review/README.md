@@ -139,7 +139,7 @@ The message behind a refusal or an error goes to stderr. It can hold text GitHub
 - `counts`, the number of findings at each severity, all zero when the run stopped that early.
 - `reviewId`, the posted review or `null`, and `headSha`.
 
-A usage error or anything unexpected, such as a failed GitHub read, prints no line and exits 1. The post is sent once and never tried again. When its answer is lost, that is such an exit 1 with a review that may exist, and the next run finds it and refuses with `already-reviewed`. The message behind a refusal or an error goes to stderr, under the same rules as for `phase-a`.
+A usage error or anything unexpected, such as a failed GitHub read, prints no line and exits 1. The post is sent once and never tried again. When its answer is lost, that is such an exit 1 with a review that may exist, and the next run finds it and refuses with `already-reviewed`. A `botUserId` that is not the account GitHub posted the review under is such an exit 1 too, and there the next run would post a second review (see "One review per head"). The message behind a refusal or an error goes to stderr, under the same rules as for `phase-a`.
 
 **Refusals.** `working-directory`, `child-input`, `identity`, `tool-dirty`, `project-standards`, `issue-forbidden`, `wrong-repo` and `refused` mean what they do for `phase-a`. The rest, roughly in the order they are checked:
 
@@ -163,7 +163,7 @@ A usage error or anything unexpected, such as a failed GitHub read, prints no li
 - A `COMMENT` counts, the one after a failed model run and the ones of a `comment-only` repository included. So a head reviewed while CI was still running, or before the entry was switched to `post`, gets no `APPROVE` until a new commit is pushed.
 - A dismissed review counts. Otherwise anyone who can dismiss one could have the same commit reviewed over and over until a run approved it.
 
-The App is recognized by the `botUserId` its hub config entry names, so a wrong number there finds nothing and lets a second review through. Every page of the pull request's reviews is read, and a listing that fails or runs past 900 stops the run with exit 1. Two runs that ask at the same moment can still both post.
+The App is recognized by the `botUserId` its hub config entry names, so a wrong number there finds nothing. The first post then ends in exit 1 with a message that the review was posted and the id is wrong, because GitHub's answer names the account it posted under. Correct the id before the next run, which would otherwise post a second review. Every page of the pull request's reviews is read, and a listing that fails or runs past 900 stops the run with exit 1. Two runs that ask at the same moment can still both post.
 
 **Which check results count.** Any workflow in a repository can report a check under any name, so a green check with the right name proves nothing by itself. A `github-actions` check counts only as a job of a workflow run that is this pull request's own CI:
 
@@ -209,7 +209,7 @@ Under `--json`, some refusals carry a fixed `refusalCode` beside their message. 
 
 The scan also refuses listed commit ids that must not be named in public, from the `staleIds` key beside `terms` in the same file: a list of lowercase hex strings, 7 to 40 characters each. `review` refuses a file without the key, or with its name misspelled, because the ids would otherwise go unchecked with nothing said. Write `"staleIds": []` to check for none. An id is found by its first 7 characters, so a full id in the list also catches every short form of it down to 7. `premerge` ignores the key and accepts a file without it.
 
-One failure is neither a refusal nor a clean run. If GitHub accepted the post but its response failed the tool's validation, the run exits 1 after printing the review's id and URL, or `unknown` for whichever the response lacked, with a note that a review may already exist. Check the pull request before running again. A second run on that head finds the review and refuses.
+One failure is neither a refusal nor a clean run. If GitHub accepted the post but its response failed the tool's validation, the run exits 1 after printing the review's id and URL, or `unknown` for whichever the response lacked, with a note that a review may already exist. When the response names another author than the configured `botUserId`, the run exits 1 with a message that the review was posted and the id is wrong. Check the pull request before running again. A second run on that head finds the review and refuses, unless the `botUserId` is still wrong.
 
 A run also exits 1 with nothing posted when it cannot read the CI evidence whole. That is the head commit's workflow runs, the jobs of the runs that are this pull request's own CI, the check runs, every pull request that ever used the head branch, and this pull request's events. An error on any of them stops the run. So does a record with a missing or mistyped field, or a listing that changes or repeats an entry while it is read. A listing may take at most ten pages of 100. The workflow run, job and check run listings report their own length and may use all ten. The pull request and event listings do not, so only an empty page shows their end, and they stop the run above 900 entries.
 

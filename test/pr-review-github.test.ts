@@ -91,6 +91,8 @@ interface FakeOptions {
   diffStatus?: number;
   compareDiffText?: string;
   postStatus?: number;
+  // The user id the answer to a post names as its author.
+  postedBy?: number;
   checkRunPages?: CheckRunEntry[][];
   checkRunTotalCount?: number;
   listings?: Partial<Listings>;
@@ -196,6 +198,7 @@ function fakeGitHub(options: FakeOptions = {}) {
       const stateByEvent: Record<string, string> = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" };
       return json({
         id: 99,
+        user: { id: options.postedBy ?? 1001, type: "Bot" },
         html_url: "https://github.com/owner/name/pull/7#pullrequestreview-99",
         commit_id: requestBody.commit_id,
         state: stateByEvent[String(requestBody.event)],
@@ -626,7 +629,7 @@ describe("GitHubClient as a poster", () => {
     const github = client(fake, minter);
     await github.snapshot();
     await github.currentHeadSha();
-    await github.postReview({ commitId: HEAD, event: "APPROVE", body: "b" });
+    await github.postReview({ botUserId: 1001, commitId: HEAD, event: "APPROVE", body: "b" });
     expect(minter.mints).toBe(1);
     expect(fake.calls.every((c) => c.headers.get("Authorization") === "Bearer ghs_fixture")).toBe(true);
     expect(fake.calls.every((c) => c.headers.get("X-GitHub-Api-Version") === "2022-11-28")).toBe(true);
@@ -643,14 +646,14 @@ describe("GitHubClient as a poster", () => {
 
   test("posts exactly commit_id, event and body", async () => {
     const fake = fakeGitHub();
-    const posted = await client(fake).postReview({ commitId: HEAD, event: "REQUEST_CHANGES", body: "the body" });
+    const posted = await client(fake).postReview({ botUserId: 1001, commitId: HEAD, event: "REQUEST_CHANGES", body: "the body" });
     expect(posted).toEqual({ id: 99, htmlUrl: "https://github.com/owner/name/pull/7#pullrequestreview-99" });
     const post = fake.calls.find((c) => c.method === "POST")!;
     expect(JSON.parse(post.body!)).toEqual({ commit_id: HEAD, event: "REQUEST_CHANGES", body: "the body" });
   });
 
   test("a rejected post names the status and GitHub's message, never the token", async () => {
-    const error = (await client(fakeGitHub({ postStatus: 422 })).postReview({ commitId: HEAD, event: "APPROVE", body: "b" }).catch((e: Error) => e)) as Error;
+    const error = (await client(fakeGitHub({ postStatus: 422 })).postReview({ botUserId: 1001, commitId: HEAD, event: "APPROVE", body: "b" }).catch((e: Error) => e)) as Error;
     expect(error.message).toContain("422");
     expect(error.message).toContain("Can not approve your own pull request");
     expect(error.message).not.toContain("ghs_fixture");
@@ -742,7 +745,7 @@ describe("GitHubClient as a poster", () => {
       }
       return fake.impl(input, init);
     }) as unknown as typeof fetch;
-    await expect(client({ impl, calls: fake.calls }).postReview({ commitId: HEAD, event: "APPROVE", body: "b" })).rejects.toThrow(/html_url/);
+    await expect(client({ impl, calls: fake.calls }).postReview({ botUserId: 1001, commitId: HEAD, event: "APPROVE", body: "b" })).rejects.toThrow(/html_url/);
   });
 
   // R11-4: the test above omits only html_url, so deleting the integer-id check alone left every
@@ -752,11 +755,11 @@ describe("GitHubClient as a poster", () => {
     const impl = (async (input: string | URL | Request, init: RequestInit = {}) => {
       const url = new URL(String(input));
       if (url.pathname === "/repos/owner/name/pulls/7/reviews" && (init.method ?? "GET") === "POST") {
-        return json({ id: "99", html_url: "https://github.com/owner/name/pull/7#pullrequestreview-99", commit_id: HEAD, state: "APPROVED" });
+        return json({ id: "99", user: { id: 1001 }, html_url: "https://github.com/owner/name/pull/7#pullrequestreview-99", commit_id: HEAD, state: "APPROVED" });
       }
       return fake.impl(input, init);
     }) as unknown as typeof fetch;
-    await expect(client({ impl, calls: fake.calls }).postReview({ commitId: HEAD, event: "APPROVE", body: "b" })).rejects.toThrow(/integer id/);
+    await expect(client({ impl, calls: fake.calls }).postReview({ botUserId: 1001, commitId: HEAD, event: "APPROVE", body: "b" })).rejects.toThrow(/integer id/);
   });
 
   // R11-3: GitHub already accepted the POST by the time any validation check can run, so a
@@ -767,12 +770,12 @@ describe("GitHubClient as a poster", () => {
     const impl = (async (input: string | URL | Request, init: RequestInit = {}) => {
       const url = new URL(String(input));
       if (url.pathname === "/repos/owner/name/pulls/7/reviews" && (init.method ?? "GET") === "POST") {
-        return json({ id: 12345, html_url: "https://github.com/owner/name/pull/7#pullrequestreview-12345", commit_id: HEAD, state: "PENDING" });
+        return json({ id: 12345, user: { id: 1001 }, html_url: "https://github.com/owner/name/pull/7#pullrequestreview-12345", commit_id: HEAD, state: "PENDING" });
       }
       return fake.impl(input, init);
     }) as unknown as typeof fetch;
     const error = (await client({ impl, calls: fake.calls })
-      .postReview({ commitId: HEAD, event: "APPROVE", body: "b" })
+      .postReview({ botUserId: 1001, commitId: HEAD, event: "APPROVE", body: "b" })
       .catch((e: Error) => e)) as Error;
     expect(error.message).toContain("12345");
     expect(error.message).toContain("pullrequestreview-12345");
@@ -784,11 +787,11 @@ describe("GitHubClient as a poster", () => {
     const impl = (async (input: string | URL | Request, init: RequestInit = {}) => {
       const url = new URL(String(input));
       if (url.pathname === "/repos/owner/name/pulls/7/reviews" && (init.method ?? "GET") === "POST") {
-        return json({ id: 99, html_url: "https://github.com/owner/name/pull/7#pullrequestreview-99", commit_id: HEAD, state: "PENDING" });
+        return json({ id: 99, user: { id: 1001 }, html_url: "https://github.com/owner/name/pull/7#pullrequestreview-99", commit_id: HEAD, state: "PENDING" });
       }
       return fake.impl(input, init);
     }) as unknown as typeof fetch;
-    await expect(client({ impl, calls: fake.calls }).postReview({ commitId: HEAD, event: "APPROVE", body: "b" })).rejects.toThrow(/state/);
+    await expect(client({ impl, calls: fake.calls }).postReview({ botUserId: 1001, commitId: HEAD, event: "APPROVE", body: "b" })).rejects.toThrow(/state/);
   });
 
   test("refuses a posted-review response naming a different commit than the one posted", async () => {
@@ -796,12 +799,33 @@ describe("GitHubClient as a poster", () => {
     const impl = (async (input: string | URL | Request, init: RequestInit = {}) => {
       const url = new URL(String(input));
       if (url.pathname === "/repos/owner/name/pulls/7/reviews" && (init.method ?? "GET") === "POST") {
-        return json({ id: 99, html_url: "https://github.com/owner/name/pull/7#pullrequestreview-99", commit_id: "9".repeat(40), state: "APPROVED" });
+        return json({ id: 99, user: { id: 1001 }, html_url: "https://github.com/owner/name/pull/7#pullrequestreview-99", commit_id: "9".repeat(40), state: "APPROVED" });
       }
       return fake.impl(input, init);
     }) as unknown as typeof fetch;
-    await expect(client({ impl, calls: fake.calls }).postReview({ commitId: HEAD, event: "APPROVE", body: "b" })).rejects.toThrow(/commit/);
+    await expect(client({ impl, calls: fake.calls }).postReview({ botUserId: 1001, commitId: HEAD, event: "APPROVE", body: "b" })).rejects.toThrow(/commit/);
   });
+
+  // The review is there by then, so neither message may read as if nothing had been posted.
+  test("a post that GitHub credits to another account says the review was posted and the configured id is wrong", async () => {
+    const posted = client(fakeGitHub({ postedBy: 1002 })).postReview({ botUserId: 1001, commitId: HEAD, event: "APPROVE", body: "b" });
+    const error = (await posted.catch((e: Error) => e)) as Error;
+    expect(error).not.toBeInstanceOf(RefusalError);
+    expect(error.message).toBe(
+      "the review was posted, but by another account than the configured botUserId, so the bot user id in the hub config is wrong. Correct it and look at the pull request before running again",
+    );
+  });
+
+  test.each([["no user", {}], ["a null user", { user: null }], ["a user with no id", { user: { login: "reviewer[bot]" } }]])(
+    "a posted-review response with %s is an error that says a review may already exist",
+    async (_name, author) => {
+      const fake = fakeGitHub();
+      const impl = (async (input: string | URL | Request, init: RequestInit = {}) =>
+        init.method === "POST" ? json({ id: 99, html_url: "https://example.test/review", commit_id: HEAD, state: "APPROVED", ...author }) : fake.impl(input, init)) as unknown as typeof fetch;
+      const posted = client({ impl, calls: fake.calls }).postReview({ botUserId: 1001, commitId: HEAD, event: "APPROVE", body: "b" });
+      await expect(posted).rejects.toThrow(/no author id.*may already exist/);
+    },
+  );
 
   test.each([
     ["owner/name/extra", 7],

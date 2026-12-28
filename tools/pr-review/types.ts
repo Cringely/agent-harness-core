@@ -174,7 +174,8 @@ export interface ReviewPoster {
   // Whether the App, by its bot user id, already has a review on that commit, whatever its event and
   // whether or not it was dismissed since. Throws when the reviews cannot all be read.
   appReviewExistsOnHead(botUserId: number, headSha: string): Promise<boolean>;
-  postReview(input: { commitId: string; event: ReviewEvent; body: string }): Promise<PostedReview>;
+  // Throws when the review was posted under another account than botUserId.
+  postReview(input: { commitId: string; event: ReviewEvent; body: string; botUserId: number }): Promise<PostedReview>;
 }
 
 export interface PromptPair {

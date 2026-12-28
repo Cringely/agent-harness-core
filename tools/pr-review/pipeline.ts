@@ -312,6 +312,6 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   // can review can make it long. Nothing but the post follows this one.
   const movedDuringListing = await headMoved();
   if (movedDuringListing !== null) return movedDuringListing;
-  const posted = await poster.postReview({ commitId: snapshot.headSha, event, body });
+  const posted = await poster.postReview({ commitId: snapshot.headSha, event, body, botUserId: deps.botUserId });
   return outcome("posted", null, posted, body, findings, reviewerDiagnostic);
 }

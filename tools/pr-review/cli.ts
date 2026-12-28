@@ -43,7 +43,7 @@
 // is free to be somewhere else, such as the operator's temp directory.
 //
 // Exit codes: 0 reviewed or snapshotted, 2 refused (nothing posted), 1 usage or runtime error,
-// including any HTTP failure from GitHub.
+// including any HTTP failure from GitHub. A posting run that exits 1 may have posted.
 
 import type { KeyObject } from "node:crypto";
 import { readdirSync, realpathSync } from "node:fs";

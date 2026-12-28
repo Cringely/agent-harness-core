@@ -81,7 +81,7 @@ const runnerWith = (findings: Finding[], summary = "s") =>
   new FakeRunner({ ok: true, output: { summary, findings, observed_instructions: [] }, model: "claude-opus-5-5", tools: ["StructuredOutput"] });
 
 class FakePoster implements ReviewPoster {
-  posts: Array<{ commitId: string; event: ReviewEvent; body: string }> = [];
+  posts: Array<{ commitId: string; event: ReviewEvent; body: string; botUserId: number }> = [];
   // What appReviewExistsOnHead was asked, and what it answers.
   asked: Array<[number, string]> = [];
   constructor(
@@ -95,7 +95,7 @@ class FakePoster implements ReviewPoster {
     this.asked.push([botUserId, headSha]);
     return this.reviewed as boolean;
   }
-  async postReview(input: { commitId: string; event: ReviewEvent; body: string }) {
+  async postReview(input: { commitId: string; event: ReviewEvent; body: string; botUserId: number }) {
     this.posts.push(input);
     return { id: 1, htmlUrl: "https://example.test/review/1" };
   }
@@ -124,7 +124,7 @@ describe("runReview(): the posted event follows severities and CI, never prose",
     const poster = new FakePoster();
     const outcome = await runReview(deps({ runner: runnerWith([finding("fails-open")]), poster }), OPTIONS);
     expect(outcome.status).toBe("posted");
-    expect(poster.posts).toEqual([{ commitId: HEAD, event: "REQUEST_CHANGES", body: outcome.body }]);
+    expect(poster.posts).toEqual([{ commitId: HEAD, event: "REQUEST_CHANGES", body: outcome.body, botUserId: 1001 }]);
   });
 
   test("only below-floor findings with CI passed posts APPROVE", async () => {
@@ -469,7 +469,7 @@ describe("runReview(): #155 expect-head, checked before the model runs", () => {
     const poster = new FakePoster();
     const outcome = await runReview(deps({ poster }), { commentOnly: false, expectHead: HEAD });
     expect(outcome.status).toBe("posted");
-    expect(poster.posts).toEqual([{ commitId: HEAD, event: "APPROVE", body: outcome.body }]);
+    expect(poster.posts).toEqual([{ commitId: HEAD, event: "APPROVE", body: outcome.body, botUserId: 1001 }]);
   });
 
   // Omitting expectHead (undefined) and passing expectHead: null are both "no expectation": every

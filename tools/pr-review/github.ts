@@ -534,8 +534,8 @@ export class GitHubClient implements PrSource, ReviewPoster {
 
   // Sent once and never again, whatever comes back. GitHub may have kept a review whose answer was lost,
   // and the next run finds it through appReviewExistsOnHead().
-  async postReview(input: { commitId: string; event: ReviewEvent; body: string }): Promise<PostedReview> {
-    const data = await this.json<{ id?: unknown; html_url?: unknown; commit_id?: unknown; state?: unknown }>(
+  async postReview(input: { commitId: string; event: ReviewEvent; body: string; botUserId: number }): Promise<PostedReview> {
+    const data = await this.json<{ id?: unknown; html_url?: unknown; commit_id?: unknown; state?: unknown; user?: { id?: unknown } | null }>(
       "POST",
       `/repos/${this.options.repo}/pulls/${this.options.pr}/reviews`,
       { commit_id: input.commitId, event: input.event, body: input.body },
@@ -547,6 +547,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
     if (!Number.isInteger(data.id)) problems.push("carried no integer id");
     if (typeof data.html_url !== "string") problems.push("carried no html_url");
     if (data.commit_id !== input.commitId) problems.push("names a different commit than the one posted");
+    if (!Number.isInteger(data.user?.id)) problems.push("carried no author id");
     if (data.state !== EXPECTED_REVIEW_STATE[input.event]) problems.push("names a different state than the event that was posted");
     if (problems.length > 0) {
       // R11-3: GitHub already accepted this POST (a 2xx) by the time any check above can run, so a
@@ -561,6 +562,14 @@ export class GitHubClient implements PrSource, ReviewPoster {
       throw new Error(
         `GitHub accepted this review post, but its response is invalid (${problems.join("; ")}). ` +
           `A review may already exist on this pull request (id=${id}, url=${url}); check it before running this again.`,
+      );
+    }
+    // #146: with a wrong id, appReviewExistsOnHead() never finds the App's own review, and every run would
+    // post another. The answer to the first post is the first place that shows. An error and not a refusal,
+    // because the review is there.
+    if (data.user?.id !== input.botUserId) {
+      throw new Error(
+        "the review was posted, but by another account than the configured botUserId, so the bot user id in the hub config is wrong. Correct it and look at the pull request before running again",
       );
     }
     return { id: data.id as number, htmlUrl: data.html_url as string };
