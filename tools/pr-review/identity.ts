@@ -22,6 +22,7 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { homedir, hostname, userInfo } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { hasRepeatedKey } from "./hub-config";
 
 export interface IdentityDecl {
   names: string[];
@@ -60,14 +61,6 @@ function hasExtraKey(record: Record<string, unknown>): boolean {
   return Object.keys(record).some((key) => key !== "names" && key !== "emails");
 }
 
-// JSON.parse keeps only the last value of a repeated key, so a duplicate is invisible once
-// parsed; this checks the raw text instead, before parsing throws that information away (I5).
-function hasDuplicateKey(raw: string): boolean {
-  const namesKeyRe = /"names"\s*:/g;
-  const emailsKeyRe = /"emails"\s*:/g;
-  return (raw.match(namesKeyRe) ?? []).length > 1 || (raw.match(emailsKeyRe) ?? []).length > 1;
-}
-
 // CLAUDE_CONFIG_DIR mirrors the child claude CLI's own lookup rather than adding a new seam of its
 // own: the reviewer's claude child resolves .claude.json the same way, so this has to agree with
 // that resolution. An explicit home (test-only; cli.ts never passes it) wins over everything else.
@@ -95,8 +88,12 @@ export function accountStateDir(
 // reads after the caller's own noun ("the identity file is not a JSON object").
 export function parseIdentityJson(raw: string): { ok: true; names: string[]; emails: string[] } | { ok: false; reason: string } {
   let parsed: unknown;
+  // JSON.parse keeps only the last value of a repeated key, so half a declaration could go unseen (I5).
+  let repeatsKey: boolean;
   try {
     parsed = JSON.parse(raw);
+    // In here because it walks the parsed value, and nesting deep enough overflows the stack.
+    repeatsKey = hasRepeatedKey(raw, parsed);
   } catch {
     return { ok: false, reason: "could not be read as JSON" };
   }
@@ -107,7 +104,7 @@ export function parseIdentityJson(raw: string): { ok: true; names: string[]; ema
   if (hasExtraKey(record)) {
     return { ok: false, reason: "has a key other than names and emails" };
   }
-  if (hasDuplicateKey(raw)) {
+  if (repeatsKey) {
     return { ok: false, reason: "repeats the names or emails key" };
   }
   // An absent names key refuses (issue #91, operator ruling 2026-11-11); an explicit empty list

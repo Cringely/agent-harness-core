@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UsageError, main, parseCliArgs } from "../tools/pr-review/cli";
+import { hubIdentity } from "../tools/pr-review/identity";
 import { MAX_ARTIFACT_BYTES, MAX_ARTIFACT_REASON_CHARS, readArtifactFile, validateModelRunArtifact, type ModelRunArtifact } from "../tools/pr-review/model-run";
 import { runModelPhase, writeArtifactFile, type ModelPhaseDeps } from "../tools/pr-review/phase-a";
 import { CLAUDE_CLI_VERSION, ClaudeCliRunner, EXPECTED_TOOLS, REVIEWER_MODEL } from "../tools/pr-review/runner";
@@ -342,6 +343,24 @@ describe("the phase-a command", () => {
     runner.result = { ok: true, output: { summary: "from account@example.test" }, model: REVIEWER_MODEL, tools: [...EXPECTED_TOOLS] };
     expect(await start(io(fakeGitHub()))).toBe(0);
     expect(readArtifactFile(out).result.ok).toBe(false);
+  });
+
+  test.each([
+    ["a declared name", "Fixture Person"],
+    ["a declared email", "fixture@example.test"],
+    ["the workstation username", "fixtureuser"],
+    ["the machine hostname", "fixturehost"],
+    ["the account email", "account@example.test"],
+  ])("%s in the model's output is withheld from the file", async (_name, term) => {
+    // The real identity, with only this machine's own facts chosen.
+    const home = freshDir();
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "account@example.test" } }));
+    const identity = (declared: { names: string[]; emails: string[] }) => hubIdentity(declared, { home, username: "fixtureuser", host: "fixturehost" });
+    const stdin = { isTTY: false, read: async () => JSON.stringify(childInput({ identity: { names: ["Fixture Person"], emails: ["fixture@example.test"] } })) };
+    runner.result = { ok: true, output: { ...CLEAN_OUTPUT, summary: `written by ${term} here` }, model: REVIEWER_MODEL, tools: [...EXPECTED_TOOLS] };
+    expect(await start(io(fakeGitHub(), { stdin, hubIdentity: identity }))).toBe(0);
+    expect(reasonOf(readArtifactFile(out))).toBe("the model output carried an identifying string, so it was withheld");
+    expect([readFileSync(out, "utf8"), ...stdout, ...stderr].join("\n")).not.toContain(term);
   });
 
   // The policy comes from the input, so the operator's lower cap binds here.

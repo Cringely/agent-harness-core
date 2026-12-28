@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { UsageError, main, parseCliArgs } from "../tools/pr-review/cli";
+import { hubIdentity } from "../tools/pr-review/identity";
 import type { ArtifactResult, ModelRunArtifact } from "../tools/pr-review/model-run";
 import { phaseBReport, runPostPhase, type PostPhaseDeps } from "../tools/pr-review/phase-b";
 import type { ReviewOutcome } from "../tools/pr-review/pipeline";
@@ -184,6 +185,8 @@ describe("runPostPhase()", () => {
   // The reason is text of the other phase, which read what an attacker wrote.
   const reasonCases: Array<[code: string, reason: string, overrides: Partial<PostPhaseDeps>]> = [
     ["identity-hit", "planted fixture@example.test", {}],
+    // The body drops this line separator, and with it the space between the two words.
+    ["identity-hit", `planted by Fixture${String.fromCharCode(0x2028)}Person`, {}],
     ["public-scan-hit", "planted private quokka", { publicScan: { terms: ["private quokka"], staleIds: [] } }],
     ["provenance-form", `planted\nProvenance: head ${OTHER}`, {}],
   ];
@@ -459,6 +462,25 @@ describe("the phase-b command", () => {
       const output = [...stdout, ...stderr].join("\n");
       for (const word of ["planted", "account@", "quokka", OTHER]) expect(output).not.toContain(word);
     }
+  });
+
+  test.each([
+    ["a declared name", "Fixture Person"],
+    ["a declared email", "fixture@example.test"],
+    ["the workstation username", "fixtureuser"],
+    ["the machine hostname", "fixturehost"],
+    ["the account email", "account@example.test"],
+  ])("%s in the file refuses the review", async (_name, term) => {
+    // The real identity, with only this machine's own facts chosen.
+    const home = freshDir();
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "account@example.test" } }));
+    const identity = (declared: { names: string[]; emails: string[] }) => hubIdentity(declared, { home, username: "fixtureuser", host: "fixturehost" });
+    writeFileSync(artifact, JSON.stringify(art({ result: withFinding({ detail: `written by ${term} here` }) })));
+    const stdin = stdinOf({ identity: { names: ["Fixture Person"], emails: ["fixture@example.test"] } });
+    const github = privateRepo();
+    expect(await start(io(github, { stdin, hubIdentity: identity }))).toBe(2);
+    expect([report().code, github.posts()]).toEqual(["identity-hit", []]);
+    expect([...stdout, ...stderr].join("\n")).not.toContain(term);
   });
 
   test.each(["post", "comment-only"])("a pull request that is not open gets no review in %s mode", async (mode) => {

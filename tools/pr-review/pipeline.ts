@@ -272,6 +272,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     docsVerdictEnabled: deps.policy.docsVerdictLine,
   });
 
+  // As it came, besides in the body: the body drops a line separator, which can stand between two words of a name.
   if (reviewerFailure !== null) modelStrings.push(reviewerFailure);
   if (reviewerDiagnostic !== null) modelStrings.push(reviewerDiagnostic);
   const hits = [...new Set([...findIdentityHits(body, deps.identity), ...modelStrings.flatMap((text) => findIdentityHits(text, deps.identity))])];

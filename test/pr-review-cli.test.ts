@@ -23,7 +23,7 @@ import {
   stripControlChars,
   summarizeSnapshot,
 } from "../tools/pr-review/cli";
-import { resolvePolicy } from "../tools/pr-review/hub-config";
+import { resolveReviewer } from "../tools/pr-review/hub-config";
 import { syntheticCiEvidence } from "../tools/pr-review/local-source";
 import type { ReviewOutcome } from "../tools/pr-review/pipeline";
 import { loadHarnessStandards } from "../tools/pr-review/standards";
@@ -995,7 +995,7 @@ describe("main(): the repository policy (#146)", () => {
     expect(result.code).toBe(0);
     expect(calls.buildSource.length).toBe(1);
     expect(calls.buildSource[0]![0]).toBe("owner/example");
-    expect(calls.buildSource[0]![4]).toEqual(resolvePolicy("owner/example", listed));
+    expect(calls.buildSource[0]![4]).toEqual(resolveReviewer("owner/example", listed).policy);
     expect(calls.buildSource[0]![5]).toEqual(loadHarnessStandards());
     // Verification in the summary is computed under the entry's checks, not this repository's.
     const summary = JSON.parse(result.out);

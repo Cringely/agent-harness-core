@@ -323,7 +323,3 @@ export function resolveReviewer(
   // The file is refused unless every entry's app is one it declares.
   return { policy, botUserId: loaded.config.apps[policy.app]!.botUserId };
 }
-
-export function resolvePolicy(...args: Parameters<typeof resolveReviewer>): RepoPolicy {
-  return resolveReviewer(...args).policy;
-}
