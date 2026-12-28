@@ -355,14 +355,14 @@ else {
         "and note entries are matched verbatim, so declare each token you want caught.")
 }
 
-# Word-boundary LOOKAROUNDS, not \b and not a bare substring. Measured on the live account layer:
-# skills/owasp-llm/references/08-vector-and-embedding-weaknesses.md:117 contains "adjusting",
-# which holds the operator's declared first name as a substring. A bare containment check reads
-# that as a hit and aborts every export against a vendored third-party document nobody here may
-# edit. Same failure the WSL gate's /root boundary already fixed, one class up. And the reason
-# this comment describes the collision instead of quoting it is the rule above: a file that ships
+# Word-boundary LOOKAROUNDS, not \b and not a bare substring. A short declared entry can also
+# occur inside an ordinary word, as a made-up entry "Just" does inside "adjusting". A bare
+# containment check reads that as a hit and aborts the export, even when the word sits in a
+# vendored third-party document nobody here may edit. Same failure the WSL gate's /root boundary
+# already fixed, one class up. The example is made up because of the rule above: a file that ships
 # to the public repo must not carry the strings the gate defends, least of all in the gate's own
-# source. \b is not the substitute here either: \b asserts a
+# source. Export-Account.Tests.ps1 pins the case in "does not read a declared name out of an
+# ordinary word that contains it". \b is not the substitute here either: \b asserts a
 # transition, so its answer depends on whether the declared entry happens to start and end with a
 # word character, and an entry like "@example.com" inverts it. The lookarounds say what is meant
 # regardless of the entry -- not preceded or followed by another identifier character.
