@@ -201,6 +201,11 @@ export interface HubConfig {
   readonly repos: readonly RepoPolicy[];
 }
 
+// #146: the phase B refusals that would come out the same on every rerun of one head, so the hub
+// store records them and the model does not run on that head again.
+export const DETERMINISTIC_REFUSAL_CODES = ["identity-hit", "public-scan-hit", "provenance-form"] as const;
+export type DeterministicRefusalCode = (typeof DETERMINISTIC_REFUSAL_CODES)[number];
+
 // Size caps. Each bounds what an attacker-sized pull request can make one review cost.
 // MAX_DIFF_BYTES: larger diffs get COMMENT without a model run. Round one of #98, the largest
 // acceptance case, is 41,893 bytes.
