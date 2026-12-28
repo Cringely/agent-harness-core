@@ -14,6 +14,20 @@
 //   bun <absolute path>/tools/pr-review/cli.ts premerge --pr <n> --closes <n[,n...]|none> --terms <absolute path> [--repo owner/name] [--identity "<name> <email>"] [--expect-head <sha40>]
 // Exit codes: 0 every channel passed, 2 blocked, 1 usage or runtime error.
 //
+// #146: phase-a is the half of a review that reads the pull request and runs the model. The hub starts
+// it, with a token that can only read inside the JSON on stdin (child-input.ts), and it posts nothing:
+//   bun <absolute path>/tools/pr-review/cli.ts phase-a --repo owner/name --pr <n> --expect-head <sha40> --out <absolute path>
+// It prints {"status":"artifact"} and exits 0, or {"status":"refused","code":"<code>"} and exits 2. On
+// anything it did not expect it prints no status and exits 1.
+//
+// #146: phase-b is the other half. It reads the file phase-a wrote and posts the review, with a token that
+// can post inside the JSON on stdin, and it runs no model:
+//   bun <absolute path>/tools/pr-review/cli.ts phase-b --repo owner/name --pr <n> --expect-head <sha40> --artifact <absolute path>
+// It prints one PhaseBReport (phase-b.ts) as JSON and exits 0 when it posted, 2 when it refused. On
+// anything it did not expect it prints no report and exits 1, and then it may have posted. When it did, and
+// the configured botUserId is not the account GitHub names, it prints {"status":"error","code":"wrong-bot-user-id"}
+// and exits 1.
+//
 // #146: the reviewed repository's policy (its required checks, CI workflow path and mode) comes from
 // --config, the operator-only hub config outside every checkout (hub-config.ts). No repository has
 // one built in. A repository without an entry in a valid file refuses before the key is read, and
@@ -31,23 +45,28 @@
 // is free to be somewhere else, such as the operator's temp directory.
 //
 // Exit codes: 0 reviewed or snapshotted, 2 refused (nothing posted), 1 usage or runtime error,
-// including any HTTP failure from GitHub.
+// including any HTTP failure from GitHub. A posting run that exits 1 may have posted.
 
 import type { KeyObject } from "node:crypto";
 import { readdirSync, realpathSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AppTokenMinter, readPrivateKey } from "./app-auth";
+import { allowlistedEnv } from "./child-env";
+import { StaticTokenMinter, readChildInput, type ChildInput } from "./child-input";
 import { GitHubClient } from "./github";
-import { resolvePolicy } from "./hub-config";
-import { findIdentityHits, loadIdentity, type IdentityDecl, type IdentityLoad } from "./identity";
+import { resolveReviewer } from "./hub-config";
+import { findIdentityHits, hubIdentity, loadIdentity, type IdentityDecl, type IdentityLoad } from "./identity";
+import { readArtifactFile } from "./model-run";
+import { checkOutPath, runModelPhase, writeArtifactFile } from "./phase-a";
+import { phaseBReport, runPostPhase, thrownRefusalReport } from "./phase-b";
 import { runReview, type ReviewOutcome } from "./pipeline";
 import { PremergeReadError, evaluatePremerge, formatPremerge, ghPremergeSource, loadTerms, type PremergeSource } from "./premerge";
 import { parsePublicScan, type PublicScan } from "./public-scan";
-import { ClaudeCliRunner } from "./runner";
+import { ClaudeCliRunner, checkClaudeVersion } from "./runner";
 import { loadHarnessStandards } from "./standards";
 import { REPO_ROOT, toolState } from "./tool-state";
-import { RefusalError, SHA_RE, parseRepo, type FileText, type PrSnapshot, type PrSource, type RepoPolicy, type ReviewPoster, type ReviewerRunner } from "./types";
+import { RefusalError, SHA_RE, WRONG_BOT_USER, WrongBotUserError, parseRepo, type FileText, type PrSnapshot, type PrSource, type RepoPolicy, type ReviewPoster, type ReviewerRunner } from "./types";
 import { verificationOf } from "./verdict";
 
 // The repository this tool comes from: premerge's --repo default, and the origin tools/publish holds
@@ -84,12 +103,30 @@ export type CliCommand =
       termsPath: string;
       identity: { name: string; email: string };
       expectHead: string | null;
+    }
+  | {
+      command: "phase-a";
+      repo: string;
+      pr: number;
+      expectHead: string;
+      // Where the model-run artifact goes, an absolute path.
+      outPath: string;
+    }
+  | {
+      command: "phase-b";
+      repo: string;
+      pr: number;
+      expectHead: string;
+      // The model-run artifact to post, an absolute path.
+      artifactPath: string;
     };
 
 const USAGE = [
   'op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts review --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--terms <absolute path>] [--post [--comment-only]] [--json] [--expect-head <sha40>]',
   'op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts snapshot --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--expect-head <sha40>]',
   'bun <absolute path>/tools/pr-review/cli.ts premerge --pr <n> --closes <n[,n...]|none> --terms <absolute path> [--repo owner/name] [--identity "<name> <email>"] [--expect-head <sha40>]',
+  "bun <absolute path>/tools/pr-review/cli.ts phase-a --repo owner/name --pr <n> --expect-head <sha40> --out <absolute path>",
+  "bun <absolute path>/tools/pr-review/cli.ts phase-b --repo owner/name --pr <n> --expect-head <sha40> --artifact <absolute path>",
 ].join("\n");
 
 const IDENTITY_RE = /^([^<>\r\n]*[^<>\s]) <([^<>\s]+@[^<>\s]+)>$/;
@@ -154,10 +191,35 @@ function parsePremergeArgs(rest: readonly string[]): CliCommand {
   return { command: "premerge", repo, pr: Number(values.pr), closes, termsPath: values.terms, identity, expectHead };
 }
 
+// #146: every flag is required. The caller is the hub, which always knows them all, and none takes a
+// token: that comes on stdin.
+function parsePhaseArgs(command: "phase-a" | "phase-b", rest: readonly string[]): CliCommand {
+  const fileFlag = command === "phase-a" ? "out" : "artifact";
+  let values: Record<string, string | undefined>;
+  try {
+    values = parseArgs({
+      args: [...rest],
+      options: { repo: { type: "string" }, pr: { type: "string" }, "expect-head": { type: "string" }, [fileFlag]: { type: "string" } },
+      strict: true,
+      allowPositionals: false,
+    }).values as Record<string, string | undefined>;
+  } catch (error) {
+    throw new UsageError(error instanceof Error ? error.message : String(error));
+  }
+  const { repo, pr, "expect-head": expectHead, [fileFlag]: path } = values;
+  if (repo === undefined || parseRepo(repo) === null) throw new UsageError(`${command} needs --repo as owner/name`);
+  if (pr === undefined || !/^[1-9][0-9]*$/.test(pr) || !Number.isSafeInteger(Number(pr))) throw new UsageError(`${command} needs --pr <positive integer>`);
+  if (expectHead === undefined || !SHA_RE.test(expectHead)) throw new UsageError(`${command} needs --expect-head to be a 40-character lowercase hex commit SHA`);
+  if (path === undefined || !isAbsolute(path)) throw new UsageError(`${command} needs --${fileFlag} <absolute path> for the model-run artifact`);
+  const target = { repo, pr: Number(pr), expectHead };
+  return command === "phase-a" ? { command, ...target, outPath: path } : { command, ...target, artifactPath: path };
+}
+
 export function parseCliArgs(argv: readonly string[], env: Record<string, string | undefined> = process.env): CliCommand {
   const [command, ...rest] = argv;
   if (command === undefined || command === "help" || command === "--help") return { command: "help" };
   if (command === "premerge") return parsePremergeArgs(rest);
+  if (command === "phase-a" || command === "phase-b") return parsePhaseArgs(command, rest);
   if (command !== "review" && command !== "snapshot") throw new UsageError(`unknown command: ${command}`);
 
   const options: Parameters<typeof parseArgs>[0]["options"] = {
@@ -323,7 +385,8 @@ export function isCwdInsideRepo(cwd: string, repoRoot: string): boolean {
 // so refusing whenever the cwd itself holds one of those files closes every one of those cases with
 // one readdir, regardless of how the cwd relates to REPO_ROOT. A cwd that cannot be listed (removed,
 // permission denied) refuses too: this function only ever reports a cwd as safe when it can prove
-// nothing is there.
+// nothing is there. Letter case is ignored, because Windows and macOS open BUNFIG.TOML and .ENV under
+// the lowercase names Bun asks for.
 export function cwdHasAutoloadFile(cwd: string): boolean {
   let entries: string[];
   try {
@@ -331,7 +394,10 @@ export function cwdHasAutoloadFile(cwd: string): boolean {
   } catch {
     return true;
   }
-  return entries.some((name) => name === "bunfig.toml" || name.startsWith(".env"));
+  return entries.some((entry) => {
+    const name = entry.toLowerCase();
+    return name === "bunfig.toml" || name.startsWith(".env");
+  });
 }
 
 // A11.7: the diagnostic is the claude child's raw stderr (runner.ts) and can quote a profile path or
@@ -429,6 +495,12 @@ interface CliIo {
   loadHarnessStandards?: () => FileText[];
   // #174: same optional-and-defaulted shape, so a test can hand premerge chosen facts with no gh call.
   buildPremergeSource?: (repo: string, pr: number) => PremergeSource;
+  // #146: the two phases', same shape again. fetchImpl sits under the real GitHubClient, so a test sees every
+  // request the command would send.
+  fetchImpl?: typeof fetch;
+  hubIdentity?: (declared: { names: string[]; emails: string[] }) => IdentityLoad;
+  toolState?: () => { revision: string; dirty: boolean };
+  checkCli?: () => string | null;
 }
 
 // #146: --terms as the public-repository scan. parsePublicScan judges the terms again, because loadTerms
@@ -470,6 +542,135 @@ function runPremerge(parsed: Extract<CliCommand, { command: "premerge" }>, io: C
   return results.every((r) => r.ok) ? 0 : 2;
 }
 
+// BUN-CWD: the first thing every command does, the hub's (hub.ts) included. R11-9: the message names the
+// general policy, not the absolute checkout path (which, under the user's own profile, would put the
+// workstation username into stderr that later tasks paste into reports).
+export function requireNeutralCwd(io: Pick<CliIo, "cwd">): void {
+  if (isCwdInsideRepo(io.cwd(), REPO_ROOT) || cwdHasAutoloadFile(io.cwd())) {
+    throw new RefusalError(
+      "refusing to run: a reviewer command can hold the App key or a GitHub token, and Bun auto-loads bunfig.toml and .env files from the working directory; the working directory is either inside a repository checkout or itself holds one of those files, so invoke it from a directory with neither, outside every checkout",
+      "working-directory",
+    );
+  }
+}
+
+// Whether text holds any eight characters in a row of the secret. Less than the whole is looked for
+// because an error can quote a copy that was cut short.
+function holdsPartOf(text: string, secret: string): boolean {
+  for (let i = 0; i + 8 <= secret.length; i++) if (text.includes(secret.slice(i, i + 8))) return true;
+  return false;
+}
+
+interface PhaseStart {
+  input: ChildInput;
+  identity: IdentityDecl;
+  accountEmail: boolean;
+  tool: { revision: string; dirty: boolean };
+  github: GitHubClient;
+}
+
+// What a phase ends with: its one line on stdout, and for a refusal the message for stderr.
+interface PhaseEnd {
+  line: unknown;
+  refusal: string | null;
+}
+
+// #146: what the two phases share. stdout carries the phase's one line and nothing else, because the hub
+// parses it. The message of a refusal or an error goes to stderr, which the hub keeps in a private log: it
+// can hold text GitHub sent. No stack is printed, and a message that holds eight or more characters in a
+// row of the token is withheld. An unexpected error ends with exit 1 and no line, which the hub reads as a
+// failed phase, never as a refusal. A WrongBotUserError alone has a line as well. checkFile runs before
+// stdin is read, so a wrong path costs no token.
+async function runPhase<Checked>(
+  target: { repo: string; pr: number },
+  io: CliIo,
+  phase: { checkFile: () => Checked; run: (checked: Checked, start: PhaseStart) => Promise<PhaseEnd>; refusedLine: (code: string) => unknown },
+): Promise<number> {
+  let token: string | null = null;
+  const note = (kind: "refused" | "error", text: string) => {
+    const message = stripControlChars(text);
+    console.error(`${kind}: ${token !== null && holdsPartOf(message, token) ? "(message withheld: it held part of the token)" : message}`);
+  };
+  try {
+    requireNeutralCwd(io);
+    const checked = phase.checkFile();
+    const harnessStandards = loadHarnessStandards();
+    const input = await readChildInput(io.stdin);
+    if (!input.ok) throw new RefusalError(input.reason, "child-input");
+    token = input.value.token;
+    const identity = (io.hubIdentity ?? hubIdentity)(input.value.identity);
+    if (!identity.ok) throw new RefusalError(identity.reason, "identity");
+    // The claude CLI gives the model the account's email, so without it the check of the model's answer
+    // would miss the one identifying string the model is known to see. As in runReview().
+    if (identity.accountEmail !== true) {
+      throw new RefusalError("the identity scan has no account email to scan for; log in to the claude CLI so its account state names an email address", "identity");
+    }
+    const tool = (io.toolState ?? (() => toolState(REPO_ROOT, allowlistedEnv(process.env))))();
+    const github = new GitHubClient({ ...target, policy: input.value.entry, harnessStandards, minter: new StaticTokenMinter(token), fetchImpl: io.fetchImpl });
+    const end = await phase.run(checked, { input: input.value, identity: identity.decl, accountEmail: identity.accountEmail, tool, github });
+    console.log(JSON.stringify(end.line));
+    if (end.refusal === null) return 0;
+    note("refused", end.refusal);
+    return 2;
+  } catch (error) {
+    if (!(error instanceof RefusalError)) {
+      if (error instanceof WrongBotUserError) console.log(JSON.stringify({ status: "error", code: WRONG_BOT_USER }));
+      note("error", error instanceof Error ? error.message : String(error));
+      return 1;
+    }
+    console.log(JSON.stringify(phase.refusedLine(error.code)));
+    note("refused", error.message);
+    return 2;
+  }
+}
+
+function runPhaseA(parsed: Extract<CliCommand, { command: "phase-a" }>, io: CliIo): Promise<number> {
+  return runPhase({ repo: parsed.repo, pr: parsed.pr }, io, {
+    checkFile: () => checkOutPath(parsed.outPath),
+    async run(out, { input, identity, tool, github }) {
+      const artifact = await runModelPhase(
+        {
+          source: github,
+          runner: (io.buildRunner ?? (() => new ClaudeCliRunner()))(),
+          identity,
+          toolRevision: tool.revision,
+          toolDirty: tool.dirty,
+          policy: input.entry,
+          checkCli: io.checkCli ?? (() => checkClaudeVersion()),
+        },
+        { expectHead: parsed.expectHead },
+      );
+      writeArtifactFile(out, artifact);
+      return { line: { status: "artifact" }, refusal: null };
+    },
+    refusedLine: (code) => ({ status: "refused", code }),
+  });
+}
+
+function runPhaseB(parsed: Extract<CliCommand, { command: "phase-b" }>, io: CliIo): Promise<number> {
+  return runPhase({ repo: parsed.repo, pr: parsed.pr }, io, {
+    checkFile: () => readArtifactFile(parsed.artifactPath),
+    async run(artifact, { input, identity, accountEmail, tool, github }) {
+      const outcome = await runPostPhase(
+        {
+          source: github,
+          poster: github,
+          identity,
+          accountEmail,
+          toolRevision: tool.revision,
+          toolDirty: tool.dirty,
+          policy: input.entry,
+          publicScan: input.publicScan,
+          botUserId: input.botUserId,
+        },
+        { expectHead: parsed.expectHead, pr: parsed.pr, artifact },
+      );
+      return { line: phaseBReport(outcome), refusal: outcome.refusal };
+    },
+    refusedLine: (code) => thrownRefusalReport(code, parsed.expectHead),
+  });
+}
+
 // #195: buildSource and loadIdentity are left unset here rather than assigned their real
 // implementations a second time -- main()'s own `io.buildSource ?? realBuildSource` and
 // `io.loadIdentity ?? loadIdentity` already default to them, and REAL_IO is the one CliIo value
@@ -497,28 +698,27 @@ export async function main(argv: string[], io: CliIo = REAL_IO): Promise<number>
     return 0;
   }
 
+  // #146: the phases make the check below themselves, because their refusals print a line.
+  if (parsed.command === "phase-a") return runPhaseA(parsed, io);
+  if (parsed.command === "phase-b") return runPhaseB(parsed, io);
+
   // BUN-CWD: checked before anything else review or snapshot does, including reading the key --
-  // snapshot mints and uses a real installation token exactly as review does. R11-9: the message
-  // names the general policy, not the absolute checkout path (which, under the user's own profile,
-  // would put the workstation username into stderr that later tasks paste into reports).
-  if (isCwdInsideRepo(io.cwd(), REPO_ROOT) || cwdHasAutoloadFile(io.cwd())) {
-    throw new RefusalError(
-      "refusing to run: this command holds the App key or a GitHub token, and Bun auto-loads bunfig.toml and .env files from the working directory; the working directory is either inside a repository checkout or itself holds one of those files, so invoke it from a directory with neither, outside every checkout",
-    );
-  }
+  // snapshot mints and uses a real installation token exactly as review does.
+  requireNeutralCwd(io);
 
   // #174: premerge holds no App key, but its environment carries a GitHub token that can merge, so
   // it shares the working-directory refusal above.
   if (parsed.command === "premerge") return runPremerge(parsed, io);
 
   // Before the key is read, so a repository with no valid policy entry costs no key read, no
-  // token and no network call. resolvePolicy throws only RefusalError for a refusal, and its
+  // token and no network call. resolveReviewer throws only RefusalError for a refusal, and its
   // messages carry no file path and no other repository from the file. An unusable --terms list
   // stops here too, under the same rule for its messages.
   let policy: RepoPolicy;
+  let botUserId: number;
   let publicScan: PublicScan | null;
   try {
-    policy = resolvePolicy(parsed.repo, parsed.configPath);
+    ({ policy, botUserId } = resolveReviewer(parsed.repo, parsed.configPath));
     publicScan = parsed.termsPath === null ? null : loadPublicScan(parsed.termsPath);
   } catch (error) {
     if (error instanceof RefusalError) return reportRefusal(error.message, parsed.json);
@@ -574,7 +774,7 @@ export async function main(argv: string[], io: CliIo = REAL_IO): Promise<number>
         "warning: ~/.claude-account-identity.json is absent, so the review body is checked only for the username, the hostname and any email in the claude CLI's account state",
       );
     }
-    const tool = toolState();
+    const tool = (io.toolState ?? toolState)();
     const outcome = await runReview(
       {
         source: github,
@@ -589,10 +789,10 @@ export async function main(argv: string[], io: CliIo = REAL_IO): Promise<number>
         toolDirty: tool.dirty,
         policy,
         publicScan,
+        botUserId,
       },
-      // #146: the entry's mode limits the run as --comment-only does, whether or not the flag was
-      // given. Only the literal "post" lifts it, so any other value takes the safer COMMENT branch.
-      { commentOnly: parsed.commentOnly || policy.mode !== "post", expectHead: parsed.expectHead },
+      // #146: runReview() holds the run to the entry's mode as well, whether or not the flag was given.
+      { commentOnly: parsed.commentOnly, expectHead: parsed.expectHead },
     );
     return reportOutcome(outcome, parsed.json, identity.decl);
   } catch (error) {

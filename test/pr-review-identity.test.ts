@@ -251,6 +251,9 @@ describe("parseIdentityJson()", () => {
     ["a blank name", '{"names":[" "],"emails":["fixture@example.test"]}'],
     ["another key", '{"names":["Fixture Person"],"email":["fixture@example.test"]}'],
     ["a repeated key", '{"names":["Fixture Person"],"names":[],"emails":["fixture@example.test"]}'],
+    // The backslash-u form of the letter n, which JSON reads as the same key.
+    ["a repeated key, one spelled with an escape", `{"names":["Fixture Person"],"${String.fromCharCode(92)}u006eames":[],"emails":["fixture@example.test"]}`],
+    ["a value nested too deeply to walk", `{"names":["Fixture Person"],"emails":${"[".repeat(100_000)}${"]".repeat(100_000)}}`],
     ["text that is not JSON", "Fixture Person"],
   ])("refuses %s, with a reason that quotes nothing", (_label, raw) => {
     const result = parseIdentityJson(raw);

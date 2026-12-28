@@ -403,6 +403,8 @@ async function main(argv: string[]): Promise<number> {
             policy: spec.policy,
             // The local source reports a private repository, which is not scanned.
             publicScan: null,
+            // Nothing is posted, so no App is asked about.
+            botUserId: 0,
           },
           { commentOnly: false },
         );

@@ -32,7 +32,7 @@ The reviewer is `none` when no model ran or its session was rejected. A dry run 
 
 ## Setup, once
 
-The App needs exactly `pull_requests: write`, `contents: write`, `metadata: read`, `checks: read`, `issues: read` and `actions: read`. Contents is write because GitHub counts the App's `APPROVE` toward the default ruleset only when the App's installation holds `contents: write`, and it checks that live against the installation rather than the token that posted the review (measured 2026-09-14). Checks is read because listing a commit's check runs on a private repository answers 403 without it (#314). Issues is read for the linked issues a pull request names, and actions for the workflow runs and jobs behind a check. A public repository needs no grant for the check-run or issue reads. Every run reads the App's configured permissions before minting a token and refuses to continue if the App holds anything outside those six, holds a write where the list grants read, or lacks `pull_requests: write`. The installation must be set to selected repositories only: a run refuses before minting when the installation's `repository_selection` is anything but `selected`, so the App's push access never spreads to every repository on the account. Each token is requested under one of two profiles. `post` asks for `pull_requests: write`, and `read` asks for `pull_requests: read`. Both ask for `contents`, `checks`, `issues` and `actions` at read. Both commands use `post` today, because one process still reads the pull request and posts the review. A token is refused unless it comes back with exactly the permissions its profile asked for, each at the level asked for (GitHub may add `metadata: read`), and scoped to this one repository. Widening the App in the GitHub UI later stops the tool rather than lending it the new reach. The App can read issues but not write them, so the operator files any below-floor finding that qualifies as an issue under "What each event means".
+The App needs exactly `pull_requests: write`, `contents: write`, `metadata: read`, `checks: read`, `issues: read` and `actions: read`. Contents is write because GitHub counts the App's `APPROVE` toward the default ruleset only when the App's installation holds `contents: write`, and it checks that live against the installation rather than the token that posted the review (measured 2026-09-14). Checks is read because listing a commit's check runs on a private repository answers 403 without it (#314). Issues is read for the linked issues a pull request names, and actions for the workflow runs and jobs behind a check. A public repository needs no grant for the check-run or issue reads. Every run reads the App's configured permissions before minting a token and refuses to continue if the App holds anything outside those six, holds a write where the list grants read, or lacks `pull_requests: write`. The installation must be set to selected repositories only: a run refuses before minting when the installation's `repository_selection` is anything but `selected`, so the App's push access never spreads to every repository on the account. Each token is requested under one of two profiles. `post` asks for `pull_requests: write`, and `read` asks for `pull_requests: read`. Both ask for `contents`, `checks`, `issues` and `actions` at read. `review` and `snapshot` use `post` today, because one process still reads the pull request and posts the review. `read` is for the token `phase-a` is handed (see "Phase A"). A token is refused unless it comes back with exactly the permissions its profile asked for, each at the level asked for (GitHub may add `metadata: read`), and scoped to this one repository. Widening the App in the GitHub UI later stops the tool rather than lending it the new reach. The App can read issues but not write them, so the operator files any below-floor finding that qualifies as an issue under "What each event means".
 
 Every run fails while minting its token, with an HTTP 422 from GitHub and exit code 1, until the App holds `issues: read` and `actions: read` and the installation has accepted both. Add them to the App in the GitHub UI, then accept them on the installation. An App that already holds them is refused by versions of this tool from before the change that asked for them.
 
@@ -46,7 +46,7 @@ The `claude` CLI must be logged in. The CLI hands the reviewing model the logged
 
 ## Commands
 
-Three commands. `review` and `snapshot` take the key on stdin and mint an installation token. `premerge` takes no key (see "Premerge hygiene check" below).
+Five commands. `review` and `snapshot` take the key on stdin and mint an installation token. `premerge` takes no key (see "Premerge hygiene check" below). `phase-a` and `phase-b` take no key either, and the hub starts them, not a person (see "Phase A" and "Phase B").
 
     op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts review --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--terms <absolute path>] [--post [--comment-only]] [--json] [--expect-head <sha40>]
     op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts snapshot --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--expect-head <sha40>]
@@ -61,7 +61,7 @@ Three commands. `review` and `snapshot` take the key on stdin and mint an instal
 
 The working directory matters, and it is why each command names the script by its absolute path. Bun loads `bunfig.toml` and any file whose name starts with `.env` from the current working directory before the tool runs, from that directory only and not from its parents or the script's own directory (measured live on Bun 1.3.14). Run from inside a checkout, a pull request that had merged either file at the repository root would run code in, or redirect the network of, the very process holding the App key, and a refusal issued afterwards cannot undo a preload that already ran. So the working directory must be outside every checkout of this repository, the main clone and any worktree alike, and must contain no `bunfig.toml` and no `.env` file of any suffix. An empty directory kept for the purpose is the simple choice. Both commands check this before reading the key and refuse otherwise, comparing paths after symlinks and junctions are resolved, so a checkout reached through a junction does not slip past. Every repository path the tool needs is resolved from the script's own location, never from where you ran it.
 
-Posting runs come from a clean, up-to-date `master` checkout. `--post` refuses when that checkout has any uncommitted change, untracked files included, and it sees through `assume-unchanged` and `skip-worktree` index bits that would hide an edit from `git status`. Every review body's last line records the commit the reviewer ran from, so a posted review traces to committed code.
+Posting runs come from a clean, up-to-date `master` checkout. `--post` refuses when that checkout has any uncommitted change, untracked files included, and it sees through `assume-unchanged` and `skip-worktree` index bits that would hide an edit from `git status`. An untracked file passes only when the root `.gitignore` covers it. One that `.git/info/exclude`, your own `core.excludesFile` or another `.gitignore` hides still refuses, although `git status` calls the checkout clean, because Bun could load it in place of a reviewer file. `git ls-files --others --exclude-from=.gitignore` lists such files. Every review body's last line records the commit the reviewer ran from, so a posted review traces to committed code.
 
 Exit codes: 0 reviewed or snapshotted, 2 refused with nothing posted, 1 usage or runtime error, including any HTTP failure from GitHub. One exit 1 may have posted; see the end of "Refusals".
 
@@ -87,13 +87,177 @@ Output names each channel with `ok` or `FAIL` and a count, then `PREMERGE OK  #<
 
 Exit codes: 0 every channel passed, 2 blocked, 1 usage or runtime error.
 
+## Phase A
+
+    bun <absolute path>/tools/pr-review/cli.ts phase-a --repo owner/name --pr <n> --expect-head <sha40> --out <absolute path>
+
+A review is being split in two (#146), so that the process reading pull request text never holds a key or a token that can change anything. `phase-a` is the first half. It reads the pull request, runs the model and writes one file, the model-run artifact (`tools/pr-review/model-run.ts`). It sends GitHub nothing but reads. `phase-b`, below, is the second half, which reads that file and posts. The hub starts both (see "The hub"). `review` still does both halves in one process.
+
+**Input.** One JSON object on stdin, with exactly these keys (`tools/pr-review/child-input.ts`):
+
+- `token`, a GitHub installation token. It is kept in memory and sent to GitHub, and it reaches no argument, environment variable, file, output line or `claude` process.
+- `identity`, an object with `names` and `emails`. The account email, the username and the hostname are added, as for `review`.
+- `entry`, the repository's hub config entry.
+- `botUserId`, the App's bot user id, and `publicScan`, the public-repository term list or `null`. Phase A checks their shape and does not use them.
+
+The command cannot tell what its token may do, because the text of a token does not say. Whoever mints it has to ask for the `read` profile, and `tools/pr-review/app-auth.ts` refuses a minted token that holds anything else.
+
+**Output.** One line on stdout, and the exit code:
+
+- `{"status":"artifact"}` with exit 0. The file is at `--out`.
+- `{"status":"refused","code":"<code>"}` with exit 2. No file was written.
+- Nothing, with exit 1, on a usage error or anything unexpected, such as a failed GitHub read. No file was written.
+
+The message behind a refusal or an error goes to stderr. It can hold text GitHub sent, so keep it out of public places. A message that holds eight or more characters in a row of the token is withheld.
+
+**Refusals.** Each stops before the model runs, except an `--out` file that appears during the run. The codes, in the order they are checked:
+
+- `working-directory`: the same rule as for `review`.
+- `out-path`: `--out` exists already, or its directory is missing, is a link or sits inside a git checkout.
+- `child-input`: stdin is a console, stays open for 60 seconds, or holds anything but a valid input. More than 1,000,000 bytes or a repeated key refuses too.
+- `identity`: the identity check cannot be built, or there is no account email to scan for (see "Refusals").
+- `tool-dirty`: the reviewer's checkout has uncommitted changes.
+- `cli-version`: the installed `claude` CLI is not the release pinned in `tools/pr-review/runner.ts` (see "The pinned CLI" under "The hub"). `review` does not check this.
+- `project-standards`, `issue-forbidden` and `refused`: the pull request could not be read as described under "Refusals". The first two are a missing project standards file and a linked issue GitHub will not show. `refused` is any other, such as a fork.
+- `expect-head`: the pull request's head is not `--expect-head`.
+- `wrong-repo`: `entry` is for another repository than `--repo`.
+
+**A file with no review in it.** Past those checks the file is written even when it holds no review. It records a reason in place of the model's answer when GitHub will not render the diff (a 406), or the diff is larger than the entry's `maxDiffBytes`, or does not show every changed file whole (see "Limits"), and then the model does not run. It does the same when the answer holds an identifying string, in a key or a value, and when the answer would take the file over 2,000,000 bytes. In all of these the reason is a fixed sentence. When the model's run fails, it is the message of that failure, cut to 500 characters, and `phase-b` treats it as untrusted text. The answer is never shortened to fit.
+
+## Phase B
+
+    bun <absolute path>/tools/pr-review/cli.ts phase-b --repo owner/name --pr <n> --expect-head <sha40> --artifact <absolute path>
+
+`phase-b` is the half that posts. Its token can write, so it runs no model and never starts `claude`. It takes the findings from the file `phase-a` wrote and trusts nothing else in it. It reads the pull request again itself, and the diff, the CI results, the base commit and the repository's visibility all come from that second read. The event is computed as for `review`, and the same checks run before anything is posted (see "Refusals"). The recorded reason of a failed model run gets those checks too, because phase B cannot tell who wrote it.
+
+The title, the description and the linked issues come from that second read too, and the model saw them as they were in `phase-a`. An edit in between is not noticed: the model never read it, and the Docs verdict section may quote a line that was not there when the model ran.
+
+**Input.** The same JSON object on stdin as for `phase-a`. Its token needs the `post` profile, and the same rules keep it out of everything but the requests to GitHub. A public repository needs a `publicScan`. The `mode` in `entry` decides whether anything but a `COMMENT` can be posted, and no flag changes that.
+
+**Output.** One line of JSON on stdout, and the exit code: 0 when a review was posted, 2 when it was refused. The line always has these keys and no others, and holds no text from the file, the model or GitHub:
+
+- `status`, `posted` or `refused`, and `code`, the reason for a refusal or `null`.
+- `event` and `computedEvent`. The two differ in `comment-only` mode. On a refusal nothing was posted, and they are what would have been. A run that stopped before it worked one out shows `COMMENT`. So does one stopped by its last look at the pull request just before posting (`base-changed`, `visibility-changed`, or `not-open` for one that closed during the run), although it had worked one out.
+- `counts`, the number of findings at each severity, all zero on the same refusals.
+- `reviewId`, the posted review or `null`, and `headSha`.
+
+A usage error or anything unexpected, such as a failed GitHub read, prints no line and exits 1. The post is sent once and never tried again. When its answer is lost, that is such an exit 1 with a review that may exist, and the next run finds it and refuses with `already-reviewed`. A `botUserId` that is not the account GitHub posted the review under is an exit 1 too, with the line `{"status":"error","code":"wrong-bot-user-id"}`, and there the next run would post a second review (see "One review per head"). The message behind a refusal or an error goes to stderr, under the same rules as for `phase-a`.
+
+**Refusals.** `working-directory`, `child-input`, `identity`, `tool-dirty`, `project-standards`, `issue-forbidden`, `wrong-repo` and `refused` mean what they do for `phase-a`. The rest, roughly in the order they are checked:
+
+- `artifact-invalid`: the file is missing, is not a regular file, or does not hold exactly what `phase-a` writes.
+- `artifact-mismatch`: the file is for another repository, pull request, head or tool revision than the ones asked for. Nothing has been read from GitHub at this point.
+- `head-moved` and `base-changed`: the pull request is no longer at the commits the model reviewed, or left them just before posting. That is checked before and again after the listing of reviews behind `already-reviewed` is read, so only the post itself follows it.
+- `public-scan-unavailable`, `provenance-form`, `identity-hit`, `public-scan-hit` and `not-open`: see "Refusals". `not-open` is for any pull request that is closed or merged, before the run or during it, in `comment-only` mode too. A rerun on the same head would end in `provenance-form`, `identity-hit` or `public-scan-hit` again, so the hub records those three and does not run the model on that head again.
+- `visibility-changed`: the repository was made public or private while the run was going, or GitHub did not say which it is.
+- `already-reviewed`: the App already has a review on this head (see "One review per head").
+
+## The hub
+
+The hub (#146, `tools/pr-review/hub.ts`) is the process that holds the App key and starts the two phases, so that neither of them ever sees it. Its commands are `pass` and `pr`, which review, and `refs`, `init-store` and `clear-refusal`, which set it up. `guard-config` and `enroll` refuse as not available yet. No live run has gone through the hub yet, and until the operator's own script starts it, `review` is how a pull request gets reviewed. `tools/publish/cli.ts review-merge` still uses `review` too.
+
+    <secret frames> | bun <absolute path>/tools/pr-review/hub.ts pass --config <absolute path> --state <absolute path>
+    <secret frames> | bun <absolute path>/tools/pr-review/hub.ts pr --config <absolute path> --state <absolute path> --repo owner/name --pr <n> [--expect-head <sha40>]
+
+`pass` goes through every repository in the hub config, in order, and reviews each open pull request into the default branch that is ready for it, oldest first. `pr` does the same for the one pull request it names. Both run strictly one pull request at a time. For each one the hub reads what decides whether it is ready, with a token that can only read, and then:
+
+1. It counts one model run against the repository's `dailyModelRuns` in the store.
+2. It mints a second token that can only read and starts `phase-a` with it.
+3. Once `phase-a` has answered that its file is there, it mints a token that can post and starts `phase-b` with it.
+
+The model run is counted first, so a `phase-a` that fails in an outage has used one, and every later pass uses another on the same head until the cap. The hub's checkout is held to the pin again before each review and before the token that can post is minted, because a pass can take hours and each phase starts from what the checkout holds then. Moving the checkout during a pass stops it with exit code 2 and a message on stderr.
+
+**What it prints.** One line of JSON on stdout for each pull request, as soon as it is done, always with these keys and no others:
+
+- `repo`, `pr` and `head`. `pr` is `null` on a line about the repository itself. `head` is `null` when the pull request could not be read.
+- `status`: `posted`, `refused`, `skipped` or `error`.
+- `code`, the reason, or `null` when a review was posted.
+- `event`, `counts` and `reviewId`, the posted review, the number of its findings at each severity and its id. All three are `null` unless `status` is `posted`. In a `comment-only` repository the event is always `COMMENT`.
+
+No line holds text from a pull request, the model or GitHub. What a phase prints counts only when it is exactly that phase's own output, with a code from a fixed list. Anything else is `phase-a-failed` or `phase-b-failed`.
+
+Exit codes: 0 when every line is `posted` or `skipped`, 2 when at least one is `refused` and none is `error`, 1 when at least one is `error`. When the command itself stops, on a bad secret, a failed check before a review or a store it cannot write, the reason is on stderr, after the lines of whatever was already done, and the exit code is 2. A usage error or anything unexpected is 1.
+
+For a tool that merges, exit code 0 is not enough. It has to run `pr` with `--expect-head` and find one line with `status` `posted`, `event` `APPROVE` and `head` equal to the head it will merge. A skipped pull request exits 0 as well.
+
+**Why a pull request is skipped.** The hub leaves such a pull request alone and counts no model run for it. The first of these that holds is the code:
+
+- `not-open`, `draft`, `base-not-default` and `fork`. A pull request from a deleted repository is a `fork` too. `pass` does not list a pull request into another branch at all.
+- `recorded-refusal`: `phase-b` refused this head for a reason a rerun would repeat (see "The store").
+- `already-reviewed`: the App has a review on this head (see "One review per head").
+- `ci-failed`: a required check failed. Nothing is posted, and the next push is looked at again.
+- `ci-pending-or-unbound`: a required check has no result yet, or none that counts (see "Which check results count"). The rule is the one `phase-b` verifies with.
+- `daily-cap`: the repository's `dailyModelRuns` for this UTC day are used up.
+- `unreadable`: the draft state, the checks, the runs behind them or the reviews could not be read. The next pass tries again.
+
+**What refuses and what fails.** A phase that refuses gives a `refused` line with its code (see "Phase A" and "Phase B"). The hub's own codes:
+
+- `expect-head`, refused: the head is not `--expect-head`. `phase-a` gives the same code when the head moves after the hub looked.
+- `not-installed`, refused: the App is not installed on the repository. The pass goes on with the next one.
+- `installation`, error: no token could be minted for another reason. GitHub did not answer, the installation is not limited to selected repositories, the App holds a permission it should not, or the installation has not accepted one the token asks for (see "Setup, once"). The pass stops there and reviews no later repository.
+- `unreadable`, error, on a line without a pull request: the repository's pull requests could not be listed. The pass goes on with the next one.
+- `phase-a-failed`, error: `phase-a` hit something unexpected, ran longer than 30 minutes, or printed too much. Nothing was posted.
+- `phase-b-failed`, error: the same for `phase-b`, with a limit of 10 minutes. A review may have been posted, so look at the pull request. The next run finds that review and skips the head, unless its author is not the account `botUserId` names. Compare the two before you run again.
+- `wrong-bot-user-id`, error: the review was posted, under another account than `botUserId` names. The hub cannot see its own reviews then, so the pass stops there and posts nothing more. Correct the id before the next run, which would otherwise review a head again and post a second review on it (see "One review per head").
+
+**The run directory.** Each review gets a directory of its own under `runs` in the state directory, named by its start time in UTC. It holds the model's answer (`model-run.json`), what each phase wrote to stderr (`phase-a.log`, `phase-b.log`) and the two empty directories the phases ran in. Look in the logs for the message behind a failed or refused phase. The hub never deletes any of it. It holds what the model wrote about repositories that may be private, and the logs can hold text GitHub sent, so keep it out of public places and delete old ones by hand. Nothing reads them again.
+
+**After a crash.** A phase that runs too long is stopped with everything it started, except a process whose own parent has already exited. When the hub itself is killed, its phase keeps running. Check that no `hub.ts` and no `cli.ts phase-a` or `phase-b` process is left, then delete `hub-store.lock` in the state directory and run again. If the crash came during `phase-b`, the review may be there, and the next run finds it and skips the head. The model run of the crashed review stays counted.
+
+**The operator's commands.**
+
+    bun <absolute path>/tools/pr-review/hub.ts refs --config <absolute path>
+    bun <absolute path>/tools/pr-review/hub.ts init-store --state <absolute path>
+    bun <absolute path>/tools/pr-review/hub.ts clear-refusal --state <absolute path> --repo owner/name --head <sha40>
+
+These three read no stdin and call nothing. Like every other command they refuse in a working directory Bun could load code from (see "Commands"). Exit codes: 0 done, 2 refused, 1 a usage error or anything unexpected. An unexpected error prints one fixed line, and no message repeats an argument, a path, a reference or a line of the config.
+
+- `refs` prints one line for each secret the hub needs, its frame name, a tab and its 1Password reference. A reference is not a secret, but it names your vault and items, so do not paste the output into an issue, a pull request or any other public place.
+- `init-store` creates an empty store in a directory that already exists, outside every checkout. It never replaces a store.
+- `clear-refusal` removes the recorded refusal of one head, so that the model may run on it again. It says so and still exits 0 when there was none, so read the line after a mistyped repository or commit.
+
+**The store.** `hub-store.json` in the state directory holds the heads `phase-b` refused for a reason a rerun would repeat, and the number of model runs of each repository on each UTC day. A missing or damaged store refuses, because an empty one would give every repository a fresh cap. While a command has the store open, `hub-store.lock` sits beside it and any other command refuses. `pass` and `pr` hold it open from their first request to their last, so two of them never run at once. A crash leaves that file behind on purpose, because nothing can tell a crashed run from a slow one (see "After a crash").
+
+**The secrets.** `pass` and `pr` take them on stdin, from a script of the operator's that runs `op read` once for each line `refs` prints. Each secret stands in a frame (`tools/pr-review/frames.ts`):
+
+    HUB-FRAME <name>
+    <what op read printed>
+    HUB-FRAME-END <name>
+
+- The content is every byte after the line break that ends the first line and before the line break in front of the end line. A line break is LF or CRLF. `op read` adds one after the secret, and that is the one in front of the end line. A key that itself ends in a line break keeps its own. Nothing else is trimmed or changed, but a byte order mark at the very start of the input is dropped when Bun decodes it.
+- Every name `refs` prints must be there exactly once, in any order. Only blank lines may stand outside a frame.
+- Any other line that holds the text `hub-frame`, in any letter case, refuses the whole input, inside a secret too. So does an empty frame, a carriage return that is not part of a line break, text that is not UTF-8, and more than 1,000,000 bytes. A console on stdin refuses before it is read, and so does a stdin that stays open for 60 seconds.
+- The script's shell must pass the bytes on unchanged. One that decodes and re-encodes them can turn an accented name into other valid text, which nothing here can notice, and the identity scan would then look for the wrong name.
+
+**Before a review.** `pass` and `pr` start with `preflight()`, which refuses before any request to GitHub when one of these fails, checked in this order:
+
+- The hub's checkout is at exactly the commit `harness.pin` names, with no uncommitted change. Untracked files count, also one that only a local ignore rule hides (see "Commands").
+- Every harness standards file is there.
+- The `claude` CLI is the pinned release (below).
+- Each App has an id of 1 to 12 digits and an RSA key, the identity declares at least a name or an email, and the public scan has terms.
+- The store opens.
+
+**The pinned CLI.** `CLAUDE_CLI_VERSION` in `tools/pr-review/runner.ts` is the one release the reviewer may run, because a new one can change what a flag means. The installed CLI updates itself, often several times a week, and then `phase-a` refuses with `cli-version`. Its message names the version it found and the version it needs. Keep a private copy of the pinned release:
+
+1. Copy that release's program file into a folder of its own, under the name `claude` (`claude.exe` on Windows). The native installer keeps recent releases as single files named by version in `~/.local/share/claude/versions`.
+2. Put the full path of that folder first on `PATH` for the hub's process only.
+
+The version check and the model run look `claude` up in the same way, and `PATH` is one of the variables a child of the hub gets, so both use that copy. An update replaces the installed CLI and is not expected to touch the copy. If it did, the version check would refuse. When the pin is raised, replace the copy.
+
 ## What each event means
 
 `APPROVE`: no finding at or above the floor, and the reviewed repository's required checks completed as successes on the head commit with nothing discounting them. Those are the `requiredChecks` of its entry in the hub config. For this repository they are the `bun test`, Windows Pester, Linux Pester and Gitleaks secret scan jobs in `.github/workflows/test.yml`, as `tools/pr-review/hub-config.example.json` lists them. Each required check must also match exactly one job in its workflow at the base commit, by the job's `name:` value, or by the job id when the job has no `name:` key. Its result counts only when it comes from this pull request's own CI run (see "Which check results count"). A code-scanning check has no workflow and is matched on its name and app alone (see "The hub config"). Merge through `tools/publish/cli.ts review-merge` (see `tools/publish/README.md`), which runs this review, then premerge, and merges the reviewed head. A plain merge happens only outside the paths `.github/CODEOWNERS` assigns. On an owned path the default ruleset also requires a code-owner review, which the App cannot supply, so the merge needs the administrator bypass. GitHub has reported such pull requests as `CLEAN` without that review (#373), so `review-merge` checks the paths itself and does not rely on the merge state. `review-merge --allow-admin` attempts it only when every other rule is shown met, and under this repository's current rulesets it refuses, so the merge is done by hand: by the operator, or by the coordinator under a project's `allowRawPrMerge` opt-in with the App's latest review APPROVE, a passing `premerge` on that head and the reason posted just before the merge (see CONTRIBUTING.md). The CI required ruleset also requires the Linux Pester job before any merge. An administrator bypass skips the default ruleset's review rule, its code quality rule and its Copilot review. It cannot skip the CI required ruleset: the required checks, CodeQL, non-fast-forward and deletion.
 
-`REQUEST_CHANGES`: at least one finding at or above the floor, a required check concluded a failure or a timeout on the head commit, or the CI pin scan found a problem at the base or the head commit (see "The hub config"). Every attempt of a check counts, so one that failed and was re-run to green still blocks. Fix and push, then review again. The earlier review keeps blocking until the App approves on a later run or someone with write access dismisses it.
+`REQUEST_CHANGES`: at least one finding at or above the floor, a required check concluded a failure or a timeout on the head commit, or the CI pin scan found a problem at the base or the head commit (see "The hub config"). Every attempt of a check counts, so one that failed and was re-run to green still blocks. Fix and push, then review again (see "One review per head"). The earlier review keeps blocking until the App approves on a later run or someone with write access dismisses it.
 
-`COMMENT`: the tool could not vouch either way, and the body's basis line and verification section say why. CI may still be running, a re-run included, or a required check may have no result that counts on the head commit. A required check may match no job, or more than one, in its workflow at the base commit, or that workflow may be absent there or not read as a workflow with jobs. CI cannot vouch when the pull request edits a path on the floor (see "Limits"), changes a `.ps1` file whose suite CI does not run, or has a changed-file listing the tool could not read whole. A living document may be missing at the base commit, or the diff may not show one of the changed files. The reviewer run may have failed, been rejected, produced output that did not validate, or been skipped because the diff was unavailable or over the size cap. A `--comment-only` run always posts `COMMENT`, and so does any run for a repository whose entry sets `mode` to `comment-only`. Resolve the reason and review again. `review-merge` never merges a `COMMENT`, whatever its reasons, the ones CI cannot vouch for by design included. Merging such a pull request is an operator override, done by hand with a bypass-rationale comment (see CONTRIBUTING.md).
+`COMMENT`: the tool could not vouch either way, and the body's basis line and verification section say why. CI may still be running, a re-run included, or a required check may have no result that counts on the head commit. A required check may match no job, or more than one, in its workflow at the base commit, or that workflow may be absent there or not read as a workflow with jobs. CI cannot vouch when the pull request edits a path on the floor (see "Limits"), changes a `.ps1` file whose suite CI does not run, or has a changed-file listing the tool could not read whole. A living document may be missing at the base commit, or the diff may not show one of the changed files. The reviewer run may have failed, been rejected, produced output that did not validate, or been skipped because GitHub would not render the diff (a 406) or the diff was over the size cap. Any other failed read of the diff posts nothing and exits 1. A `--comment-only` run always posts `COMMENT`, and so does any run for a repository whose entry sets `mode` to `comment-only`. Resolve the reason, push, and review again (see "One review per head"). `review-merge` never merges a `COMMENT`, whatever its reasons, the ones CI cannot vouch for by design included. Merging such a pull request is an operator override, done by hand with a bypass-rationale comment (see CONTRIBUTING.md).
+
+**One review per head (#146).** A posting run refuses when the App already has a review on the head commit, so two runs, or a run after a post whose answer was lost, do not leave two. Only the reviews of the pull request under review are checked. The same commit in a second pull request gets a review of its own there. Any review counts:
+
+- A `COMMENT` counts, the one after a failed model run and the ones of a `comment-only` repository included. So a head reviewed while CI was still running, or before the entry was switched to `post`, gets no `APPROVE` until a new commit is pushed.
+- A dismissed review counts. Otherwise anyone who can dismiss one could have the same commit reviewed over and over until a run approved it.
+
+The App is recognized by the `botUserId` its hub config entry names, so a wrong number there finds nothing. The first post then ends in exit 1 with a message that the review was posted and the id is wrong, because GitHub's answer names the account it posted under. Correct the id before the next run, which would otherwise post a second review. Every page of the pull request's reviews is read, and a listing that fails or runs past 900 stops the run with exit 1. Two runs that ask at the same moment can still both post.
 
 **Which check results count.** Any workflow in a repository can report a check under any name, so a green check with the right name proves nothing by itself. A `github-actions` check counts only as a job of a workflow run that is this pull request's own CI:
 
@@ -109,15 +273,15 @@ Whatever the event, the body lists findings below the floor under their own head
 
 A refusal exits 2 and posts nothing. The reasons, roughly in the order the tool checks them:
 
-- The working directory is inside the checkout the script lives in, compared after symlinks and junctions are resolved, or it contains a `bunfig.toml` or a file whose name starts with `.env`. This is checked before the key is read, and `premerge` checks it too.
+- The working directory is inside the checkout the script lives in, compared after symlinks and junctions are resolved, or it contains a `bunfig.toml` or a file whose name starts with `.env`, in any letter case. This is checked before the key is read, and `premerge` and `phase-a` check it too.
 - No policy covers the repository. That happens when the hub config is invalid anywhere, in this repository's entry or another's, or when it has no entry for the repository. This is also checked before the key is read. The message names neither the file's path nor any repository in it.
 - `--terms` names a list that is missing, unreadable, malformed or empty, holds a blank entry, or repeats a key, or that has no `staleIds` list or one holding anything but commit ids. This is checked before the key is read too, and the message names neither the path nor a term.
 - A console terminal on stdin, refused before anything is read so a key is never typed or echoed. Under Git Bash's mintty a native program sees stdin as a pipe even when the `op read |` was left off, so that case is caught differently: a missing pipe times out after 60 seconds instead of waiting forever. Empty stdin, or text that is not an RSA private key, refuses the same way.
 - The App holds a permission outside the allowlist, holds a write where the list grants read, or lacks `pull_requests: write`. The installation's `repository_selection` is not `selected`. The minted token does not hold exactly the permissions its profile asked for, or is not scoped to exactly this repository. A missing `issues: read` or `actions: read` fails earlier, with a 422 and exit code 1 (see "Setup, once").
 - The pull request comes from a fork or a deleted repository, or targets a branch other than the repository's default. The head repository must match by name and by id.
 - A file the entry lists in `projectStandards` is missing, empty or only whitespace at the base commit. The message does not name the file.
-- GitHub answers 403 for an issue the pull request closes, or 403 or 404 for that issue's comments. The review would otherwise run without the requirement or the owner's rulings on it. A 404 for the issue itself skips it.
-- The pull request changed under the tool: its head moved or its changed-file count changed while the tool was reading it; or, on a posting run, its head SHA, base branch, base SHA or changed-file count at post time differs from what was reviewed. Nothing is posted.
+- GitHub answers 403 for an issue the pull request closes, or 403 or 404 for that issue's comments. The review would otherwise run without the requirement or the owner's rulings on it. A 404 for the issue itself, or the 410 of a deleted one, skips it.
+- The pull request changed under the tool: its head moved or its changed-file count changed while the tool was reading it; or, on a posting run, its head SHA, base branch, base SHA or changed-file count at post time differs from what was reviewed, or the repository was made public or private or the pull request was closed or merged in between. Nothing is posted.
 - The identity scan cannot be built: the identity file exists but cannot be read or has no `names` key, `.claude.json` exists but is not JSON, or `CLAUDE_CONFIG_DIR` is set but empty or relative.
 - A posting run with no account email to scan for.
 - A posting run from a checkout with uncommitted changes.
@@ -125,10 +289,11 @@ A refusal exits 2 and posts nothing. The reasons, roughly in the order the tool 
 - The repository is public and no `--terms` list was given. The model does not run. Only a clear answer from GitHub that the repository is private skips this check and the next one.
 - The repository is public and the review carries a listed term (see "The public-repository scan" below). This applies to dry runs too, and the same fields are blanked.
 - The model's summary, or a finding's title or detail, holds a line that could be read as the provenance line (see "What it is"). This applies to dry runs too, and the same fields are blanked. The prompt tells the model not to write one, but a pull request whose text still gets it to ends here, with nothing posted and so no approval.
-- A posting run against a pull request that is not open, unless the run is `--comment-only` or the repository's `mode` is `comment-only`.
+- A posting run against a pull request that is not open, unless it is a `review` run with `--comment-only`. A repository's `comment-only` mode does not lift this by itself, and `phase-b` has no such exception.
+- A posting run when the App already has a review on the head commit (see "One review per head").
 - `--expect-head` was given and the fetched head does not match it. `snapshot` prints nothing, and `review` never reaches the model.
 
-Under `--json`, some refusals carry a fixed `refusalCode` beside their message. `public-scan-unavailable` is decided before the model step. The others come after it: `identity-hit`, `public-scan-hit`, `provenance-form`, `not-open` and `head-moved`. Any other refusal before the model step has no code, and neither has a changed base branch or changed-file count at post time.
+Under `--json`, some refusals carry a fixed `refusalCode` beside their message. `public-scan-unavailable` is decided before the model step. The others come after it: `identity-hit`, `public-scan-hit`, `provenance-form`, `not-open`, `head-moved` and `already-reviewed`. Any other refusal before the model step has no code under `--json`, and neither has a changed base branch, changed-file count or visibility at post time, or a pull request closed or merged after the tool read it.
 
 **The public-repository scan (#146).** It covers the rendered body and the same strings as the identity scan. The refusal names a hit by its number in the list, such as `personal term #3`, and no output carries the term. How a term is matched (`tools/pr-review/public-scan.ts`):
 
@@ -138,7 +303,7 @@ Under `--json`, some refusals carry a fixed `refusalCode` beside their message. 
 
 The scan also refuses listed commit ids that must not be named in public, from the `staleIds` key beside `terms` in the same file: a list of lowercase hex strings, 7 to 40 characters each. `review` refuses a file without the key, or with its name misspelled, because the ids would otherwise go unchecked with nothing said. Write `"staleIds": []` to check for none. An id is found by its first 7 characters, so a full id in the list also catches every short form of it down to 7. `premerge` ignores the key and accepts a file without it.
 
-One failure is neither a refusal nor a clean run. If GitHub accepted the post but its response failed the tool's validation, the run exits 1 after printing the review's id and URL, or `unknown` for whichever the response lacked, with a note that a review may already exist. Check the pull request before running again, or a second review lands beside the first.
+One failure is neither a refusal nor a clean run. If GitHub accepted the post but its response failed the tool's validation, the run exits 1 after printing the review's id and URL, or `unknown` for whichever the response lacked, with a note that a review may already exist. When the response names another author than the configured `botUserId`, the run exits 1 with a message that the review was posted and the id is wrong. Check the pull request before running again. A second run on that head finds the review and refuses, unless the `botUserId` is still wrong.
 
 A run also exits 1 with nothing posted when it cannot read the CI evidence whole. That is the head commit's workflow runs, the jobs of the runs that are this pull request's own CI, the check runs, every pull request that ever used the head branch, and this pull request's events. An error on any of them stops the run. So does a record with a missing or mistyped field, or a listing that changes or repeats an entry while it is read. A listing may take at most ten pages of 100. The workflow run, job and check run listings report their own length and may use all ten. The pull request and event listings do not, so only an empty page shows their end, and they stop the run above 900 entries.
 
@@ -175,7 +340,7 @@ The `claude` process does not inherit the environment you run the tool from. It 
 
 The built-in plugins need more than a fixed list. claude 2.1.283 and later load them in every session, headless included, and no other flag unloads them. The set changes server-side without a version bump and varies from one session to the next: on 2026-09-30 a session carried `cc-plugin-diff@builtin`, and on 2026-10-01 another carried `cc-plugin-agents-md@builtin`, `cc-plugin-telemetry@builtin` and `cc-plugin-plugin-authoring@builtin` instead. `enabledPlugins` takes exact names only, with no wildcard. So `BUILTIN_PLUGINS` in `runner.ts` is a starting list, and the runner reads each session's init event as it arrives, before the model does any work. When every plugin listed there is a built-in (path `builtin` and a source ending in `@builtin`), the runner kills that session and starts a new one with those names switched off as well, at most three launches in all. A session listing any other plugin is killed and rejected with no retry, and one still loading built-ins at the third launch is rejected too. The session that is finally judged still has to show an empty plugin list. Adding a name seen in a run to `BUILTIN_PLUGINS` saves the relaunch next time.
 
-Size caps in `tools/pr-review/types.ts` bound the diff, the post-change file contents and the number of files fetched. The scan of CI workflows for unpinned references has its own file, text and time limits in `tools/pr-review/ci-pins.ts`. A diff over its cap gets `COMMENT` without a model run, files past the fetch cap are listed in the body as omitted, only the first page of commit messages is read, and a run is cut off at the ceiling `runner.ts` sets. An author whose pull request is over the diff cap splits it into smaller ones, or the operator reviews it by hand and merges through the administrator bypass with a bypass-rationale comment (see CONTRIBUTING.md).
+Size caps in `tools/pr-review/types.ts` bound the diff, the post-change file contents and the number of files fetched. The scan of CI workflows for unpinned references has its own file, text and time limits in `tools/pr-review/ci-pins.ts`. The entry's `maxDiffBytes` can lower the diff cap. A diff over it gets `COMMENT` without a model run, files past the fetch cap are listed in the body as omitted, only the first page of commit messages is read, and a run is cut off at the ceiling `runner.ts` sets. An author whose pull request is over the diff cap splits it into smaller ones, or the operator reviews it by hand and merges through the administrator bypass with a bypass-rationale comment (see CONTRIBUTING.md).
 
 The check for a second provenance line does not catch letters and signs from other alphabets that look the same (a Cyrillic letter in the word, a ratio sign for the colon). Nor does it catch the word with another word or a list number in front of it, with an HTML entity in it, or with spaces between its letters. A person could misread such a line. `parseProvenance` does not, because it takes only the exact last line, which code writes. Anyone who can push to the repository can edit a posted review's body, so a reader must also check that the review was never edited.
 
@@ -207,18 +372,26 @@ Verification reads the reviewed repository's own required checks and CI workflow
       "dailyModelRuns": 20
     }
 
-**What takes effect today.** These fields decide a review:
+**What takes effect today.** These fields decide a review by either route:
 
 - `repo`, `ciWorkflowPath`, `requiredChecks` and `cannotVouchAdd` decide what CI vouches for.
 - `powershellSuiteCoverage` turns on the rule that a changed `.ps1` file needs a Pester suite CI runs. The rule knows this repository's layout only, so set it to `false` anywhere else.
 - `projectStandards` and `livingDocs` name the files the model is given from the reviewed repository (see "What it is"). Both now decide what the model reads, so check an entry written while they were only validated: a listed project standard that is missing at the base commit refuses every review of that repository. A pull request that edits one of them cannot be approved (see "Limits").
-- `mode` is `comment-only` or `post`. In `comment-only` mode every review of that repository is a `COMMENT`, with or without the `--comment-only` flag. The mode does not post anything by itself. Posting still needs `--post`.
+- `maxDiffBytes` is the largest diff the model is given, at most 600,000 bytes. A larger one gets a `COMMENT` with no model run.
+- `mode` is `comment-only` or `post`. In `comment-only` mode every review of that repository is a `COMMENT`, with or without the `--comment-only` flag. The mode does not post anything by itself. `review` still needs `--post`. The hub posts in both modes.
+- `app` names the App in `apps` whose `botUserId` tells its own earlier reviews apart (see "One review per head").
 - `docsVerdictLine` puts the Docs verdict section in the review body, or leaves it out (see "What it is").
+
+**What only the hub reads.** `review` and `snapshot` ignore these:
+
+- `dailyModelRuns`, the most model runs the hub starts for that repository in one UTC day.
+- `harness.pin`, the commit the hub's checkout has to be at.
+- `identityRef`, `publicScanRef` and the two references of each app, which `refs` prints for the operator's script. `review` takes the App ID and key through `--app-id` and stdin.
 
 **What is only validated today.** Later tasks of #146 will read the remaining fields. For now a value here must be valid but changes nothing:
 
-- In an entry: `app`, `mergeGuard`, `maxDiffBytes` and `dailyModelRuns`. So a lowered `maxDiffBytes` does not lower the diff cap, `dailyModelRuns` caps nothing and `mergeGuard: "on"` guards nothing.
-- At the top level: `harness`, `pollSeconds`, `apps`, `modelCredentialRef`, `identityRef`, `publicScanRef` and `guardReadAccount`. The App ID and key still arrive through `--app-id` and stdin.
+- In an entry: `mergeGuard`. So `mergeGuard: "on"` guards nothing.
+- At the top level: `harness.repo`, `pollSeconds`, `modelCredentialRef` and `guardReadAccount`.
 
 Every key is required at every level. The one exception is `workflowPath` on a check (#349). How three of the check and path keys work:
 

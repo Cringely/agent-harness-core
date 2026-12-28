@@ -67,6 +67,47 @@ describe("tool-state", () => {
     }
   });
 
+  // Bun loads an untracked frames.tsx in place of frames.ts, so a file only a local rule ignores can be
+  // code the reviewer runs. The root .gitignore is committed, so what it ignores stays clean.
+  test("an untracked file is dirty when only a rule outside the root .gitignore ignores it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pr-review-tool-state-"));
+    try {
+      git(dir, "init", "-q");
+      git(dir, "config", "user.name", "Fixture Person");
+      git(dir, "config", "user.email", "fixture@example.test");
+      mkdirSync(join(dir, "tools"));
+      writeFileSync(join(dir, "tools", "frames.ts"), "export {};");
+      writeFileSync(join(dir, ".gitignore"), "*.log\n");
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "fixture");
+      writeFileSync(join(dir, "tools", "run.log"), "fixture");
+      expect(toolState(dir).dirty).toBe(false);
+
+      const shadow = join(dir, "tools", "frames.tsx");
+      const infoExclude = join(dir, ".git", "info", "exclude");
+      const userExcludes = join(dir, ".git", "user-excludes");
+      const nested = join(dir, "tools", ".gitignore");
+      mkdirSync(join(dir, ".git", "info"), { recursive: true });
+      writeFileSync(userExcludes, "*.tsx\n");
+      const rules: Array<{ name: string; add: () => void; remove: () => void }> = [
+        { name: ".git/info/exclude", add: () => writeFileSync(infoExclude, "*.tsx\n"), remove: () => rmSync(infoExclude) },
+        { name: "core.excludesFile", add: () => git(dir, "config", "core.excludesFile", userExcludes), remove: () => git(dir, "config", "--unset", "core.excludesFile") },
+        { name: "a .gitignore that ignores itself", add: () => writeFileSync(nested, "*\n"), remove: () => rmSync(nested) },
+      ];
+      for (const { name, add, remove } of rules) {
+        add();
+        writeFileSync(shadow, "export {};");
+        expect([name, git(dir, "status", "--porcelain", "--untracked-files=all")]).toEqual([name, ""]);
+        expect([name, toolState(dir).dirty]).toEqual([name, true]);
+        rmSync(shadow);
+        remove();
+        expect([name, toolState(dir).dirty]).toEqual([name, false]);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   // A8.5: git treats an assume-unchanged tracked file as unchanged by definition, so a working-tree
   // edit underneath one never shows up in `git status --porcelain` at all; ls-files -v's lowercase
   // tag is the only place the divergence is visible.

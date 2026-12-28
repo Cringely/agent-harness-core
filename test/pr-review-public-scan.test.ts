@@ -39,6 +39,7 @@ describe("parsePublicScan()", () => {
     ["null", "null"],
     ["text that is not JSON", "{terms:"],
     ["nothing", ""],
+    ["a value nested too deeply to walk", `{"terms":["a"],"staleIds":${"[".repeat(100_000)}${"]".repeat(100_000)}}`],
   ])("refuses %s", (_label, raw) => {
     expect(parsePublicScan(raw).ok).toBe(false);
   });

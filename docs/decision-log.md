@@ -285,6 +285,48 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, the fixed floor.
 - Drafted by: coordinator, from a review finding. Decided by: coordinator, as a logged reversible default the operator may overturn.
 
+## 2026-12-28: a failed GitHub read in phase A is an error, not a refusal (#146)
+
+- Choice: when phase A hits anything it did not expect, a GitHub read that fails included, it prints no status line and exits 1. A refusal, with its code and exit 2, is only for a rule the tool applied on purpose. Nothing is written or posted in either case.
+- Why: the hub reads any exit but 0 and 2 as a failed phase. An outage reported as a refusal would look like a decision about the pull request.
+- Rejected: following the word in the spec's table, which lists a snapshot API error as a refusal. What the table requires, that no review happens, holds either way, and `review` already exits 1 for the same failure.
+- Exception: a 403 on a linked issue stays a refusal with its own code, `issue-forbidden`.
+- Exception: a 406 on the compare diff is taken as GitHub saying it will not render that diff, not as a failed read. It still ends in a file, or a `COMMENT` from `review`, that says no model review ran. `review` used to treat every failed read of the diff that way, and now exits 1 on the others.
+- Unproven: that the compare endpoint answers 406 at all. The captured 406 came from the pull request's own diff endpoint, and the compare diff was complete in that same capture (`tools/pr-review/acceptance/live-captures.md`, C5). A compare read of a diff GitHub refuses to render would settle it. Any other status there ends in exit 1 with nothing posted.
+- Flips if: the hub needs to tell an outage apart from a defect. It would then get a code of its own.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Failure modes that must fail closed.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: the token check in a phase's input accepts GitHub's current token form (#146)
+
+- Choice: a phase accepts a token of 20 to 4096 letters, digits, underscores, dots and hyphens. The stage 1 plan said 20 to 255 letters, digits and underscores, and is corrected.
+- Why: GitHub changed the form of App installation tokens. One minted for this App on 2026-12-28, of which only the shape was looked at, had 390 characters, the `ghs` prefix, two dots and a hyphen. The planned check refuses it, so no review could have run.
+- Rejected: matching the new form exactly, because GitHub says a token's text can change and should not be checked against a pattern. Dropping the check, because it keeps spaces, line breaks and control characters out of the Authorization header.
+- Flips if: GitHub mints a token with another character in it. The phase then refuses its input, and nothing is posted.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: a head commit gets one review from the App (#146)
+
+- Choice: a posting run refuses with `already-reviewed` when the App has any review on the head commit. A `COMMENT` counts, and so does a dismissed review. It applies to `phase-b` and, until it is retired, to `review --post`.
+- Scope: the check reads the reviews of the pull request under review. The same commit in a second pull request gets a review of its own there.
+- Why: the design reviews a head once, and an approval after `comment-only` mode needs a fresh push. A run after a post whose answer was lost must not add a second review. If a dismissed review did not count, anyone who can dismiss one could repeat the model on the same commit until it approved.
+- Rejected: leaving `review` out until it is retired. The stage 1 plan puts the check in the pipeline both use, and an exception would leave the second review possible on the only path in use today.
+- Cost: `review-merge` runs `review --post`, so a run that stops after the review was posted cannot be repeated on that head. It needs a new commit or a merge by hand.
+- Flips if: that cost shows up often before the hub replaces `review`.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Topology and Failure modes that must fail closed.
+- Drafted by: the agent that built it. Decided by: that agent, following the approved plan, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: phase B refuses a pull request that is not open, in comment-only mode too (#146)
+
+- Choice: `phase-b` refuses with `not-open` whatever the repository's mode. `review` keeps its exception for a run with the `--comment-only` flag until that command is retired. The mode alone no longer opens it there.
+- Why: the spec's failure table refuses there with no exception, and the hub reviews a pull request to get it merged.
+- Rejected: dropping the exception from `review` as well. It is one condition, and a person can still use it to have a merged pull request reviewed afterwards.
+- Cost: `review` on a closed pull request of a `comment-only` repository needs the flag, where the mode used to be enough.
+- Flips if: the hub is asked to review merged pull requests.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Failure modes that must fail closed.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn. That `review` now needs the flag was the choice of the agent that built it, on the same terms.
+
 ## 2026-12-28: a diff that ends in a pure rename, a mode change or an empty file reads as cut (#146)
 
 - Choice: when the last section of a diff is one of those three, its file is listed as uncovered, which withholds approval.
@@ -301,4 +343,55 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Why: GitHub reads `action.yaml` only when there is no `action.yml`. When one side of a pull request deletes the first and the other edits the second, the merge runs a file the scan never read.
 - Rejected: scanning both files. It costs the same one extra request for each folder and more code, and no folder needs both.
 - Cost: a repository whose CI calls such a folder at the base commit fails every review until the operator merges its removal by hand.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: the reviewer keeps its pinned CLI in a private folder on PATH (#146)
+
+- Choice: the `claude` release stays pinned in code. The operator keeps a copy of it in a folder that comes first on `PATH` for the hub's process, and the refusal names the version found and the version needed.
+- Why: the CLI on the operator's machine updates itself several times a week, so the installed copy soon fails the check. `PATH` is already handed to every child, so the version check and the model run use the same copy with no new setting.
+- Rejected: a hub config key for the program's path, because it is one more value that can point the reviewer at another program. Accepting any newer release, because a release can change what a flag means.
+- Cost: the operator replaces the copy each time the pin is raised.
+- Flips if: the stage 2 container installs the CLI by exact version and checksum, as the design says.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: what a hub pass does when something cannot be read (#146)
+
+- Choice: the pass follows the spec's failure table, which separates cases the stage 1 plan joins. An App or installation that cannot be read, or an installation not limited to selected repositories, stops the pass with an error. A repository that is not in the installation is reported as refused, and the others continue. A pull request whose draft state, checks, bindings or reviews cannot be read is skipped with the code `unreadable`, and the next pass tries it again.
+- Added, because the table does not name them: any other failure to mint a token stops the pass too, a permission the installation has not accepted included. A repository whose pull requests cannot be listed is an error, and the others continue.
+- Rejected: the plan's single rule, which stops the pass for a repository that is only missing from the installation. One entry added to the config too early would then stop the reviews of every other repository.
+- The output line's `pr` is `null` on a line about a repository, where the plan has a number. A made-up number could be taken for a pull request.
+- `event`, `counts` and `reviewId` are filled in only when a review was posted. A refused `phase-b` reports the event it would have posted, and an `APPROVE` on a refused line could be read as an approval.
+- Cost: a pass whose only trouble is an unreadable pull request exits 0. The line says `unreadable`.
+- Unproven: that GitHub answers 404 for a repository outside the installation. Its documentation lists that answer, and no live capture exists. Any other answer stops the pass.
+- Flips if: an unattended hub needs its exit code alone to show an unread pull request.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Failure modes that must fail closed.
+- Drafted by: the agent that built it. Decided by: coordinator for the three cases of the table, the agent for the rest, as logged reversible defaults the operator may overturn.
+
+## 2026-12-28: the hub keeps its run directories (#146)
+
+- Choice: each review leaves a directory in the state directory with the model's answer and the stderr of both phases. The hub never deletes one. The operator does.
+- Why: the log is the only place that holds the message behind a failed phase, because the hub's own output holds fixed codes alone.
+- Rejected: deleting the directory after a posted review. It would remove the one record of what the model answered when a posted review looks wrong.
+- Cost: model output about private repositories stays on the operator's disk until it is deleted by hand. The state directory is outside every checkout.
+- Flips if: the stage 2 container runs unattended. It would then need a limit on their age.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: a deleted linked issue is skipped (#146)
+
+- Choice: a 410 for an issue the pull request closes skips that issue, as a 404 already does, and the review runs without it.
+- Why: GitHub documents 410 for a deleted issue. Taken as a failed read, it failed `phase-a` on every pass, and each of those failures used one of the repository's `dailyModelRuns`, until no other pull request there could be reviewed that day.
+- Rejected: a refusal. `issue-forbidden` is not a refusal the store records, so the head would still use a run on every pass.
+- Cost: an issue read before it was deleted is no longer seen by the next review.
+- Unproven: the 410 itself. It is GitHub's documented answer, and no live capture exists. A repository with its issues turned off may answer 410 as well, and its issues would then be skipped too. Only an administrator of the repository can delete an issue or turn them off.
+- Flips if: an enrolled repository needs reviews to stop while its issues are turned off.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: a wrong bot user id ends the pass (#146)
+
+- Choice: when GitHub credits a posted review to another account than `botUserId`, `phase-b` prints the code `wrong-bot-user-id` with its exit 1, and a `pass` stops there. The plan has one code, `phase-b-failed`, for every failure of `phase-b`.
+- Why: with a wrong id the hub does not see the App's own reviews. A pass that went on posted on every ready pull request, and a later one could approve a head the first had rejected.
+- Rejected: stopping the pass on every `phase-b-failed`. One pull request whose post always fails would then hold back the ones after it on every pass until the cap.
+- Cost: every run started before the id is corrected still posts one more review.
+- Flips if: an unattended hub starts passes by itself. It would then have to check the id before the first post.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.

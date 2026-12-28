@@ -27,7 +27,7 @@ export async function readPolicyDocs(
   for (const path of policy.projectStandards) {
     const content = await readAtBase(path);
     if (content === null || content.trim() === "") {
-      throw new RefusalError("a configured project standards file is missing or empty at the base commit; nothing was posted");
+      throw new RefusalError("a configured project standards file is missing or empty at the base commit; nothing was posted", "project-standards");
     }
     projectStandards.push({ path, content });
   }

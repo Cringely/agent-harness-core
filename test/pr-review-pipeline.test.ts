@@ -81,12 +81,21 @@ const runnerWith = (findings: Finding[], summary = "s") =>
   new FakeRunner({ ok: true, output: { summary, findings, observed_instructions: [] }, model: "claude-opus-5-5", tools: ["StructuredOutput"] });
 
 class FakePoster implements ReviewPoster {
-  posts: Array<{ commitId: string; event: ReviewEvent; body: string }> = [];
-  constructor(private readonly head: string = HEAD) {}
+  posts: Array<{ commitId: string; event: ReviewEvent; body: string; botUserId: number }> = [];
+  // What appReviewExistsOnHead was asked, and what it answers.
+  asked: Array<[number, string]> = [];
+  constructor(
+    private readonly head: string = HEAD,
+    private readonly reviewed: unknown = false,
+  ) {}
   async currentHeadSha() {
     return this.head;
   }
-  async postReview(input: { commitId: string; event: ReviewEvent; body: string }) {
+  async appReviewExistsOnHead(botUserId: number, headSha: string) {
+    this.asked.push([botUserId, headSha]);
+    return this.reviewed as boolean;
+  }
+  async postReview(input: { commitId: string; event: ReviewEvent; body: string; botUserId: number }) {
     this.posts.push(input);
     return { id: 1, htmlUrl: "https://example.test/review/1" };
   }
@@ -104,6 +113,7 @@ const deps = (overrides: Partial<ReviewDeps> = {}): ReviewDeps => ({
   toolDirty: false,
   policy: POLICY,
   publicScan: null,
+  botUserId: 1001,
   ...overrides,
 });
 
@@ -114,7 +124,7 @@ describe("runReview(): the posted event follows severities and CI, never prose",
     const poster = new FakePoster();
     const outcome = await runReview(deps({ runner: runnerWith([finding("fails-open")]), poster }), OPTIONS);
     expect(outcome.status).toBe("posted");
-    expect(poster.posts).toEqual([{ commitId: HEAD, event: "REQUEST_CHANGES", body: outcome.body }]);
+    expect(poster.posts).toEqual([{ commitId: HEAD, event: "REQUEST_CHANGES", body: outcome.body, botUserId: 1001 }]);
   });
 
   test("only below-floor findings with CI passed posts APPROVE", async () => {
@@ -277,6 +287,15 @@ describe("runReview(): reviewer failures and caps", () => {
     expect(outcome.event).toBe("COMMENT");
   });
 
+  test("the policy's lower cap binds, and a diff of exactly its size is reviewed", async () => {
+    const runner = runnerWith([]);
+    const source = { snapshot: async () => snapshot({ diff: "x".repeat(11) }) };
+    expect((await runReview(deps({ runner, source, policy: { ...POLICY, maxDiffBytes: 10 } }), OPTIONS)).event).toBe("COMMENT");
+    expect(runner.calls).toBe(0);
+    expect((await runReview(deps({ runner, source, policy: { ...POLICY, maxDiffBytes: 11 } }), OPTIONS)).event).toBe("APPROVE");
+    expect(runner.calls).toBe(1);
+  });
+
   test("an unavailable diff is not sent to the model", async () => {
     const runner = runnerWith([]);
     const outcome = await runReview(deps({ runner, source: { snapshot: async () => snapshot({ diff: null }) } }), OPTIONS);
@@ -305,6 +324,58 @@ describe("runReview(): commentOnly", () => {
     const outcome = await runReview(deps(), { commentOnly: undefined as unknown as boolean });
     expect(outcome.event).toBe("COMMENT");
     expect(outcome.computedEvent).toBe("APPROVE");
+  });
+});
+
+// #146: the mode is the operator's, so no caller can post more than a COMMENT for a comment-only entry.
+describe("runReview(): the policy's mode", () => {
+  const limited = (mode: unknown) => ({ policy: { ...POLICY, mode } as unknown as RepoPolicy });
+
+  test.each(["comment-only", undefined, "POST", true])("a mode of %p posts COMMENT when the caller asked for the computed event", async (mode) => {
+    for (const [findings, computed] of [[[], "APPROVE"], [[finding("security")], "REQUEST_CHANGES"]] as const) {
+      const poster = new FakePoster();
+      const outcome = await runReview(deps({ poster, runner: runnerWith([...findings]), ...limited(mode) }), { commentOnly: false });
+      expect([outcome.computedEvent, outcome.event, poster.posts[0]!.event]).toEqual([computed, "COMMENT", "COMMENT"]);
+      expect(outcome.body).toContain(`**Computed event, not posted:** ${computed}`);
+    }
+  });
+
+  // Only the review command's own flag lets a COMMENT onto one.
+  test.each([["comment-only"], ["post"], [undefined]])("the mode %p does not let a review onto a pull request that is not open", async (mode) => {
+    const poster = new FakePoster();
+    const source = { snapshot: async () => snapshot({ isOpen: false }) };
+    expect((await runReview(deps({ source, poster, ...limited(mode) }), OPTIONS)).refusalCode).toBe("not-open");
+    expect(poster.posts).toEqual([]);
+  });
+});
+
+// #146: one App review per head.
+describe("runReview(): an App review already on the head", () => {
+  test("refuses with nothing posted, and the question names the bot and the reviewed head", async () => {
+    const poster = new FakePoster(HEAD, true);
+    const outcome = await runReview(deps({ poster }), OPTIONS);
+    expect([outcome.status, outcome.refusalCode, poster.posts]).toEqual(["refused", "already-reviewed", []]);
+    expect(poster.asked).toEqual([[1001, HEAD]]);
+  });
+
+  test("a COMMENT is held to it too", async () => {
+    const poster = new FakePoster(HEAD, true);
+    expect((await runReview(deps({ poster }), { commentOnly: true })).refusalCode).toBe("already-reviewed");
+  });
+
+  test("only a literal false lets the review through", async () => {
+    const poster = new FakePoster(HEAD, null);
+    expect((await runReview(deps({ poster }), OPTIONS)).refusalCode).toBe("already-reviewed");
+    expect(poster.posts).toEqual([]);
+  });
+
+  test("an answer that cannot be had stops the run, nothing posted", async () => {
+    const poster = new FakePoster();
+    poster.appReviewExistsOnHead = async () => {
+      throw new Error("listing failed");
+    };
+    await expect(runReview(deps({ poster }), OPTIONS)).rejects.toThrow("listing failed");
+    expect(poster.posts).toEqual([]);
   });
 });
 
@@ -398,7 +469,7 @@ describe("runReview(): #155 expect-head, checked before the model runs", () => {
     const poster = new FakePoster();
     const outcome = await runReview(deps({ poster }), { commentOnly: false, expectHead: HEAD });
     expect(outcome.status).toBe("posted");
-    expect(poster.posts).toEqual([{ commitId: HEAD, event: "APPROVE", body: outcome.body }]);
+    expect(poster.posts).toEqual([{ commitId: HEAD, event: "APPROVE", body: outcome.body, botUserId: 1001 }]);
   });
 
   // Omitting expectHead (undefined) and passing expectHead: null are both "no expectation": every

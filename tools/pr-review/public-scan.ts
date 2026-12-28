@@ -35,14 +35,17 @@ function holds(folded: string, entry: string): boolean {
 // the scan out unnoticed. A reason reads after the caller's own noun ("the public scan is not ...").
 export function parsePublicScan(raw: string): { ok: true; value: PublicScan } | { ok: false; reason: string } {
   let parsed: unknown;
+  let repeatsKey: boolean;
   try {
     parsed = JSON.parse(raw);
+    // In here because it walks the parsed value, and nesting deep enough overflows the stack.
+    repeatsKey = hasRepeatedKey(raw, parsed);
   } catch {
-    return { ok: false, reason: "is not valid JSON" };
+    return { ok: false, reason: "is not valid JSON, or nests too deeply to check" };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, reason: "is not a JSON object" };
   if (Object.keys(parsed).sort().join() !== "staleIds,terms") return { ok: false, reason: "must hold the keys terms and staleIds and no other" };
-  if (hasRepeatedKey(raw, parsed)) return { ok: false, reason: "repeats a key" };
+  if (repeatsKey) return { ok: false, reason: "repeats a key" };
   const { terms, staleIds } = parsed as Record<string, unknown>;
   if (!Array.isArray(terms) || terms.length === 0) return { ok: false, reason: "must hold terms as a list with at least one entry" };
   const badTerm = terms.findIndex((term) => typeof term !== "string" || !holds(fold(term), term));

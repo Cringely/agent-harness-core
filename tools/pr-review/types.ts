@@ -171,7 +171,11 @@ export interface PostedReview {
 
 export interface ReviewPoster {
   currentHeadSha(): Promise<string>;
-  postReview(input: { commitId: string; event: ReviewEvent; body: string }): Promise<PostedReview>;
+  // Whether the App, by its bot user id, already has a review on that commit, whatever its event and
+  // whether or not it was dismissed since. Throws when the reviews cannot all be read.
+  appReviewExistsOnHead(botUserId: number, headSha: string): Promise<boolean>;
+  // Throws when the review was posted under another account than botUserId.
+  postReview(input: { commitId: string; event: ReviewEvent; body: string; botUserId: number }): Promise<PostedReview>;
 }
 
 export interface PromptPair {
@@ -179,8 +183,9 @@ export interface PromptPair {
   userPrompt: string;
 }
 
-// `reason` is code-authored and may be rendered into the public body. `diagnostic` is for the
-// operator's console only and is never rendered.
+// `reason` may be rendered into the public body. A live runner writes it in code. One read from a
+// model-run artifact is untrusted text (model-run.ts), so runReview() scans it like the model's words.
+// `diagnostic` is for the operator's console only and is never rendered.
 export type RunnerResult =
   | { ok: true; output: unknown; model: string; tools: string[] }
   | { ok: false; reason: string; diagnostic?: string };
@@ -223,7 +228,7 @@ export interface RepoPolicy {
   readonly repo: string;
   // The key in HubConfig.apps of the App that reviews this repository.
   readonly app: string;
-  // Anything but the literal "post" limits every review to COMMENT (cli.ts).
+  // Anything but the literal "post" limits every review to COMMENT (pipeline.ts).
   readonly mode: "comment-only" | "post";
   readonly mergeGuard: "off" | "on";
   readonly ciWorkflowPath: string;
@@ -270,14 +275,36 @@ export type DeterministicRefusalCode = (typeof DETERMINISTIC_REFUSAL_CODES)[numb
 
 // #146: why a review was refused, as a fixed code, so the hub can report and store the reason without
 // any text a pull request or a model wrote.
-export type RefusalCode =
-  | DeterministicRefusalCode
-  | "public-scan-unavailable"
-  | "not-open"
-  | "head-moved"
-  | "base-changed"
-  | "already-reviewed"
-  | "artifact-mismatch";
+export const REFUSAL_CODES = [
+  ...DETERMINISTIC_REFUSAL_CODES,
+  "public-scan-unavailable",
+  "not-open",
+  "head-moved",
+  "base-changed",
+  "visibility-changed",
+  "already-reviewed",
+  "artifact-mismatch",
+] as const;
+export type RefusalCode = (typeof REFUSAL_CODES)[number];
+
+// #146: every code a phase can print, those of a thrown RefusalError included. The hub passes on no code
+// that is not in it, so a code added to a phase and not here makes that refusal read as a failed phase.
+export const PHASE_REFUSAL_CODES = [
+  ...REFUSAL_CODES,
+  "refused",
+  "working-directory",
+  "out-path",
+  "child-input",
+  "identity",
+  "tool-dirty",
+  "cli-version",
+  "project-standards",
+  "issue-forbidden",
+  "expect-head",
+  "wrong-repo",
+  "artifact-invalid",
+] as const;
+export type PhaseRefusalCode = (typeof PHASE_REFUSAL_CODES)[number];
 
 // Size caps. Each bounds what an attacker-sized pull request can make one review cost.
 // MAX_DIFF_BYTES: larger diffs get COMMENT without a model run. Round one of #98, the largest
@@ -295,12 +322,22 @@ export const MAX_HEAD_FILE_FETCHES = 50;
 
 // Thrown for every refusal (a review that will not run, will not post, will not merge). The CLI
 // entry point catches this by type and maps it to exit code 2, distinct from an uncaught defect.
+// #146: code is fixed text for a caller that must not repeat the message, such as a phase's status line.
 export class RefusalError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly code: string = "refused",
+  ) {
     super(message);
     this.name = "RefusalError";
   }
 }
+
+// A review went up, and GitHub names another author than the configured botUserId. Not a refusal, because
+// the review is there. It has a code of its own, which phase B prints, because with a wrong id every later
+// post is a second review too, and the hub has to stop on it.
+export const WRONG_BOT_USER = "wrong-bot-user-id";
+export class WrongBotUserError extends Error {}
 
 // The four items below are hoisted here because the plan defined each one twice, identically, in
 // files this task does not own (findings.ts/render.ts for the two Sets below; verdict.ts/render.ts

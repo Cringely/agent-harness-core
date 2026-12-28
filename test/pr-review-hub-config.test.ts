@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_HUB_CONFIG_BYTES, loadHubConfig, parseHubConfig, parseRepoEntry, resolvePolicy } from "../tools/pr-review/hub-config";
+import { MAX_HUB_CONFIG_BYTES, loadHubConfig, parseHubConfig, parseRepoEntry, resolveReviewer } from "../tools/pr-review/hub-config";
 import { checkOutsideCheckout } from "../tools/pr-review/outside-checkout";
 import { extraWorkflowPaths } from "../tools/pr-review/repo-policy";
 import { REPO_ROOT } from "../tools/pr-review/tool-state";
@@ -261,7 +261,7 @@ describe("parseHubConfig(): refuses", () => {
     const raw = configWith([entry({ repo: "owner/sibling" }), bad]);
     expect(reasonOf(parseHubConfig(raw))).toStartWith(`repos[1].${at}: `);
     for (const repo of ["owner/sibling", "owner/example"]) {
-      expect(() => resolvePolicy(repo, "/abs/hub.json", () => parseHubConfig(raw))).toThrow(RefusalError);
+      expect(() => resolveReviewer(repo, "/abs/hub.json", () => parseHubConfig(raw))).toThrow(RefusalError);
     }
     expect(parseHubConfig(configWith([entry({ repo: "owner/sibling" })])).ok).toBe(true);
   });
@@ -494,18 +494,28 @@ describe("checkOutsideCheckout()", () => {
   });
 });
 
-describe("resolvePolicy()", () => {
+describe("resolveReviewer()", () => {
+  test("gives the entry with the bot user id of its own app", () => {
+    const { reviewer } = exampleConfig().apps;
+    const text = configWith([entry({ app: "other" }), entry({ repo: "owner/name" })], { apps: { reviewer, other: { ...reviewer, botUserId: 2002 } } });
+    const resolved = (repo: string) => resolveReviewer(repo, "/abs/hub.json", () => parseHubConfig(text));
+    expect([resolved("owner/example").policy.app, resolved("owner/example").botUserId]).toEqual(["other", 2002]);
+    expect([resolved("owner/name").policy.app, resolved("owner/name").botUserId]).toEqual(["reviewer", 1001]);
+  });
+});
+
+describe("resolveReviewer(): the lookup", () => {
   const loaded = (entries: unknown[]) => () => parseHubConfig(configWith(entries));
 
   test("a listed repository resolves to its entry", () => {
-    const policy = resolvePolicy("owner/example", "/abs/hub.json", loaded([entry({ repo: "owner/other" }), entry()]));
+    const { policy } = resolveReviewer("owner/example", "/abs/hub.json", loaded([entry({ repo: "owner/other" }), entry()]));
     expect(policy.repo).toBe("owner/example");
     expect(policy.ciWorkflowPath).toBe(".github/workflows/ci.yml");
     expect(policy.powershellSuiteCoverage).toBe(false);
   });
 
   test("an unknown repository refuses, naming no check and no other repository from the file", () => {
-    const message = refusalOf(() => resolvePolicy("owner/unlisted", "/abs/hub.json", loaded([entry({ repo: "owner/other" })])));
+    const message = refusalOf(() => resolveReviewer("owner/unlisted", "/abs/hub.json", loaded([entry({ repo: "owner/other" })])));
     expect(message).not.toContain("owner/other");
     expect(message).not.toContain("build");
     expect(message).not.toContain("hub.json");
@@ -513,22 +523,22 @@ describe("resolvePolicy()", () => {
 
   // This repository has no built-in policy: a config that does not list it reviews nothing here.
   test("this repository refuses too when the file does not list it", () => {
-    expect(() => resolvePolicy(EXAMPLE_POLICY.repo, "/abs/hub.json", loaded([entry()]))).toThrow(RefusalError);
+    expect(() => resolveReviewer(EXAMPLE_POLICY.repo, "/abs/hub.json", loaded([entry()]))).toThrow(RefusalError);
   });
 
   test("lookup is exact: a case-only mismatch refuses", () => {
-    expect(() => resolvePolicy("Owner/Example", "/abs/hub.json", loaded([entry()]))).toThrow(RefusalError);
+    expect(() => resolveReviewer("Owner/Example", "/abs/hub.json", loaded([entry()]))).toThrow(RefusalError);
   });
 
   test("an invalid file refuses, naming the key path and no other repository", () => {
-    const message = refusalOf(() => resolvePolicy("owner/example", "/abs/hub.json", loaded([entry(), entry({ repo: "owner/other", mode: "x" })])));
+    const message = refusalOf(() => resolveReviewer("owner/example", "/abs/hub.json", loaded([entry(), entry({ repo: "owner/other", mode: "x" })])));
     expect(message).toContain("repos[1].mode");
     expect(message).not.toContain("owner/other");
   });
 
   test("a real file on disk: listed resolves, unlisted refuses without the path", () => {
     const path = writeConfig(configWith([entry()]));
-    expect(resolvePolicy("owner/example", path).repo).toBe("owner/example");
-    expect(refusalOf(() => resolvePolicy("owner/unlisted", path))).not.toContain(TMP);
+    expect(resolveReviewer("owner/example", path).policy.repo).toBe("owner/example");
+    expect(refusalOf(() => resolveReviewer("owner/unlisted", path))).not.toContain(TMP);
   });
 });

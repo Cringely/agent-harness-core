@@ -10,7 +10,7 @@
 // exercised against a fake `claude` written at runtime and run by bun itself.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { basename, delimiter, dirname, join, parse, resolve } from "node:path";
 import { FINDINGS_JSON_SCHEMA } from "../tools/pr-review/findings";
@@ -141,6 +141,19 @@ describe("the claude CLI version pin", () => {
     [{ exitCode: 1, stdout: `${CLAUDE_CLI_VERSION} (Claude Code)` }],
   ])("checkClaudeVersion refuses %o", (r) => expect(checkClaudeVersion(() => r)).toBeString());
 
+  // The CLI updates itself, so this is what the operator sees most often. Nothing else of its output is
+  // repeated.
+  test.each<[string, { exitCode: number; stdout: string }, string]>([
+    ["another release", { exitCode: 0, stdout: "2.1.999 (X:/somewhere)\n" }, "2.1.999"],
+    ["output that names no release", { exitCode: 0, stdout: "X:/somewhere\n" }, CLAUDE_CLI_VERSION],
+    ["a claude that fails", { exitCode: 1, stdout: "X:/somewhere\n" }, CLAUDE_CLI_VERSION],
+  ])("for %s the problem names the version found, when there is one, and the version needed", (_label, outcome, found) => {
+    const problem = checkClaudeVersion(() => outcome);
+    expect(problem).toContain(found);
+    expect(problem).toContain(CLAUDE_CLI_VERSION);
+    expect(problem).not.toContain("somewhere");
+  });
+
   // A start failure can name a path, and the problem string can reach a refusal line.
   test("checkClaudeVersion reports a claude that cannot start without quoting the error", () => {
     const problem = checkClaudeVersion(() => {
@@ -193,6 +206,47 @@ describe("the claude CLI version pin", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 20_000);
+
+  // A release checked under one path and run from another would leave the pin checking nothing. Two
+  // fakes on PATH, each of which records that it ran and as what. The parent checks and then starts a
+  // child with the allowlisted environment, as the hub starts phase A, and the child checks and runs.
+  test("the version check and the model run start the same claude, the first on PATH, in the hub and in its child alike", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pr-review-two-claudes-"));
+    try {
+      const log = join(dir, "ran.log");
+      const script = join(dir, "fake.ts");
+      writeFileSync(
+        script,
+        `import { appendFileSync } from "node:fs";\nconst [which, first] = process.argv.slice(2);\nappendFileSync(${JSON.stringify(log)}, \`\${which} \${first}\\n\`);\nif (first === "--version") console.log("${CLAUDE_CLI_VERSION} (Claude Code)");\n`,
+      );
+      const bins = ["pinned", "updated"].map((name) => {
+        const bin = join(dir, name);
+        mkdirSync(bin);
+        if (process.platform === "win32") writeFileSync(join(bin, "claude.cmd"), `@"${process.execPath}" "${script}" ${name} %*\r\n`);
+        else {
+          writeFileSync(join(bin, "claude"), `#!/bin/sh\nexec "${process.execPath}" "${script}" ${name} "$@"\n`);
+          chmodSync(join(bin, "claude"), 0o755);
+        }
+        return bin;
+      });
+      const from = (name: string) => JSON.stringify(join(import.meta.dir, "..", "tools", "pr-review", name));
+      const child = join(dir, "child.ts");
+      writeFileSync(
+        child,
+        `import { ClaudeCliRunner, checkClaudeVersion } from ${from("runner")};\nif (checkClaudeVersion() !== null) process.exit(1);\nawait new ClaudeCliRunner().run({ systemPrompt: "s", userPrompt: "u" });\n`,
+      );
+      const parent = join(dir, "parent.ts");
+      writeFileSync(
+        parent,
+        `import { allowlistedEnv } from ${from("child-env")};\nimport { checkClaudeVersion } from ${from("runner")};\nif (checkClaudeVersion() !== null) process.exit(1);\nprocess.exit(Bun.spawnSync([process.execPath, ${JSON.stringify(child)}], { env: allowlistedEnv(process.env) }).exitCode);\n`,
+      );
+      const run = Bun.spawnSync([process.execPath, parent], { cwd: dir, env: { ...process.env, PATH: [...bins, process.env.PATH ?? ""].join(delimiter) } });
+      expect(run.exitCode).toBe(0);
+      expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["pinned --version", "pinned --version", "pinned -p"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 describe("neutralWorkingDirectory()", () => {

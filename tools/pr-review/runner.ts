@@ -78,10 +78,11 @@ export const RUN_TIMEOUT_MS = 20 * 60 * 1000;
 // A session still loading built-ins after that is refused rather than chased.
 export const MAX_ATTEMPTS = 3;
 
-// The claude release the reviewer is meant to run. Not enforced yet: nothing calls
-// checkClaudeVersion() until the hub's preflight lands (#146). A new release can
-// change what a flag means, or make --bare the default for -p, which skips the stored login. Before raising
-// this, check that claudeArgs() still passes no --bare and that the login still works.
+// The claude release the reviewer is meant to run (#146). The phase-a command enforces it, and so does
+// preflight() in hub.ts, which the hub's pass and pr commands run before they mint a token. review does
+// not. A new release can change what a flag means, or make --bare the default for -p, which skips the
+// stored login. Before raising this, check that claudeArgs() still passes no --bare and that the login
+// still works.
 export const CLAUDE_CLI_VERSION = "2.1.358";
 
 // The root of the filesystem holding the temp directory: the drive root on Windows, "/" elsewhere.
@@ -107,15 +108,36 @@ function sameCwd(a: string, b: string): boolean {
   return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
+// The processes a process started, theirs included, parents first. POSIX only. One whose own parent has
+// already exited is not found. An empty list when ps is missing, as in some small container images.
+function descendantsOf(pid: number): number[] {
+  const children = new Map<number, number[]>();
+  try {
+    const listed = Bun.spawnSync(["ps", "-A", "-o", "pid=,ppid="], { env: allowlistedEnv(process.env), stdout: "pipe", stderr: "ignore" });
+    for (const line of listed.stdout.toString().split("\n")) {
+      const [child, parent] = line.trim().split(/\s+/).map(Number);
+      if (child && parent) children.set(parent, [...(children.get(parent) ?? []), child]);
+    }
+  } catch {
+    return [];
+  }
+  const found = [...(children.get(pid) ?? [])];
+  // The list grows while it is walked, until no process on it has children.
+  for (const next of found) found.push(...(children.get(next) ?? []));
+  return found;
+}
+
 // I4: best-effort process-tree cleanup on a timed-out run. On POSIX, run() spawns the child
 // detached, so it leads its own process group; a negative pid signals the whole group, and the
 // group id stays valid as long as any member is alive, even after the leader itself has already
-// exited, which is exactly what a descendant holding a pipe open produces. On win32, taskkill's /T
+// exited, which is exactly what a descendant holding a pipe open produces. The hub (hub.ts) ends a phase
+// this way too, and the claude process that phase started leads a group of its own, so the descendants
+// are listed first and each one's group is signaled as well (#146). On win32, taskkill's /T
 // walks the process tree by the target's recorded parent link, but only for a PID still alive: a
 // process that has already exited by the time the deadline fires leaves any descendant it spawned
 // unreachable by this call. Either way, the deadline race in run() is what actually bounds the
 // wait; this call only decides whether the descendant is still running afterward.
-function killProcessTree(pid: number): void {
+export function killProcessTree(pid: number): void {
   if (process.platform === "win32") {
     try {
       Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { env: allowlistedEnv(process.env), stdout: "ignore", stderr: "ignore" });
@@ -123,10 +145,12 @@ function killProcessTree(pid: number): void {
       // taskkill missing or unreachable; nothing more to try.
     }
   } else {
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
-      // ESRCH: the group already has no living members.
+    for (const target of [pid, ...descendantsOf(pid)].flatMap((id) => [-id, id])) {
+      try {
+        process.kill(target, "SIGKILL");
+      } catch {
+        // ESRCH: no such process, or a group with no living members.
+      }
     }
   }
 }
@@ -369,6 +393,14 @@ async function runAttempt(proc: Bun.Subprocess<"pipe", "pipe", "pipe">, userProm
   return { kind: "finished", result: parsed.ok ? parsed : { ...parsed, diagnostic: stderr.slice(0, 2_000) } };
 }
 
+// The one lookup behind the version check and the model run, so the release that was checked is the one
+// that runs. It takes the first claude on the PATH this process started with, and PATHEXT decides between
+// two in one directory on Windows. PATH is on the child allowlist, so a phase the hub starts looks through
+// the same directories.
+function findClaude(): string | null {
+  return Bun.which("claude");
+}
+
 export class ClaudeCliRunner implements ReviewerRunner {
   private readonly command: string[];
   private readonly timeoutMs: number;
@@ -376,7 +408,7 @@ export class ClaudeCliRunner implements ReviewerRunner {
   // `command` is a test seam. cli.ts never passes it, and nothing on the command line or in the
   // environment reaches it, so it cannot swap the reviewer for another program in production.
   constructor(options: { command?: string[]; timeoutMs?: number } = {}) {
-    const claude = Bun.which("claude");
+    const claude = findClaude();
     this.command = options.command ?? (claude ? [claude] : []);
     this.timeoutMs = options.timeoutMs ?? RUN_TIMEOUT_MS;
   }
@@ -477,7 +509,7 @@ export function parseClaudeVersion(stdout: string): string | null {
 // Started like every other child: the allowlisted environment and a fresh empty directory, so no
 // file in the caller's directory can configure it.
 function runClaudeVersion(): { exitCode: number; stdout: string } {
-  const claude = Bun.which("claude");
+  const claude = findClaude();
   if (!claude) return { exitCode: 1, stdout: "" };
   const cwd = mkdtempSync(join(tmpdir(), "pr-review-version-"));
   try {
@@ -494,16 +526,19 @@ function runClaudeVersion(): { exitCode: number; stdout: string } {
   }
 }
 
-// Null when the installed CLI is the pinned release, otherwise what to tell the operator. Neither
-// message quotes the CLI's output or an error, which can carry a path.
+// Null when the installed CLI is the pinned release, otherwise what to tell the operator. The version
+// found is the only part of the CLI's output a message holds. The rest, like an error, can carry a path.
 export function checkClaudeVersion(run: () => { exitCode: number; stdout: string } = runClaudeVersion): string | null {
+  const notRun = `claude --version could not be run, so the pinned version ${CLAUDE_CLI_VERSION} was not found`;
   let outcome: { exitCode: number; stdout: string };
   try {
     outcome = run();
   } catch {
-    return "claude --version could not be run";
+    return notRun;
   }
-  if (outcome.exitCode !== 0) return "claude --version could not be run";
-  if (parseClaudeVersion(outcome.stdout) !== CLAUDE_CLI_VERSION) return `the claude CLI is not the pinned version ${CLAUDE_CLI_VERSION}`;
-  return null;
+  if (outcome.exitCode !== 0) return notRun;
+  const found = parseClaudeVersion(outcome.stdout);
+  if (found === CLAUDE_CLI_VERSION) return null;
+  const what = found === null ? "the claude CLI does not give a release version, so it is" : `the claude CLI is version ${found},`;
+  return `${what} not the pinned version ${CLAUDE_CLI_VERSION}`;
 }

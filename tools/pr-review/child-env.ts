@@ -1,6 +1,6 @@
 // The environment every claude process the reviewer starts gets (#146, I1 and I6 of the spec), with
-// the taskkill that ends one and the child that parses workflow YAML (ci-pins.ts). The git and gh
-// children do not get it yet. The operator's session can hold tokens that write to GitHub or read a
+// the taskkill that ends one, the child that parses workflow YAML (ci-pins.ts), the two phases the hub
+// starts, and the git children of the phases and the hub. The other git children and gh do not get it yet. The operator's session can hold tokens that write to GitHub or read a
 // 1Password vault, and a copy of its environment would hand them to the process that reads pull
 // request text. So a child is handed the names listed here and nothing else. It is a list of what to keep,
 // not of what to strip, because a token variable nobody thought of has to be dropped too.

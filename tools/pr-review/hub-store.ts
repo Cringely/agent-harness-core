@@ -10,7 +10,8 @@
 // The file holds private repository names, so it is refused inside any checkout, and no refusal
 // quotes a path or anything read from it.
 //
-// Not wired yet: nothing opens the store until the hub's passes land (#146).
+// hub.ts is the only caller. Its pass and pr commands hold the store open for the whole run, count each
+// model run and record each such refusal.
 
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -51,7 +52,7 @@ function refusalKey(repo: string, head: string): string {
   return `${repoKey(repo)}@${head}`;
 }
 
-function isRefusalCode(value: unknown): value is DeterministicRefusalCode {
+export function isRefusalCode(value: unknown): value is DeterministicRefusalCode {
   return (DETERMINISTIC_REFUSAL_CODES as readonly unknown[]).includes(value);
 }
 
