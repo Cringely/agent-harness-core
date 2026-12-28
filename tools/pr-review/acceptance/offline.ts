@@ -293,7 +293,7 @@ async function main(argv: string[]): Promise<number> {
       },
     ];
     // F18: a case dropped from CASE_GATES, or added there but never built above, must not run
-    // silently short of the plan's three cases; this throws before any model call happens.
+    // silently short of the full set. This throws before any model call happens.
     assertCasesMatchGates(cases.map((c) => c.id));
 
     const summaries = [];

@@ -72,7 +72,7 @@ export interface PrSnapshot {
   // The entries of changedFiles with no whole section in the diff (diff-coverage.ts), all of them when
   // the diff is null. The reviewer was not shown all of these changes. An empty list does not prove it
   // was shown every other one: a binary file's section carries no content, and a section cut where a
-  // hunk ends reads as whole.
+  // hunk ends reads as whole. The opening comment of diff-coverage.ts has the full list.
   uncoveredDiffPaths: string[];
   commitMessages: string[];
   headFiles: FileText[];
