@@ -24,7 +24,7 @@ import {
   summarizeSnapshot,
 } from "../tools/pr-review/cli";
 import { resolvePolicy } from "../tools/pr-review/hub-config";
-import { syntheticCheckRuns } from "../tools/pr-review/local-source";
+import { syntheticCiEvidence } from "../tools/pr-review/local-source";
 import type { ReviewOutcome } from "../tools/pr-review/pipeline";
 import { loadHarnessStandards } from "../tools/pr-review/standards";
 import { REPO_ROOT } from "../tools/pr-review/tool-state";
@@ -181,7 +181,7 @@ describe("summarizeSnapshot()", () => {
       headRef: "HEAD-REF-TEXT",
       defaultBranch: "master",
       workflowText: ["jobs:", ...EXAMPLE_POLICY.requiredChecks.flatMap((c, i) => [`  job-${i}:`, `    name: ${c.name}`])].join("\n"),
-      checkRuns: syntheticCheckRuns("passed", EXAMPLE_POLICY.requiredChecks),
+      ci: syntheticCiEvidence("passed", EXAMPLE_POLICY, { repoId: 1, prNumber: 132, headSha: "2".repeat(40), headRef: "HEAD-REF-TEXT", defaultBranch: "master" }),
     };
     const summary = summarizeSnapshot(snapshot, EXAMPLE_POLICY);
     expect(summary.verification).toEqual({ state: "passed", reasons: [] });
@@ -711,7 +711,7 @@ function fixtureSnapshot(headSha: string): PrSnapshot {
     headRef: "feat/x",
     defaultBranch: "master",
     workflowText: "jobs:\n",
-    checkRuns: syntheticCheckRuns("passed", EXAMPLE_POLICY.requiredChecks),
+    ci: syntheticCiEvidence("passed", EXAMPLE_POLICY, { repoId: 1, prNumber: 7, headSha, headRef: "feat/x", defaultBranch: "master" }),
   };
 }
 
@@ -1013,7 +1013,11 @@ describe("main(): the repository policy (#146)", () => {
       repo,
       diff: "diff --git a/a.ts b/a.ts",
       workflowText: "jobs:\n  build:\n    runs-on: x\n",
-      checkRuns: syntheticCheckRuns("passed", [{ name: "build", appSlug: "github-actions" }]),
+      ci: syntheticCiEvidence(
+        "passed",
+        { ...EXAMPLE_POLICY, requiredChecks: [{ name: "build", appSlug: "github-actions" }] },
+        { repoId: 1, prNumber: 7, headSha: "a".repeat(40), headRef: "feat/x", defaultBranch: "master" },
+      ),
     });
     const modes = writeHubConfig("modes.json", [entry(), entry({ repo: "owner/quiet", mode: "comment-only" })]);
     const events: Record<string, unknown> = {};

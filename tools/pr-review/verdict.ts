@@ -312,7 +312,7 @@ export function computeVerification(input: {
 // never from the snapshot, which a PrSource fills in.
 export function verificationOf(snapshot: PrSnapshot, policy: RepoPolicy): Verification {
   return computeVerification({
-    checkRuns: snapshot.checkRuns,
+    checkRuns: snapshot.ci.checkRuns,
     changedFiles: snapshot.changedFiles,
     workflowText: snapshot.workflowText,
     extraWorkflowTexts: snapshot.extraWorkflowTexts,

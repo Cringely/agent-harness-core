@@ -7,7 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { uncoveredDiffPaths } from "../tools/pr-review/diff-coverage";
-import { LocalGitSource, syntheticCheckRuns } from "../tools/pr-review/local-source";
+import { boundCheckRuns } from "../tools/pr-review/check-binding";
+import { LocalGitSource, syntheticCiEvidence } from "../tools/pr-review/local-source";
 import { linkedIssueNumbers, selectHeadFiles } from "../tools/pr-review/snapshot";
 import { MAX_HEAD_FILE_BYTES, RefusalError, type RepoPolicy } from "../tools/pr-review/types";
 import { computeVerification } from "../tools/pr-review/verdict";
@@ -213,7 +214,9 @@ describe("LocalGitSource.snapshot()", () => {
     };
     const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy, harnessStandards: HARNESS }).snapshot();
     expect(snap.workflowText).toBe("OTHER WORKFLOW\n");
-    expect(snap.checkRuns).toEqual([{ name: "ci", appSlug: "github-actions", status: "completed", conclusion: "success" }]);
+    expect(snap.ci.checkRuns).toEqual([{ id: 1, name: "ci", appSlug: "github-actions", status: "completed", conclusion: "success" }]);
+    expect(boundCheckRuns(snap.ci, policy, policy.requiredChecks[0]!)).toHaveLength(1);
+    expect([snap.ci.headSha, snap.ci.headRef, snap.ci.defaultBranch]).toEqual([snap.headSha, snap.headRef, snap.defaultBranch]);
     expect(snap.extraWorkflowTexts).toEqual({});
   });
 
@@ -274,10 +277,10 @@ describe("LocalGitSource.snapshot()", () => {
   });
 });
 
-describe("syntheticCheckRuns()", () => {
+describe("syntheticCiEvidence()", () => {
   test.each(["passed", "failed", "incomplete"] as const)("%s produces that verification state", (state) => {
     const verification = computeVerification({
-      checkRuns: syntheticCheckRuns(state, EXAMPLE_POLICY.requiredChecks),
+      checkRuns: syntheticCiEvidence(state, EXAMPLE_POLICY, { repoId: 0, prNumber: 0, headSha: "a".repeat(40), headRef: "HEAD", defaultBranch: "HEAD~1" }).checkRuns,
       changedFiles: ["README.md"],
       workflowText: ["jobs:", ...EXAMPLE_POLICY.requiredChecks.flatMap((c, i) => [`  job-${i}:`, `    name: ${c.name}`])].join("\n"),
       changedFilesComplete: true,

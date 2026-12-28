@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { IdentityDecl } from "../tools/pr-review/identity";
-import { LocalGitSource, syntheticCheckRuns } from "../tools/pr-review/local-source";
+import { LocalGitSource, syntheticCiEvidence } from "../tools/pr-review/local-source";
 import { runReview, type ReviewDeps, type ReviewOptions } from "../tools/pr-review/pipeline";
 import {
   RefusalError,
@@ -32,6 +32,8 @@ const POLICY: RepoPolicy = {
   requiredChecks: [{ name: "build", appSlug: "github-actions" }],
   powershellSuiteCoverage: false,
 };
+
+const CI_IDS = { repoId: 1, prNumber: 5, headSha: HEAD, headRef: "feat/x", defaultBranch: "master" };
 
 const snapshot = (overrides: Partial<PrSnapshot> = {}): PrSnapshot => ({
   repo: "owner/name",
@@ -59,7 +61,7 @@ const snapshot = (overrides: Partial<PrSnapshot> = {}): PrSnapshot => ({
   headRef: "feat/x",
   defaultBranch: "master",
   workflowText: "jobs:\n  build:\n    name: build\n",
-  checkRuns: syntheticCheckRuns("passed", POLICY.requiredChecks),
+  ci: syntheticCiEvidence("passed", POLICY, CI_IDS),
   ...overrides,
 });
 
@@ -132,7 +134,7 @@ describe("runReview(): the posted event follows severities and CI, never prose",
   });
 
   test("CI incomplete with a clean review posts COMMENT", async () => {
-    const source = { snapshot: async () => snapshot({ checkRuns: syntheticCheckRuns("incomplete", POLICY.requiredChecks) }) };
+    const source = { snapshot: async () => snapshot({ ci: syntheticCiEvidence("incomplete", POLICY, CI_IDS) }) };
     const outcome = await runReview(deps({ source }), OPTIONS);
     expect(outcome.event).toBe("COMMENT");
   });

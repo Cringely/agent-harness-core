@@ -168,7 +168,7 @@ describe("decideMerge(): a COMMENT always refuses", () => {
   const workflowOf = (checks: typeof EXAMPLE_POLICY.requiredChecks) =>
     ["jobs:", ...checks.flatMap((check, i) => [`  job-${i}:`, `    name: ${check.name}`])].join(NL);
   const WORKFLOW = workflowOf(EXAMPLE_POLICY.requiredChecks);
-  const GREEN_RUNS: CheckRun[] = EXAMPLE_POLICY.requiredChecks.map((check) => ({ name: check.name, appSlug: check.appSlug, status: "completed", conclusion: "success" }));
+  const GREEN_RUNS: CheckRun[] = EXAMPLE_POLICY.requiredChecks.map((check, i) => ({ id: i + 1, name: check.name, appSlug: check.appSlug, status: "completed", conclusion: "success" }));
   const verify = (overrides: Partial<Parameters<typeof computeVerification>[0]>) =>
     computeVerification({ checkRuns: GREEN_RUNS, changedFiles: ["README.md"], workflowText: WORKFLOW, changedFilesComplete: true, policy: EXAMPLE_POLICY, ...overrides });
   const comment = (verification: { state: string; reasons: string[] }, mergeState: string) =>

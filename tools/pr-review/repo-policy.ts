@@ -3,7 +3,7 @@
 // pull request sources apply the path rules again to the policy they are handed. Each rule is a
 // plain function returning null, or a reason that never quotes the value.
 
-import { CODE_SCANNING_APP_SLUG, type RepoPolicy } from "./types";
+import { CODE_SCANNING_APP_SLUG, type RepoPolicy, type RequiredCheck } from "./types";
 
 const MAX_WORKFLOW_PATH_CHARS = 200;
 const MAX_CHECK_NAME_CHARS = 100;
@@ -111,6 +111,11 @@ export function policyPathsProblem(policy: RepoPolicy): string | null {
     }
   }
   return null;
+}
+
+// The workflow whose job a required check is.
+export function checkWorkflowPath(policy: RepoPolicy, check: RequiredCheck): string {
+  return check.workflowPath ?? policy.ciWorkflowPath;
 }
 
 // #349: the per-check workflows other than ciWorkflowPath, each once, in policy order. A source reads

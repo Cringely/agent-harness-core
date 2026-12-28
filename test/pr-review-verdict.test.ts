@@ -5,6 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { syntheticCiEvidence } from "../tools/pr-review/local-source";
 import {
   ciCoveredPesterSuites,
   computeEvent,
@@ -24,6 +25,8 @@ import {
 } from "../tools/pr-review/types";
 import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
 
+const CI_IDS = { repoId: 1, prNumber: 1, headSha: "2".repeat(40), headRef: "feat/x", defaultBranch: "master" };
+
 const REQUIRED_CHECKS = EXAMPLE_POLICY.requiredChecks;
 const REPO_ROOT = join(import.meta.dir, "..");
 // Built from the policy's own path, so moving the example entry to another workflow
@@ -31,7 +34,7 @@ const REPO_ROOT = join(import.meta.dir, "..");
 const REAL_WORKFLOW = readFileSync(join(REPO_ROOT, ...EXAMPLE_POLICY.ciWorkflowPath.split("/")), "utf8");
 
 const greenFor = (checks: readonly RequiredCheck[]): CheckRun[] =>
-  checks.map((c) => ({ name: c.name, appSlug: c.appSlug, status: "completed", conclusion: "success" }));
+  checks.map((c, i) => ({ id: i + 1, name: c.name, appSlug: c.appSlug, status: "completed", conclusion: "success" }));
 const green = (): CheckRun[] => greenFor(REQUIRED_CHECKS);
 
 // #318: verification reads a required check only when its name appears as a `name:` line in the
@@ -48,7 +51,7 @@ const withRun = (index: number, patch: Partial<CheckRun>): CheckRun[] =>
 const manyRuns = (index: number, patches: ReadonlyArray<Partial<CheckRun>>): CheckRun[] => {
   const check = REQUIRED_CHECKS[index]!;
   const others = green().filter((_, i) => i !== index);
-  const duplicates = patches.map((patch) => ({ name: check.name, appSlug: check.appSlug, status: "completed", conclusion: "success", ...patch }));
+  const duplicates = patches.map((patch, i) => ({ id: 100 + i, name: check.name, appSlug: check.appSlug, status: "completed", conclusion: "success", ...patch }));
   return [...others, ...duplicates];
 };
 
@@ -397,7 +400,7 @@ describe("verificationOf() reads exactly the four fields from a PrSnapshot", () 
     headRef: "feat/x",
     defaultBranch: "master",
     workflowText: WORKFLOW,
-    checkRuns: green(),
+    ci: syntheticCiEvidence("passed", EXAMPLE_POLICY, CI_IDS),
   });
 
   test("changedFilesComplete true, isOpen false", () => {
@@ -612,7 +615,7 @@ describe("computeVerification() under a repository's own policy (#318)", () => {
       headRef: "feat/x",
       defaultBranch: "master",
       workflowText: FOREIGN_WORKFLOW,
-      checkRuns: greenFor(FOREIGN.requiredChecks),
+      ci: syntheticCiEvidence("passed", FOREIGN, CI_IDS),
     } satisfies PrSnapshot;
     expect(verificationOf(snap, FOREIGN)).toEqual({ state: "passed", reasons: [] });
     expect(verificationOf(snap, EXAMPLE_POLICY).state).toBe("incomplete");
@@ -765,8 +768,8 @@ describe("job matching, per-check workflows, code-scanning checks and cannotVouc
 
     test("a github-actions run named CodeQL does not satisfy it", () => {
       const runs: CheckRun[] = [
-        { name: "build", appSlug: "github-actions", status: "completed", conclusion: "success" },
-        { name: "CodeQL", appSlug: "github-actions", status: "completed", conclusion: "success" },
+        { id: 1, name: "build", appSlug: "github-actions", status: "completed", conclusion: "success" },
+        { id: 2, name: "CodeQL", appSlug: "github-actions", status: "completed", conclusion: "success" },
       ];
       const result = run(WITH_CODEQL, CI_TEXT, undefined, runs);
       expect(result.state).toBe("incomplete");
@@ -775,8 +778,8 @@ describe("job matching, per-check workflows, code-scanning checks and cannotVouc
 
     test("a code-scanning run never satisfies a github-actions check of the same name", () => {
       const runs: CheckRun[] = [
-        { name: "build", appSlug: CODE_SCANNING_APP_SLUG, status: "completed", conclusion: "success" },
-        { name: "CodeQL", appSlug: CODE_SCANNING_APP_SLUG, status: "completed", conclusion: "success" },
+        { id: 1, name: "build", appSlug: CODE_SCANNING_APP_SLUG, status: "completed", conclusion: "success" },
+        { id: 2, name: "CodeQL", appSlug: CODE_SCANNING_APP_SLUG, status: "completed", conclusion: "success" },
       ];
       expect(run(WITH_CODEQL, CI_TEXT, undefined, runs).state).toBe("incomplete");
     });
@@ -863,7 +866,7 @@ describe("job matching, per-check workflows, code-scanning checks and cannotVouc
       defaultBranch: "master",
       workflowText: "jobs:\n  build: {}\n",
       extraWorkflowTexts: { [DOCS]: "jobs:\n  doc-size: {}\n" },
-      checkRuns: greenFor(policy.requiredChecks),
+      ci: syntheticCiEvidence("passed", policy, CI_IDS),
     };
     expect(verificationOf(snap, policy)).toEqual({ state: "passed", reasons: [] });
     expect(verificationOf({ ...snap, extraWorkflowTexts: {} }, policy).state).toBe("incomplete");

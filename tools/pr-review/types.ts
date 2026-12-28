@@ -39,10 +39,59 @@ export interface Verification {
 }
 
 export interface CheckRun {
+  id: number;
   name: string;
   appSlug: string;
   status: string;
   conclusion: string | null;
+}
+
+// #146: one GitHub Actions run on the head commit. pullRequests is what GitHub lists now, which is not
+// necessarily the pull request that started the run.
+export interface WorkflowRunRecord {
+  id: number;
+  event: string;
+  path: string;
+  headSha: string;
+  // Empty when GitHub names none.
+  headBranch: string;
+  // Null when the head repository was deleted.
+  headRepositoryId: number | null;
+  // UTC, in the one form that sorts as text: 2026-12-25T01:40:13Z.
+  createdAt: string;
+  runAttempt: number;
+  pullRequests: Array<{ number: number; baseRef: string }>;
+}
+
+// One job of one attempt of a run. checkRunId is the check run the job reports as.
+export interface JobRecord {
+  id: number;
+  runId: number;
+  runAttempt: number;
+  checkRunId: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  // Null when GitHub names no runner.
+  runnerId: number | null;
+  stepCount: number;
+}
+
+// Everything check-binding.ts decides from. jobs holds the jobs of the runs that bind, and no others.
+export interface CiEvidence {
+  repoId: number;
+  defaultBranch: string;
+  prNumber: number;
+  headSha: string;
+  // The pull request's author chose it, so it is untrusted text.
+  headRef: string;
+  runs: WorkflowRunRecord[];
+  jobs: JobRecord[];
+  checkRuns: CheckRun[];
+  // Pull requests other than this one, open or closed, from the same branch of the same repository.
+  otherPullsOnHeadRef: number;
+  // Whether this pull request ever had another base branch.
+  baseRefChanged: boolean;
 }
 
 export interface IssueText {
@@ -101,7 +150,7 @@ export interface PrSnapshot {
   // What ci-pins.ts found in those workflows and the local files they call, at the base and at the
   // head commit. Empty when every external reference is pinned. Code-authored, never repository text.
   ciPinProblems: string[];
-  checkRuns: CheckRun[];
+  ci: CiEvidence;
 }
 
 export interface PrSource {

@@ -8,8 +8,10 @@
 // commit, with GitHub's own response checked before it is trusted.
 
 import { describe, expect, test } from "bun:test";
+import { boundCheckRuns } from "../tools/pr-review/check-binding";
 import { GitHubClient, MAX_FILE_PAGES } from "../tools/pr-review/github";
 import { MAX_HEAD_FILE_FETCHES, RefusalError, type RepoPolicy, type TokenMinter } from "../tools/pr-review/types";
+import { fakeListings, type Listings } from "./pr-review-ci-fixtures";
 import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
 
 const BASE = "1".repeat(40);
@@ -43,6 +45,31 @@ const pullWith = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+// The four listings fetchCiEvidence reads beside the check runs: one bound run of the policy's workflow
+// with one job, which reports as the first check run below.
+const RUN = {
+  id: 900,
+  event: "pull_request",
+  path: POLICY.ciWorkflowPath,
+  head_sha: HEAD,
+  head_branch: "feat/x",
+  head_repository: { id: REPO_ID },
+  created_at: "2026-09-10T00:00:00Z",
+  run_attempt: 1,
+  pull_requests: [{ number: 7, base: { ref: "master" } }],
+};
+const JOB = {
+  id: 1,
+  run_id: 900,
+  run_attempt: 1,
+  check_run_url: "https://api.github.com/repos/owner/name/check-runs/1",
+  name: REQUIRED_CHECK_NAME,
+  status: "completed",
+  conclusion: "success",
+  runner_id: 3,
+  steps: [{}, {}],
+};
+
 type CheckRunEntry = { name: string; appSlug: string; status: string; conclusion: string | null; headSha?: string };
 
 const DEFAULT_CHECK_RUN_PAGES: CheckRunEntry[][] = [[{ name: REQUIRED_CHECK_NAME, appSlug: "github-actions", status: "completed", conclusion: "success" }]];
@@ -65,6 +92,9 @@ interface FakeOptions {
   postStatus?: number;
   checkRunPages?: CheckRunEntry[][];
   checkRunTotalCount?: number;
+  listings?: Partial<Listings>;
+  // The status of one of those listings, by the end of its path.
+  listingStatus?: Record<string, number>;
 }
 
 function fakeGitHub(options: FakeOptions = {}) {
@@ -73,6 +103,13 @@ function fakeGitHub(options: FakeOptions = {}) {
   const checkRunPages = options.checkRunPages ?? DEFAULT_CHECK_RUN_PAGES;
   const calls: Array<{ method: string; url: URL; headers: Headers; body: string | null; redirect: RequestRedirect | undefined }> = [];
   let pullReads = 0;
+  const listings = fakeListings({
+    runs: [RUN],
+    jobs: { 900: [JOB] },
+    pulls: [{ id: 70, number: 7, head: { ref: (pull as any).head?.ref, repo: { id: REPO_ID } } }],
+    events: [],
+    ...options.listings,
+  });
 
   const impl = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -123,13 +160,18 @@ function fakeGitHub(options: FakeOptions = {}) {
       ]);
     }
     if (path === `${prefix}/issues/5`) return json({ title: "a pull request", body: "x", pull_request: {} });
+    if (/\/(actions\/runs|jobs|pulls|issues\/7\/events)$/.test(path) && method === "GET") {
+      const failing = Object.entries(options.listingStatus ?? {}).find(([end]) => path.endsWith(`/${end}`));
+      return failing === undefined ? json(await listings.get(`${path}${url.search}`)) : json({ message: "GITHUB-MESSAGE" }, failing[1]);
+    }
     if (path === `${prefix}/commits/${HEAD}/check-runs`) {
       const page = Number(url.searchParams.get("page") ?? "1");
       const entries = checkRunPages[page - 1] ?? [];
       const totalCount = options.checkRunTotalCount ?? checkRunPages.flat().length;
       return json({
         total_count: totalCount,
-        check_runs: entries.map((run) => ({
+        check_runs: entries.map((run, i) => ({
+          id: checkRunPages.slice(0, page - 1).flat().length + i + 1,
           name: run.name,
           app: { slug: run.appSlug },
           status: run.status,
@@ -396,9 +438,51 @@ describe("GitHubClient.snapshot()", () => {
     for (const text of ["GITHUB-MESSAGE", "98", "owner", "/repos"]) expect(error.message).not.toContain(text);
   });
 
-  test("maps check runs with their app slug", async () => {
+  test("carries the CI evidence for this pull request, and it binds the required check", async () => {
     const snap = await client(fakeGitHub()).snapshot();
-    expect(snap.checkRuns).toEqual([{ name: REQUIRED_CHECK_NAME, appSlug: "github-actions", status: "completed", conclusion: "success" }]);
+    expect(snap.ci).toEqual({
+      repoId: REPO_ID,
+      defaultBranch: "master",
+      prNumber: 7,
+      headSha: HEAD,
+      headRef: "feat/x",
+      runs: [
+        {
+          id: 900,
+          event: "pull_request",
+          path: POLICY.ciWorkflowPath,
+          headSha: HEAD,
+          headBranch: "feat/x",
+          headRepositoryId: REPO_ID,
+          createdAt: "2026-09-10T00:00:00Z",
+          runAttempt: 1,
+          pullRequests: [{ number: 7, baseRef: "master" }],
+        },
+      ],
+      jobs: [
+        { id: 1, runId: 900, runAttempt: 1, checkRunId: 1, name: REQUIRED_CHECK_NAME, status: "completed", conclusion: "success", runnerId: 3, stepCount: 2 },
+      ],
+      checkRuns: [{ id: 1, name: REQUIRED_CHECK_NAME, appSlug: "github-actions", status: "completed", conclusion: "success" }],
+      otherPullsOnHeadRef: 0,
+      baseRefChanged: false,
+    });
+    expect(boundCheckRuns(snap.ci, POLICY, { name: REQUIRED_CHECK_NAME, appSlug: "github-actions" })).toHaveLength(1);
+  });
+
+  // The App may not hold actions: read, and an answer it could not read is not an empty one.
+  test.each([["actions/runs", 403], ["jobs", 500], ["pulls", 500], ["issues/7/events", 500]])("an erroring %s listing refuses the snapshot", async (listing, status) => {
+    await expect(client(fakeGitHub({ listingStatus: { [listing]: status } })).snapshot()).rejects.toThrow(String(status));
+  });
+
+  test("the head branch reaches GitHub percent-encoded, and an error never quotes it", async () => {
+    const ref = "fix#12/a+b";
+    const pull = pullWith({ head: { sha: HEAD, ref, repo: { id: REPO_ID, full_name: "owner/name" } } });
+    const fake = fakeGitHub({ pull });
+    expect((await client(fake).snapshot()).ci.headRef).toBe(ref);
+    expect(fake.calls.some((c) => c.url.href.includes(`head=owner:${encodeURIComponent(ref)}&`))).toBe(true);
+    const error = (await client(fakeGitHub({ pull, listingStatus: { pulls: 500 } })).snapshot().catch((e: Error) => e)) as Error;
+    expect(error.message).toContain("500");
+    expect(error.message).not.toContain("fix");
   });
 
   test("an unavailable diff becomes null rather than an empty review", async () => {
@@ -469,16 +553,16 @@ describe("GitHubClient.snapshot()", () => {
     const page2: CheckRunEntry[] = [{ name: REQUIRED_CHECK_NAME, appSlug: "github-actions", status: "completed", conclusion: "failure" }];
     const fake = fakeGitHub({ checkRunPages: [page1, page2], checkRunTotalCount: 101 });
     const snap = await client(fake).snapshot();
-    expect(snap.checkRuns.length).toBe(101);
+    expect(snap.ci.checkRuns.length).toBe(101);
     const { verificationOf } = await import("../tools/pr-review/verdict");
     expect(verificationOf(snap, EXAMPLE_POLICY).state).toBe("failed");
   });
 
-  test("sends filter=latest explicitly on the check-run listing", async () => {
+  test("sends filter=all explicitly on the check-run listing", async () => {
     const fake = fakeGitHub();
     await client(fake).snapshot();
     const checkCall = fake.calls.find((c) => c.url.pathname === `/repos/owner/name/commits/${HEAD}/check-runs`);
-    expect(checkCall!.url.searchParams.get("filter")).toBe("latest");
+    expect(checkCall!.url.searchParams.get("filter")).toBe("all");
   });
 
   test("refuses a check-run listing with no total_count", async () => {

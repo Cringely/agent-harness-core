@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { HARNESS_HEADER, LIVING_DOCS_HEADER, PROJECT_PRECEDENCE, REVIEWER_PROMPT_PATH, buildPrompt, neutralize } from "../tools/pr-review/prompt";
 import { BELOW_FLOOR_SEVERITIES, LOAD_BEARING_SEVERITIES, type PrSnapshot } from "../tools/pr-review/types";
+import { evidence } from "./pr-review-ci-fixtures";
 
 const NONCE = "0123456789abcdef0123456789abcdef";
 const BEGIN = `BEGIN UNTRUSTED PULL REQUEST DATA ${NONCE}`;
@@ -39,7 +40,7 @@ const snapshot = (overrides: Partial<PrSnapshot> = {}): PrSnapshot => ({
   headRef: "feat/x",
   defaultBranch: "master",
   workflowText: null,
-  checkRuns: [],
+  ci: evidence(),
   ...overrides,
 });
 

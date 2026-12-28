@@ -243,7 +243,8 @@ export function summarizeSnapshot(snapshot: PrSnapshot, policy: RepoPolicy): Rec
     extraWorkflowsPresent: Object.fromEntries(
       Object.entries(snapshot.extraWorkflowTexts ?? {}).map(([path, text]) => [path, text !== null]),
     ),
-    checkRuns: snapshot.checkRuns,
+    // Not the rest of snapshot.ci, which carries the head branch name.
+    checkRuns: snapshot.ci.checkRuns,
     // cv3: the one place that draws computeVerification's four fields out of a PrSnapshot, so this
     // call site and pipeline.ts's cannot drift apart the way the plan's own duplicates already had.
     verification: verificationOf(snapshot, policy),

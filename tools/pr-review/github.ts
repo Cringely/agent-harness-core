@@ -18,6 +18,7 @@
 // posting, is what catches a push landing after this function returns.
 
 import { GITHUB_API, githubHeaders } from "./app-auth";
+import { boundRunIds } from "./check-binding";
 import { collectSidePinProblems } from "./ci-pins";
 import { uncoveredDiffPaths } from "./diff-coverage";
 import { extraWorkflowPaths, policyPathsProblem } from "./repo-policy";
@@ -28,9 +29,11 @@ import {
   SHA_RE,
   parseRepo,
   type CheckRun,
+  type CiEvidence,
   type FileText,
   type InstallationToken,
   type IssueText,
+  type JobRecord,
   type PostedReview,
   type PrSnapshot,
   type PrSource,
@@ -38,15 +41,17 @@ import {
   type ReviewEvent,
   type ReviewPoster,
   type TokenMinter,
+  type WorkflowRunRecord,
 } from "./types";
 
 const PER_PAGE = 100;
 // GitHub lists at most 3,000 files for a pull request, 100 per page.
 export const MAX_FILE_PAGES = 30;
-// GitHub docs cap a single ref's check-run listing at what fits this many pages: past it, a
-// listing that never reaches its own reported total_count is a defect this tool refuses on rather
-// than one it silently trusts a partial page for.
-const MAX_CHECK_RUN_PAGES = 10;
+// Bounds every listing fetchCiEvidence reads. A longer one is an error, never a partial answer.
+const MAX_CI_PAGES = 10;
+// GitHub records its own change of a base branch, made when the old one is merged and deleted, as a
+// different event from a person's.
+const BASE_CHANGE_EVENTS: ReadonlySet<string> = new Set(["base_ref_changed", "automatic_base_change_succeeded"]);
 
 const EXPECTED_REVIEW_STATE: Readonly<Record<ReviewEvent, string>> = {
   APPROVE: "APPROVED",
@@ -69,11 +74,6 @@ interface FileData {
   status?: string;
 }
 
-interface CheckRunPage {
-  total_count?: unknown;
-  check_runs?: Array<{ name: string; app?: { slug?: string } | null; status: string; conclusion?: string | null; head_sha?: string }>;
-}
-
 async function describeFailure(method: string, path: string, response: Response): Promise<string> {
   let message = "";
   try {
@@ -82,7 +82,8 @@ async function describeFailure(method: string, path: string, response: Response)
   } catch {
     // Not JSON; the status says enough.
   }
-  return `GitHub ${method} ${path} returned ${response.status}${message}`;
+  // Without the query, which holds the head branch name on the pulls listing: its author chose that text.
+  return `GitHub ${method} ${path.split("?")[0]} returned ${response.status}${message}`;
 }
 
 // Every field is required in its exact type. A repository whose visibility could not be read must
@@ -92,6 +93,188 @@ function repositoryFacts(data: { id?: unknown; private?: unknown; default_branch
   if (typeof data.private !== "boolean") throw new Error("GitHub did not say whether the repository is private");
   if (typeof data.default_branch !== "string" || data.default_branch === "") throw new Error("GitHub returned no default branch for the repository");
   return { repoId: data.id, isPublic: !data.private, defaultBranch: data.default_branch };
+}
+
+type Json = Record<string, unknown>;
+type GetJson = (path: string) => Promise<unknown>;
+
+const unreadable = (what: string) => new Error(`GitHub returned ${what} this reviewer cannot read`);
+
+function objectOf(value: unknown, what: string): Json {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw unreadable(what);
+  return value as Json;
+}
+
+function listOf(value: unknown, what: string): unknown[] {
+  if (!Array.isArray(value)) throw unreadable(what);
+  return value;
+}
+
+function positiveOf(value: unknown, what: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) throw unreadable(what);
+  return value;
+}
+
+function textOf(value: unknown, what: string): string {
+  if (typeof value !== "string") throw unreadable(what);
+  return value;
+}
+
+// Null is GitHub's answer for a field that has no value. A field left out is not an answer.
+const nullOr = <T>(value: unknown, what: string, read: (value: unknown, what: string) => T): T | null => (value === null ? null : read(value, what));
+
+// Each record below is an error when a field is missing or of the wrong type. Leaving the record out
+// instead could hide a failing run behind an older pass.
+
+function runOf(value: unknown): WorkflowRunRecord {
+  const run = objectOf(value, "a workflow run");
+  const createdAt = textOf(run.created_at, "a workflow run's created_at");
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(createdAt)) throw unreadable("a workflow run's created_at");
+  const headRepository = nullOr(run.head_repository, "a workflow run's head_repository", objectOf);
+  return {
+    id: positiveOf(run.id, "a workflow run's id"),
+    event: textOf(run.event, "a workflow run's event"),
+    path: textOf(run.path, "a workflow run's path"),
+    headSha: textOf(run.head_sha, "a workflow run's head_sha"),
+    headBranch: nullOr(run.head_branch, "a workflow run's head_branch", textOf) ?? "",
+    headRepositoryId: headRepository === null ? null : positiveOf(headRepository.id, "a workflow run's head_repository"),
+    createdAt,
+    runAttempt: positiveOf(run.run_attempt, "a workflow run's run_attempt"),
+    pullRequests: (nullOr(run.pull_requests, "a workflow run's pull_requests", listOf) ?? []).map((item) => {
+      const pull = objectOf(item, "a workflow run's pull request");
+      const base = objectOf(pull.base, "a workflow run's pull request");
+      return { number: positiveOf(pull.number, "a workflow run's pull request"), baseRef: textOf(base.ref, "a workflow run's pull request") };
+    }),
+  };
+}
+
+function jobOf(value: unknown, runId: number): JobRecord {
+  const job = objectOf(value, "a job");
+  if (job.run_id !== runId) throw new Error("GitHub returned a job of a run other than the one asked for");
+  // The only link from a job to its check run.
+  const checkRunId = /\/check-runs\/([0-9]+)$/.exec(textOf(job.check_run_url, "a job's check_run_url"))?.[1];
+  return {
+    id: positiveOf(job.id, "a job's id"),
+    runId,
+    runAttempt: positiveOf(job.run_attempt, "a job's run_attempt"),
+    checkRunId: positiveOf(Number(checkRunId), "a job's check_run_url"),
+    name: textOf(job.name, "a job's name"),
+    status: textOf(job.status, "a job's status"),
+    conclusion: nullOr(job.conclusion, "a job's conclusion", textOf),
+    // No runner, an id of 0 and no steps all read as "did not run", which keeps a success from counting.
+    runnerId: job.runner_id === undefined || job.runner_id === null || job.runner_id === 0 ? null : positiveOf(job.runner_id, "a job's runner_id"),
+    stepCount: job.steps === undefined || job.steps === null ? 0 : listOf(job.steps, "a job's steps").length,
+  };
+}
+
+function checkRunOf(value: unknown, headSha: string): CheckRun {
+  const check = objectOf(value, "a check run");
+  if (check.head_sha !== headSha) throw new Error("GitHub returned a check run for a commit other than the one under review");
+  const app = nullOr(check.app, "a check run's app", objectOf);
+  return {
+    id: positiveOf(check.id, "a check run's id"),
+    name: textOf(check.name, "a check run's name"),
+    appSlug: app === null ? "" : textOf(app.slug, "a check run's app"),
+    status: textOf(check.status, "a check run's status"),
+    conclusion: nullOr(check.conclusion, "a check run's conclusion", textOf),
+  };
+}
+
+// The items of one page, added to those of the pages before it. A listing that grows while it is read
+// moves an item onto the next page, so an id seen twice means others may have been missed.
+function addPage<T extends { id: number }>(byId: Map<number, T>, items: readonly T[], label: string): void {
+  for (const item of items) {
+    if (byId.has(item.id)) throw new Error(`GitHub repeated an entry of the ${label} listing while it was being read`);
+    byId.set(item.id, item);
+  }
+}
+
+const pageOf = (path: string, page: number) => `${path}${path.includes("?") ? "&" : "?"}per_page=${PER_PAGE}&page=${page}`;
+
+// Every item of a listing that reports its own total_count, or an error.
+async function countedListing<T extends { id: number }>(get: GetJson, path: string, key: string, label: string, read: (value: unknown) => T): Promise<T[]> {
+  const byId = new Map<number, T>();
+  let total: number | null = null;
+  for (let page = 1; page <= MAX_CI_PAGES; page++) {
+    const answer = objectOf(await get(pageOf(path, page)), `a ${label} listing`);
+    const count = answer.total_count;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) throw new Error(`GitHub returned no total_count for the ${label} listing`);
+    if (total !== null && count !== total) throw new Error(`GitHub's ${label} listing changed while it was being read`);
+    total = count;
+    const items = listOf(answer[key], `a ${label} listing`);
+    addPage(byId, items.map(read), label);
+    if (byId.size >= total || items.length === 0) break;
+  }
+  if (byId.size !== total) throw new Error(`GitHub's ${label} listing never reached its own reported total_count`);
+  return [...byId.values()];
+}
+
+// Every item of a listing that is a bare array. Only an empty page ends it: GitHub does not say that a
+// short page is the last one.
+async function plainListing<T extends { id: number }>(get: GetJson, path: string, label: string, read: (value: unknown) => T): Promise<T[]> {
+  const byId = new Map<number, T>();
+  for (let page = 1; page <= MAX_CI_PAGES; page++) {
+    const items = listOf(await get(pageOf(path, page)), `a ${label} listing`);
+    if (items.length === 0) return [...byId.values()];
+    addPage(byId, items.map(read), label);
+  }
+  throw new Error(`GitHub's ${label} listing is longer than this reviewer reads`);
+}
+
+// What GitHub reports about CI on one pull request's head commit, for check-binding.ts. Any listing that
+// errors, or that cannot be read whole, throws, so nothing binds on half an answer. Jobs are read only
+// for the runs that bind. Jobs and check runs are read with filter=all, because the default drops the
+// earlier attempts of a re-run job.
+export async function fetchCiEvidence(
+  get: GetJson,
+  args: { repo: string; pr: number; headSha: string; headRef: string; repoId: number; defaultBranch: string; policy: RepoPolicy },
+): Promise<CiEvidence> {
+  const { repo, pr, headSha, headRef, repoId, defaultBranch, policy } = args;
+  const runs = await countedListing(get, `/repos/${repo}/actions/runs?head_sha=${headSha}`, "workflow_runs", "workflow run", runOf);
+
+  // The head filter matches nothing, with no error, when the branch name is not percent-encoded (C3).
+  // That would read as "no other pull request", so this pull request has to be in the answer itself.
+  const pulls = await plainListing(
+    get,
+    `/repos/${repo}/pulls?state=all&head=${repo.split("/")[0]}:${encodeURIComponent(headRef)}`,
+    "pull request",
+    (value) => {
+      const pull = objectOf(value, "a pull request");
+      const head = objectOf(pull.head, "a pull request's head");
+      const headRepo = nullOr(head.repo, "a pull request's head repository", objectOf);
+      const onHeadRef = textOf(head.ref, "a pull request's head branch") === headRef && headRepo !== null && positiveOf(headRepo.id, "a pull request's head repository") === repoId;
+      return { id: positiveOf(pull.id, "a pull request's id"), number: positiveOf(pull.number, "a pull request's number"), onHeadRef };
+    },
+  );
+  const onHeadRef = pulls.filter((pull) => pull.onHeadRef);
+  if (!onHeadRef.some((pull) => pull.number === pr)) throw new Error("GitHub's pull request listing for the head branch left out the pull request under review");
+
+  const events = await plainListing(get, `/repos/${repo}/issues/${pr}/events`, "issue event", (value) => {
+    const event = objectOf(value, "an issue event");
+    return { id: positiveOf(event.id, "an issue event's id"), event: textOf(event.event, "an issue event's name") };
+  });
+
+  const ci: CiEvidence = {
+    repoId,
+    defaultBranch,
+    prNumber: pr,
+    headSha,
+    headRef,
+    runs,
+    jobs: [],
+    checkRuns: [],
+    otherPullsOnHeadRef: onHeadRef.filter((pull) => pull.number !== pr).length,
+    baseRefChanged: events.some((event) => BASE_CHANGE_EVENTS.has(event.event)),
+  };
+  for (const workflowPath of [policy.ciWorkflowPath, ...extraWorkflowPaths(policy)]) {
+    for (const runId of boundRunIds(ci, workflowPath).ids) {
+      ci.jobs.push(...(await countedListing(get, `/repos/${repo}/actions/runs/${runId}/jobs?filter=all`, "jobs", "job", (value) => jobOf(value, runId))));
+    }
+  }
+  ci.checkRuns = await countedListing(get, `/repos/${repo}/commits/${headSha}/check-runs?filter=all`, "check_runs", "check-run", (value) =>
+    checkRunOf(value, headSha),
+  );
+  return ci;
 }
 
 const LINKED_ISSUE_UNREADABLE =
@@ -157,36 +340,6 @@ export class GitHubClient implements PrSource, ReviewPoster {
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(await describeFailure("GET", path, response));
     return response.text();
-  }
-
-  // A11.3: pages while the running total is short of GitHub's own total_count, up to
-  // MAX_CHECK_RUN_PAGES. Every run sharing a required check's name and app is what verdict.ts
-  // counts (I5), so a listing that stopped after one page could hide a failing run on a later one;
-  // and a run is trusted only once its own head_sha confirms it belongs to the commit under review,
-  // rather than to this repository's check-runs endpoint in general.
-  private async fetchCheckRuns(repo: string, headSha: string): Promise<CheckRun[]> {
-    const collected: CheckRun[] = [];
-    let totalCount: number | null = null;
-    for (let page = 1; page <= MAX_CHECK_RUN_PAGES; page++) {
-      const data = await this.json<CheckRunPage>(
-        "GET",
-        `/repos/${repo}/commits/${headSha}/check-runs?per_page=${PER_PAGE}&page=${page}&filter=latest`,
-      );
-      if (typeof data.total_count !== "number" || !Number.isInteger(data.total_count)) {
-        throw new Error("GitHub returned no total_count for the check-run listing");
-      }
-      totalCount = data.total_count;
-      const runs = data.check_runs ?? [];
-      for (const run of runs) {
-        if (run.head_sha !== headSha) throw new Error("GitHub returned a check run for a commit other than the one under review");
-        collected.push({ name: run.name, appSlug: run.app?.slug ?? "", status: run.status, conclusion: run.conclusion ?? null });
-      }
-      if (collected.length >= totalCount || runs.length === 0) break;
-    }
-    if (totalCount === null || collected.length < totalCount) {
-      throw new Error("GitHub's check-run listing never reached its own reported total_count");
-    }
-    return collected;
   }
 
   async snapshot(): Promise<PrSnapshot> {
@@ -293,7 +446,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
     for (const path of extraWorkflowPaths(policy)) extraWorkflowTexts[path] = await readAtBase(path);
     const ciPinProblems = await collectSidePinProblems(policy, { base: readAtBase, head: readAtHead });
 
-    const checkRuns = await this.fetchCheckRuns(repo, headSha);
+    const ci = await fetchCiEvidence((path) => this.json<unknown>("GET", path), { repo, pr, headSha, headRef, repoId, defaultBranch, policy });
 
     return {
       repo,
@@ -320,7 +473,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
       workflowText,
       extraWorkflowTexts,
       ciPinProblems,
-      checkRuns,
+      ci,
     };
   }
 

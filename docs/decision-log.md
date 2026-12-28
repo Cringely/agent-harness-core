@@ -216,3 +216,12 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Rejected: merging under `--allow-admin` without the bypass checks when GitHub reports `CLEAN`, because the cause of those reports is not known, so `CLEAN` does not show that the rules on the base branch are met.
 - Rejected: keeping rebase behind an ancestor check, because nothing uses it.
 - Drafted by: coordinator. Decided by: operator for the check on every merge, coordinator for the bypass checks on `CLEAN` and for removing rebase.
+
+## 2026-12-27: GitHub's own change of a base branch counts as a retarget (#146)
+
+- Choice: no CI run binds when the pull request has a `base_ref_changed` event or an `automatic_base_change_succeeded` one.
+- Why: the 2026-11-13 entry says a pull request whose base was ever changed binds no run, and the spec names only the first event. When a base branch is merged and deleted, GitHub moves the pull requests based on it to the merged one's base and documents a separate event for that. A run made against the old base would otherwise bind.
+- Unproven: which event such a move records was read in GitHub's documentation, not captured.
+- Cost: a stacked pull request that GitHub moved to the default branch cannot get `APPROVE`. The writer opens a new one from a new branch.
+- Rejected: the first event alone.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
