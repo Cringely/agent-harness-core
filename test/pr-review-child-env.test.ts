@@ -3,8 +3,30 @@
 // test/pr-review-runner.test.ts checks what the spawned claude child actually receives.
 
 import { describe, expect, test } from "bun:test";
-import { allowlistedEnv } from "../tools/pr-review/child-env";
+import { CHILD_ENV_ALLOWLIST, CHILD_ENV_EXTRA_ALLOWED, allowlistedEnv } from "../tools/pr-review/child-env";
 import { RefusalError } from "../tools/pr-review/types";
+
+// Literal pins: a name added to either list reaches the process that reads pull request text, so
+// adding one must be a deliberate edit here too.
+describe("the lists", () => {
+  test("CHILD_ENV_ALLOWLIST holds these names and no other", () => {
+    expect([...CHILD_ENV_ALLOWLIST].sort()).toEqual(
+      [
+        "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
+        "TEMP", "TMP", "TMPDIR",
+        "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+        "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+        "LANG", "LC_ALL", "LC_CTYPE", "TERM",
+        "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+        "USER", "LOGNAME", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
+      ].sort(),
+    );
+  });
+
+  test("CHILD_ENV_EXTRA_ALLOWED holds the two model credentials and no other name", () => {
+    expect([...CHILD_ENV_EXTRA_ALLOWED].sort()).toEqual(["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]);
+  });
+});
 
 describe("allowlistedEnv()", () => {
   test.each([

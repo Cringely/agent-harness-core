@@ -1,8 +1,9 @@
-// The environment every child of the reviewer starts with (#146, I1 and I6 of the spec). The
-// operator's session can hold tokens that write to GitHub or read a 1Password vault, and a copy of
-// its environment would hand them to the process that reads pull request text. So a child gets the
-// names listed here and nothing else. It is a list of what to keep, not of what to strip, because a
-// token variable nobody thought of has to be dropped too.
+// The environment every claude process the reviewer starts gets (#146, I1 and I6 of the spec), and
+// the taskkill that ends one. The git and gh children do not get it yet. The operator's session can
+// hold tokens that write to GitHub or read a 1Password vault, and a copy of its environment would
+// hand them to the process that reads pull request text. So a child is handed the names listed here
+// and nothing else. It is a list of what to keep, not of what to strip, because a token variable
+// nobody thought of has to be dropped too.
 
 import { RefusalError } from "./types";
 
