@@ -160,8 +160,27 @@ describe("parseUses()", () => {
     ["a service that is a string", "jobs: { a: { services: { db: 'postgres:18' } } }"],
     ["a service with no image", "jobs: { a: { services: { db: { ports: [] } } } }"],
     ["a service image that is a number", "jobs: { a: { services: { db: { image: 18 } } } }"],
+    ["a wrongly cased jobs", "Jobs: { a: { uses: x/y@v1 } }\nruns: {}"],
+    ["a wrongly cased runs", "jobs: {}\nRUNS: { using: composite }"],
+    ["a job's wrongly cased uses", "jobs: { a: { Uses: x/y@v1 } }"],
+    ["a job's wrongly cased steps", "jobs: { a: { Steps: [{ uses: x/y@v1 }] } }"],
+    ["a job's wrongly cased container", "jobs: { a: { Container: 'node:22' } }"],
+    ["a job's wrongly cased services", "jobs: { a: { SERVICES: { db: { image: x } } } }"],
+    ["a step's wrongly cased uses", "jobs: { a: { steps: [{ uSes: x/y@v1 }] } }"],
+    ["a wrongly cased key beside the right one", `jobs: { a: { steps: [{ uses: '${PINNED}', USES: x/y@v1 }] } }`],
+    ["a wrongly cased key from a merge", "x-s: &s { Uses: x/y@v1 }\njobs: { a: { steps: [{ <<: *s }] } }"],
+    ["a container's wrongly cased image", `jobs: { a: { container: { image: 'node@${DIGEST}', Image: x } } }`],
+    ["a service's wrongly cased image", `jobs: { a: { services: { db: { image: 'node@${DIGEST}', Image: x } } } }`],
+    ["a wrongly cased using", "runs: { Using: docker, image: 'docker://alpine:3.20' }"],
+    ["a composite action's wrongly cased steps", "runs: { using: composite, Steps: [{ uses: x/y@v1 }] }"],
+    ["a docker action's wrongly cased image", "runs: { using: docker, image: Dockerfile, Image: 'docker://alpine:3.20' }"],
     ["nesting too deep to parse", `jobs: ${"[".repeat(50_000)}`],
   ])("throws on %s", (_label, text) => expect(() => parseUses(text)).toThrow());
+
+  test("a name the author chooses and a key this does not read may have any case", () => {
+    const text = `Name: n\njobs: { Uses: { Env: { USES: x }, services: { IMAGE: { image: 'node:22' } }, steps: [{ uses: '${PINNED}', with: { Uses: x } }] } }`;
+    expect(parseUses(text)).toEqual([PINNED, "docker://node:22"]);
+  });
 
   // The runner ends the comment at the first three and runs the step after them. A NUL shows a UTF-16
   // file, which the runner decodes as one. Bun reads on, so the step would go unseen.
