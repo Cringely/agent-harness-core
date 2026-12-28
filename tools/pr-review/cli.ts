@@ -42,10 +42,10 @@ import { resolvePolicy } from "./hub-config";
 import { findIdentityHits, loadIdentity, type IdentityDecl, type IdentityLoad } from "./identity";
 import { runReview, type ReviewOutcome } from "./pipeline";
 import { PremergeReadError, evaluatePremerge, formatPremerge, ghPremergeSource, loadTerms, type PremergeSource } from "./premerge";
-import { extraWorkflowPaths } from "./repo-policy";
 import { ClaudeCliRunner } from "./runner";
+import { loadHarnessStandards } from "./standards";
 import { REPO_ROOT, toolState } from "./tool-state";
-import { RefusalError, SHA_RE, parseRepo, type PrSnapshot, type PrSource, type RepoPolicy, type ReviewPoster, type ReviewerRunner } from "./types";
+import { RefusalError, SHA_RE, parseRepo, type FileText, type PrSnapshot, type PrSource, type RepoPolicy, type ReviewPoster, type ReviewerRunner } from "./types";
 import { verificationOf } from "./verdict";
 
 // The repository this tool comes from: premerge's --repo default, and the origin tools/publish holds
@@ -214,8 +214,9 @@ export function parseCliArgs(argv: readonly string[], env: Record<string, string
   };
 }
 
-// Names, paths, counts and SHAs only: the pull request's own text is untrusted and has no business in
-// a smoke test's output.
+// Names, paths, counts, SHAs and the repository's own facts only: the pull request's own text is
+// untrusted and has no business in a smoke test's output. Its head branch name is left out for the
+// same reason.
 export function summarizeSnapshot(snapshot: PrSnapshot, policy: RepoPolicy): Record<string, unknown> {
   return {
     repo: snapshot.repo,
@@ -230,8 +231,13 @@ export function summarizeSnapshot(snapshot: PrSnapshot, policy: RepoPolicy): Rec
     omittedFiles: snapshot.omittedFiles,
     commitCount: snapshot.commitMessages.length,
     linkedIssues: snapshot.linkedIssues.map((issue) => issue.number),
-    trustedContext: snapshot.trustedContext.map((file) => file.path),
+    harnessStandards: snapshot.harnessStandards.map((file) => file.path),
+    projectStandards: snapshot.projectStandards.map((file) => file.path),
     livingDocs: snapshot.livingDocs.map((file) => file.path),
+    missingLivingDocs: snapshot.missingLivingDocs,
+    repoId: snapshot.repoId,
+    isPublic: snapshot.isPublic,
+    defaultBranch: snapshot.defaultBranch,
     workflowPresent: snapshot.workflowText !== null,
     // #349: each per-check workflow other than ciWorkflowPath, by path, and whether it was present.
     extraWorkflowsPresent: Object.fromEntries(
@@ -376,10 +382,12 @@ function realBuildSource(
   pr: number,
   appId: string,
   key: KeyObject,
-  workflowPath: string,
-  extraWorkflowPaths: readonly string[],
+  policy: RepoPolicy,
+  harnessStandards: readonly FileText[],
 ): PrSource & ReviewPoster {
-  return new GitHubClient({ repo, pr, workflowPath, extraWorkflowPaths, minter: new AppTokenMinter({ appId, key, repo }) });
+  // #146: one process still reads and posts, so both commands take the post profile until the hub
+  // splits the run in two.
+  return new GitHubClient({ repo, pr, policy, harnessStandards, minter: new AppTokenMinter({ appId, key, repo, profile: "post" }) });
 }
 
 // A seam over process-level effects (the real stdin read, and process.exit itself), so main() can be
@@ -394,8 +402,8 @@ interface CliIo {
     pr: number,
     appId: string,
     key: KeyObject,
-    workflowPath: string,
-    extraWorkflowPaths: readonly string[],
+    policy: RepoPolicy,
+    harnessStandards: readonly FileText[],
   ) => PrSource & ReviewPoster;
   // #195: same optional-and-defaulted shape as buildSource above. loadIdentity() already takes an
   // options bag that overrides the real profile (identity.ts), so a test that needs a chosen
@@ -405,6 +413,9 @@ interface CliIo {
   // #146: same optional-and-defaulted shape, so a test can hand runReview a chosen reviewer result
   // with no claude process, which is what proves the entry's mode reaches the event.
   buildRunner?: () => ReviewerRunner;
+  // #146: same optional-and-defaulted shape, so a test can make the load fail and see that the key
+  // was never read.
+  loadHarnessStandards?: () => FileText[];
   // #174: same optional-and-defaulted shape, so a test can hand premerge chosen facts with no gh call.
   buildPremergeSource?: (repo: string, pr: number) => PremergeSource;
 }
@@ -487,6 +498,9 @@ export async function main(argv: string[], io: CliIo = REAL_IO): Promise<number>
     throw error;
   }
 
+  // Also before the key is read: with a harness standards file missing there is no review to run.
+  const harnessStandards = (io.loadHarnessStandards ?? loadHarnessStandards)();
+
   const key = await readPrivateKey(io.stdin);
   if (!key.ok) {
     console.error(`refused: ${stripControlChars(key.reason)}`);
@@ -503,8 +517,8 @@ export async function main(argv: string[], io: CliIo = REAL_IO): Promise<number>
     parsed.pr,
     parsed.appId,
     key.key,
-    policy.ciWorkflowPath,
-    extraWorkflowPaths(policy),
+    policy,
+    harnessStandards,
   );
 
   // #167: wraps both commands, not only review's own runReview() call below -- github.snapshot()

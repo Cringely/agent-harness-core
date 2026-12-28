@@ -10,15 +10,14 @@ import {
   BELOW_FLOOR_SEVERITIES,
   CONFIDENCE_SET,
   CONFIDENCES,
-  LIVING_DOC_PATHS,
   LOAD_BEARING_SET,
   LOAD_BEARING_SEVERITIES,
   RefusalError,
   SEVERITY_SET,
   SHA_RE,
-  TRUSTED_CONTEXT_PATHS,
   parseRepo,
 } from "../tools/pr-review/types";
+import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
 
 describe("RefusalError", () => {
   test("is an Error, is instanceof RefusalError, and carries its name and message", () => {
@@ -99,11 +98,11 @@ describe("parseRepo", () => {
   });
 });
 
-// The reviewer reads these at the pull request's base commit. A path that no longer exists in the
-// tree is read as nothing, so the standard it held drops out of the review without an error.
-describe("reviewer context paths", () => {
+// The reviewer reads these at the pull request's base commit. A project standards path that no longer
+// exists in the tree refuses every review here, and a living document that does not is checked by no one.
+describe("this repository's reviewer context paths, as the example hub config lists them", () => {
   const root = join(import.meta.dir, "..");
-  test.each([...TRUSTED_CONTEXT_PATHS, ...LIVING_DOC_PATHS])("%s exists in this repository", (path) => {
+  test.each([...EXAMPLE_POLICY.projectStandards, ...EXAMPLE_POLICY.livingDocs])("%s exists in this repository", (path) => {
     expect(existsSync(join(root, path))).toBe(true);
   });
 });

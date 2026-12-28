@@ -3,8 +3,8 @@
 //
 // Refused outright, before any review: a pull request from a fork (its author has no write access
 // here and the review of an outside contribution stays a human's call), and a pull request into any
-// branch but the repository's default (its base commit is where trusted context comes from, and only
-// the default branch's history is trusted). Both throw RefusalError, the same class every other
+// branch but the repository's default (its base commit is where the project standards come from, and
+// only the default branch's history is trusted). Both throw RefusalError, the same class every other
 // deliberate refusal in this tool throws, so cli.ts's exitCodeFor can tell "the tool refused on
 // purpose" from "the tool broke" without inspecting a message string.
 //
@@ -18,14 +18,14 @@
 // posting, is what catches a push landing after this function returns.
 
 import { GITHUB_API, githubHeaders } from "./app-auth";
-import { workflowPathProblem } from "./repo-policy";
-import { linkedIssueNumbers, selectHeadFiles } from "./snapshot";
+import { collectSidePinProblems } from "./ci-pins";
+import { uncoveredDiffPaths, type ListedFile } from "./diff-coverage";
+import { extraWorkflowPaths, policyPathsProblem } from "./repo-policy";
+import { linkedIssueNumbers, readPolicyDocs, selectHeadFiles, shareReads } from "./snapshot";
 import {
-  LIVING_DOC_PATHS,
   MAX_HEAD_FILE_FETCHES,
   RefusalError,
   SHA_RE,
-  TRUSTED_CONTEXT_PATHS,
   parseRepo,
   type CheckRun,
   type FileText,
@@ -34,6 +34,7 @@ import {
   type PostedReview,
   type PrSnapshot,
   type PrSource,
+  type RepoPolicy,
   type ReviewEvent,
   type ReviewPoster,
   type TokenMinter,
@@ -58,7 +59,7 @@ interface PullData {
   title?: string | null;
   body?: string | null;
   changed_files?: number;
-  head?: { sha?: string; repo?: { full_name?: string } | null };
+  head?: { sha?: string; ref?: unknown; repo?: { id?: unknown; full_name?: string } | null };
   base?: { sha?: string; ref?: string };
 }
 
@@ -66,6 +67,8 @@ interface FileData {
   filename: string;
   previous_filename?: string;
   status?: string;
+  additions?: unknown;
+  deletions?: unknown;
 }
 
 interface CheckRunPage {
@@ -84,6 +87,18 @@ async function describeFailure(method: string, path: string, response: Response)
   return `GitHub ${method} ${path} returned ${response.status}${message}`;
 }
 
+// Every field is required in its exact type. A repository whose visibility could not be read must
+// not pass for public or private, and its id is what a fork is told apart by.
+function repositoryFacts(data: { id?: unknown; private?: unknown; default_branch?: unknown }): Pick<PrSnapshot, "repoId" | "isPublic" | "defaultBranch"> {
+  if (typeof data.id !== "number" || !Number.isSafeInteger(data.id) || data.id < 1) throw new Error("GitHub returned no valid id for the repository");
+  if (typeof data.private !== "boolean") throw new Error("GitHub did not say whether the repository is private");
+  if (typeof data.default_branch !== "string" || data.default_branch === "") throw new Error("GitHub returned no default branch for the repository");
+  return { repoId: data.id, isPublic: !data.private, defaultBranch: data.default_branch };
+}
+
+const LINKED_ISSUE_UNREADABLE =
+  "a linked issue or its comments could not be read, so the review would not see what the change has to do; nothing was posted";
+
 const contentsPath = (repo: string, path: string, ref: string) =>
   `/repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${ref}`;
 
@@ -97,27 +112,25 @@ export class GitHubClient implements PrSource, ReviewPoster {
   // base had already changed.
   private baseline: { baseRef: string; baseSha: string; changedFiles: number | undefined } | null = null;
 
-  // workflowPath (#318) is the reviewed repository's own CI workflow, from its RepoPolicy, and
-  // extraWorkflowPaths (#349) the per-check workflows beside it. Each is checked here as well as in
-  // the policy loader, since it goes into a contents-API URL fetched with the installation token.
+  // The policy names every path read at the base commit: the repository's own CI workflow (#318), the
+  // per-check workflows beside it (#349), its project standards and its living documents (#146). Each
+  // is checked here as well as in the policy loader, since it goes into a contents-API URL fetched
+  // with the installation token. harnessStandards is the reviewer's own (standards.ts) and is passed
+  // through, never fetched.
   constructor(
     private readonly options: {
       repo: string;
       pr: number;
       minter: TokenMinter;
-      workflowPath: string;
-      extraWorkflowPaths?: readonly string[];
+      policy: RepoPolicy;
+      harnessStandards: readonly FileText[];
       fetchImpl?: typeof fetch;
     },
   ) {
     if (parseRepo(options.repo) === null) throw new Error("the repository must be given as owner/name");
     if (!Number.isInteger(options.pr) || options.pr < 1) throw new Error("the pull request number must be a positive integer");
-    const workflowProblem = workflowPathProblem(options.workflowPath);
-    if (workflowProblem !== null) throw new Error(`the workflow path ${workflowProblem}`);
-    for (const path of options.extraWorkflowPaths ?? []) {
-      const problem = workflowPathProblem(path);
-      if (problem !== null) throw new Error(`an extra workflow path ${problem}`);
-    }
+    const pathProblem = policyPathsProblem(options.policy);
+    if (pathProblem !== null) throw new Error(`in the policy, ${pathProblem}`);
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -179,46 +192,47 @@ export class GitHubClient implements PrSource, ReviewPoster {
   }
 
   async snapshot(): Promise<PrSnapshot> {
-    const { repo, pr } = this.options;
+    const { repo, pr, policy } = this.options;
     const pull = await this.json<PullData>("GET", `/repos/${repo}/pulls/${pr}`);
     const headSha = pull.head?.sha;
     const baseSha = pull.base?.sha;
     if (typeof headSha !== "string" || !SHA_RE.test(headSha) || typeof baseSha !== "string" || !SHA_RE.test(baseSha)) {
       throw new Error("GitHub returned a pull request without valid base and head SHAs");
     }
-    if (pull.head?.repo?.full_name !== repo) {
+    const headRef = pull.head?.ref;
+    if (typeof headRef !== "string" || headRef === "") throw new Error("GitHub returned a pull request without a head branch");
+    const { repoId, isPublic, defaultBranch } = repositoryFacts(await this.json("GET", `/repos/${repo}`));
+    if (pull.head?.repo?.full_name !== repo || pull.head.repo.id !== repoId) {
       throw new RefusalError("the pull request comes from a fork or a deleted repository; this tool reviews branches of the repository itself");
     }
-    const repository = await this.json<{ default_branch?: string }>("GET", `/repos/${repo}`);
-    if (typeof repository.default_branch !== "string" || pull.base?.ref !== repository.default_branch) {
+    if (pull.base?.ref !== defaultBranch) {
       throw new RefusalError("the pull request does not target the repository's default branch; this tool reviews pull requests into it only");
     }
     // R11-2: recorded once the base has passed the default-branch check, so currentHeadSha() has
     // something to compare a later read against.
-    this.baseline = { baseRef: repository.default_branch, baseSha, changedFiles: pull.changed_files };
+    this.baseline = { baseRef: defaultBranch, baseSha, changedFiles: pull.changed_files };
 
     // A11.2 (1/2): pinned to these exact commits via compare, not the pull request's own moving
     // diff view.
     const diffResponse = await this.request("GET", `/repos/${repo}/compare/${baseSha}...${headSha}`, "application/vnd.github.diff");
     const diff = diffResponse.ok ? await diffResponse.text() : null;
 
-    const changedFiles: string[] = [];
+    const listing: ListedFile[] = [];
     const removed = new Set<string>();
-    let listed = 0;
     for (let page = 1; page <= MAX_FILE_PAGES; page++) {
       const files = await this.json<FileData[]>("GET", `/repos/${repo}/pulls/${pr}/files?per_page=${PER_PAGE}&page=${page}`);
       for (const file of files) {
-        listed++;
-        changedFiles.push(file.filename);
-        if (typeof file.previous_filename === "string") changedFiles.push(file.previous_filename);
+        const names = typeof file.previous_filename === "string" ? [file.filename, file.previous_filename] : [file.filename];
+        listing.push({ names, added: file.additions, deleted: file.deletions, removed: file.status === "removed" });
         if (file.status === "removed") removed.add(file.filename);
       }
       if (files.length < PER_PAGE) break;
     }
+    const changedFiles = listing.flatMap((file) => file.names);
     // GitHub reports the true number of changed files beside a listing capped at 3,000. A listing
     // short of that count left files unseen, and one of them could be a workflow edit or an uncovered
     // .ps1, so the review may reject on what it saw but may not approve.
-    const changedFilesComplete = Number.isInteger(pull.changed_files) && listed === pull.changed_files;
+    const changedFilesComplete = Number.isInteger(pull.changed_files) && listing.length === pull.changed_files;
 
     // The first page of commits only: messages are context, and a pull request with more than a
     // hundred commits is reviewed on its diff.
@@ -235,6 +249,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
       throw new RefusalError("the pull request changed while this review was reading it; nothing was posted, so run the review again");
     }
 
+    const readAtHead = shareReads((path) => this.rawOrNull(contentsPath(repo, path, headSha)));
     const candidates: FileText[] = [];
     const beyondFetchCap: string[] = [];
     let fetches = 0;
@@ -245,43 +260,39 @@ export class GitHubClient implements PrSource, ReviewPoster {
         continue;
       }
       fetches++;
-      const content = await this.rawOrNull(contentsPath(repo, path, headSha));
+      const content = await readAtHead(path);
       if (content !== null) candidates.push({ path, content });
     }
     const { headFiles, omittedFiles } = selectHeadFiles(candidates);
 
+    // A 404 on the issue skips it, because the number may name nothing. A 403 does not say that, so
+    // it refuses rather than reviewing without a requirement that may exist. So does a 403 or 404 on
+    // the comments of an issue just read, since the repository owner's rulings are in them.
     const linkedIssues: IssueText[] = [];
     for (const number of linkedIssueNumbers(pull.body ?? "")) {
       const response = await this.request("GET", `/repos/${repo}/issues/${number}`, "application/vnd.github+json");
       if (response.status === 404) continue;
+      if (response.status === 403) throw new RefusalError(LINKED_ISSUE_UNREADABLE);
       if (!response.ok) throw new Error(await describeFailure("GET", `/repos/${repo}/issues/${number}`, response));
       const issue = (await response.json()) as { title?: string; body?: string | null; pull_request?: unknown };
       if (issue.pull_request !== undefined) continue;
-      const comments = await this.json<Array<{ author_association?: string; created_at?: string; body?: string | null }>>(
-        "GET",
-        `/repos/${repo}/issues/${number}/comments?per_page=${PER_PAGE}`,
-      );
+      const commentsPath = `/repos/${repo}/issues/${number}/comments?per_page=${PER_PAGE}`;
+      const commentsResponse = await this.request("GET", commentsPath, "application/vnd.github+json");
+      if (commentsResponse.status === 403 || commentsResponse.status === 404) throw new RefusalError(LINKED_ISSUE_UNREADABLE);
+      if (!commentsResponse.ok) throw new Error(await describeFailure("GET", commentsPath, commentsResponse));
+      const comments = (await commentsResponse.json()) as Array<{ author_association?: string; created_at?: string; body?: string | null }>;
       const ownerComments = comments
         .filter((comment) => comment.author_association === "OWNER")
         .map((comment) => `--- comment by the repository owner, ${comment.created_at ?? "undated"}\n${comment.body ?? ""}`);
       linkedIssues.push({ number, title: issue.title ?? "", body: [issue.body ?? "", ...ownerComments].join("\n\n") });
     }
 
-    const trustedContext: FileText[] = [];
-    for (const path of TRUSTED_CONTEXT_PATHS) {
-      const content = await this.rawOrNull(contentsPath(repo, path, baseSha));
-      if (content !== null) trustedContext.push({ path, content });
-    }
-    const livingDocs: FileText[] = [];
-    for (const path of LIVING_DOC_PATHS) {
-      const content = await this.rawOrNull(contentsPath(repo, path, baseSha));
-      if (content !== null) livingDocs.push({ path, content });
-    }
-    const workflowText = await this.rawOrNull(contentsPath(repo, this.options.workflowPath, baseSha));
+    const readAtBase = shareReads((path) => this.rawOrNull(contentsPath(repo, path, baseSha)));
+    const policyDocs = await readPolicyDocs(policy, readAtBase);
+    const workflowText = await readAtBase(policy.ciWorkflowPath);
     const extraWorkflowTexts: Record<string, string | null> = {};
-    for (const path of this.options.extraWorkflowPaths ?? []) {
-      extraWorkflowTexts[path] = await this.rawOrNull(contentsPath(repo, path, baseSha));
-    }
+    for (const path of extraWorkflowPaths(policy)) extraWorkflowTexts[path] = await readAtBase(path);
+    const ciPinProblems = await collectSidePinProblems(policy, { base: readAtBase, head: readAtHead });
 
     const checkRuns = await this.fetchCheckRuns(repo, headSha);
 
@@ -296,14 +307,20 @@ export class GitHubClient implements PrSource, ReviewPoster {
       diff,
       changedFiles,
       changedFilesComplete,
+      uncoveredDiffPaths: uncoveredDiffPaths(diff, listing),
       commitMessages,
       headFiles,
       omittedFiles: [...omittedFiles, ...beyondFetchCap],
       linkedIssues,
-      trustedContext,
-      livingDocs,
+      harnessStandards: [...this.options.harnessStandards],
+      ...policyDocs,
+      repoId,
+      isPublic,
+      headRef,
+      defaultBranch,
       workflowText,
       extraWorkflowTexts,
+      ciPinProblems,
       checkRuns,
     };
   }

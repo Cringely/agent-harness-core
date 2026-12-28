@@ -216,3 +216,20 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Rejected: merging under `--allow-admin` without the bypass checks when GitHub reports `CLEAN`, because the cause of those reports is not known, so `CLEAN` does not show that the rules on the base branch are met.
 - Rejected: keeping rebase behind an ancestor check, because nothing uses it.
 - Drafted by: coordinator. Decided by: operator for the check on every merge, coordinator for the bypass checks on `CLEAN` and for removing rebase.
+
+## 2026-12-28: which files the reviewer sends as harness standards (#146)
+
+- Choice: the harness standards are the spec's list: the guardrails template, the core `fix-quality.md`, and the account `bounded-review.md` and `security.md`, read from the reviewer's own checkout.
+- Why: the plan named `account/claude/rules/fix-quality.md`, which does not exist. A missing harness standard stops every review, so the plan as written would have stopped all of them.
+- Rejected: skipping a missing file, because a review without its standards would still be able to approve.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Configuration schema.
+- Drafted by: coordinator. Decided by: coordinator, following the approved spec.
+
+## 2026-12-28: a diff that ends in a pure rename, a mode change or an empty file reads as cut (#146)
+
+- Choice: when the last section of a diff is one of those three, its file is listed as uncovered. A later step of #146 withholds approval on that list.
+- Why: GitHub does not say where it stops writing a large diff. A binary file's section cut short looks exactly like one of the three, so the reviewer could approve a change it was never shown.
+- Rejected: accepting those cuts and naming them in the code, because an approval on an unseen change is what the check is for.
+- Cost: the operator merges such a pull request by hand, one that only moves files included. One of 1,054 past commits ends that way.
+- Flips if: hand merges for moved files become common, or GitHub documents where it cuts a diff.
+- Drafted by: coordinator, from a review finding. Decided by: coordinator, as a logged reversible default the operator may overturn.

@@ -69,20 +69,43 @@ export interface PrSnapshot {
   // False when the source could not list every changed file (GitHub lists at most 3,000). A review
   // that did not see every file may reject on what it saw but never approves.
   changedFilesComplete: boolean;
+  // The entries of changedFiles the diff does not show whole, by its own lines and by the line counts and
+  // status in the changed-file listing (diff-coverage.ts), all of them when the diff is null. The reviewer was
+  // not shown all of these changes. An empty list does not prove it was shown every other one: a binary
+  // file's section carries no content. The opening comment of diff-coverage.ts has the full list.
+  uncoveredDiffPaths: string[];
   commitMessages: string[];
   headFiles: FileText[];
   omittedFiles: string[];
   linkedIssues: IssueText[];
-  trustedContext: FileText[];
-  // Read at the pull request's BASE commit, same mechanism as trustedContext. Unlike
-  // trustedContext, these are not the standard the change is held to: they are claims about the
-  // project's current state (#217), rendered under their own label in the prompt so the reviewer
-  // checks them rather than obeys them.
+  // The reviewer's own standards (standards.ts), handed to the source by its caller and never read
+  // from the reviewed repository.
+  harnessStandards: FileText[];
+  // The policy's projectStandards, read at the pull request's BASE commit, so a pull request that
+  // edits one cannot change the standard it is reviewed against. A source refuses when one is
+  // missing or blank there.
+  projectStandards: FileText[];
+  // The policy's livingDocs, read at the BASE commit too. These are not a standard the change is
+  // held to: they are claims about the project's current state (#217), rendered under their own
+  // label in the prompt so the reviewer checks them rather than obeys them.
   livingDocs: FileText[];
+  // The livingDocs paths that are missing or blank at the BASE commit.
+  missingLivingDocs: string[];
+  repoId: number;
+  isPublic: boolean;
+  // The head branch's name. The pull request's author chose it, so it is untrusted text.
+  headRef: string;
+  defaultBranch: string;
   workflowText: string | null;
   // #349: every per-check workflow other than ciWorkflowPath, read at the BASE commit and keyed by
   // path, null where the path is absent there. A path missing from this object reads as never read.
   extraWorkflowTexts?: Record<string, string | null>;
+  // What ci-pins.ts found in those workflows and the local files they call, at the base and at the
+  // head commit. Code-authored, never repository text. An empty list means every reference the scan
+  // reads is pinned. It does not prove that CI runs only fixed content: a Dockerfile's base image, what
+  // a run line downloads and a file that only the merge of the two commits has are among what the scan
+  // does not see (the full list is in ci-pins.ts).
+  ciPinProblems: string[];
   checkRuns: CheckRun[];
 }
 
@@ -124,23 +147,6 @@ export interface TokenMinter {
   mint(): Promise<InstallationToken>;
 }
 
-// Read at the pull request's BASE commit, so a PR that edits one of these files cannot change the
-// standard it is reviewed against. #120 names CONTRIBUTING.md, the guardrails file and the
-// relevant rules, in core and in the account layer. `.claude/guardrails.md` is gitignored in this
-// repository, so the template it is installed from stands in for it.
-export const TRUSTED_CONTEXT_PATHS = [
-  "CONTRIBUTING.md",
-  "core/claude/templates/guardrails.template.md",
-  "core/claude/rules/fix-quality.md",
-  "account/claude/rules/bounded-review.md",
-  "account/claude/rules/security.md",
-] as const;
-
-// Read at the pull request's BASE commit, the same mechanism TRUSTED_CONTEXT_PATHS uses. Kept out
-// of TRUSTED_CONTEXT_PATHS on purpose: README.md describes the project's current state, it is not
-// a standard a change is held to. #146 moves this list to per-project configuration once the
-// reviewer runs against more than this one repository.
-export const LIVING_DOC_PATHS = ["README.md", "tools/pr-review/README.md"] as const;
 
 // #318: a required check is keyed on name and app together: a run with the right name from any other
 // app does not count.
@@ -178,6 +184,7 @@ export interface RepoPolicy {
   // verdict.ts. An entry ending in "/" is a directory prefix. Any other covers that exact path and
   // everything under it. It can only add: nothing here removes a path from the fixed set.
   readonly cannotVouchAdd: readonly string[];
+  // Repository-relative files read at the base commit (PrSnapshot.livingDocs, .projectStandards).
   readonly livingDocs: readonly string[];
   readonly projectStandards: readonly string[];
   readonly docsVerdictLine: boolean;
@@ -205,6 +212,11 @@ export interface HubConfig {
   readonly repos: readonly RepoPolicy[];
 }
 
+// #146: the phase B refusals that would come out the same on every rerun of one head, so the hub
+// store records them and the model does not run on that head again.
+export const DETERMINISTIC_REFUSAL_CODES = ["identity-hit", "public-scan-hit", "provenance-form"] as const;
+export type DeterministicRefusalCode = (typeof DETERMINISTIC_REFUSAL_CODES)[number];
+
 // Size caps. Each bounds what an attacker-sized pull request can make one review cost.
 // MAX_DIFF_BYTES: larger diffs get COMMENT without a model run. Round one of #98, the largest
 // acceptance case, is 41,893 bytes.
@@ -216,7 +228,7 @@ export const MAX_HEAD_FILE_BYTES = 128_000;
 export const MAX_HEAD_FILES_TOTAL_BYTES = 250_000;
 // A description can name any number of issues. #131, the most in the retro set, closes three.
 export const MAX_LINKED_ISSUES = 3;
-// Bounds contents-API calls per review. Files beyond it are listed as omitted.
+// Bounds contents-API calls for changed files per review. Files beyond it are listed as omitted.
 export const MAX_HEAD_FILE_FETCHES = 50;
 
 // Thrown for every refusal (a review that will not run, will not post, will not merge). The CLI

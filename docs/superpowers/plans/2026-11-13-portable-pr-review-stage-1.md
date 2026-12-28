@@ -273,7 +273,7 @@ test("initStore refuses a directory inside a git checkout", () => { /* mkdir a .
 - Test: `test/pr-review-github.test.ts`, `test/pr-review-local-source.test.ts`
 
 **Interfaces:**
-- Produces in `standards.ts`: `HARNESS_STANDARDS_PATHS = ["core/claude/templates/guardrails.template.md", "core/claude/rules/fix-quality.md", "account/claude/rules/fix-quality.md", "account/claude/rules/security.md"] as const`, `loadHarnessStandards(root?: string): FileText[]` (default `REPO_ROOT`, throws `Error` when any file is missing, empty or whitespace only).
+- Produces in `standards.ts`: `HARNESS_STANDARDS_PATHS = ["core/claude/templates/guardrails.template.md", "core/claude/rules/fix-quality.md", "account/claude/rules/bounded-review.md", "account/claude/rules/security.md"] as const`, `loadHarnessStandards(root?: string): FileText[]` (default `REPO_ROOT`, throws `Error` when any file is missing, empty or whitespace only).
 - `PrSnapshot` loses `trustedContext` and gains `harnessStandards: FileText[]`, `projectStandards: FileText[]`, `missingLivingDocs: string[]`, `repoId: number`, `isPublic: boolean`, `headRef: string`, `defaultBranch: string`.
 - `GitHubClient` options become `{ repo: string, pr: number, minter: TokenMinter, policy: RepoPolicy, harnessStandards: readonly FileText[], fetchImpl?: typeof fetch }`. `LocalSourceOptions` gains `harnessStandards: readonly FileText[]`.
 

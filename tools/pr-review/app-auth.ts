@@ -6,16 +6,17 @@
 //
 // Permissions. Every run reads the App's configured permissions with the JWT and refuses to continue
 // if the App holds anything outside the allowlist below, so an App widened later in the GitHub UI
-// stops the tool rather than silently lending it the new reach. The token request names the three
-// permissions the tool uses, and the granted set is checked again. The minted token is also checked
-// against the one repository it was requested for: GitHub docs describe an installation token as
-// narrowed by `repositories`, and this tool refuses one that comes back describing more than that.
-// Issues, issue comments and pull request files on a public repository are read under GitHub's
-// documented allowance ("can be used without authentication or the aforementioned permissions if
-// only public resources are requested"), so no issues permission is requested. Check runs are the
-// exception (#314): on a private repository the check-runs listing returns 403 "Resource not
-// accessible by integration" without checks: read, so the App holds it and every token requests it,
-// at read only.
+// stops the tool rather than silently lending it the new reach. The token request names one profile's
+// permissions (TOKEN_PROFILES below), and the granted set must match that profile. The minted token is
+// also checked against the one repository it was requested for: GitHub docs describe an installation
+// token as narrowed by `repositories`, and this tool refuses one that comes back describing more than
+// that. Issues and issue comments on a public repository can be read under GitHub's documented
+// allowance ("can be used without authentication or the aforementioned permissions if only public
+// resources are requested"), but the tool also reviews private repositories, where that allowance
+// does not apply. The check-runs listing there returns 403 "Resource not accessible by integration"
+// without checks: read (#314). So the App holds checks and issues, and every token requests both, at
+// read only (#146). GitHub answers a request for a permission the installation has not been granted
+// with a 422, and the run stops there.
 //
 // Every fetch in this file carries either the App JWT or the request that mints the installation
 // token, so every one of them passes `redirect: "error"`: whether Bun strips the Authorization
@@ -31,24 +32,25 @@ export const GITHUB_API = "https://api.github.com";
 // counts an App's APPROVED review toward the ruleset only when the App's installation holds contents:
 // write, and it evaluates that live from the installation, not from the token that signed the review:
 // a review posted with a contents: read token counted once the installation had write. So the App
-// needs write for its approval to count, while every token stays read-scoped and is checked against
-// TOKEN_PERMISSION_ALLOWLIST below. An installation holding write is refused unless it covers selected
-// repositories only (see mint()).
+// needs write for its approval to count, while every token stays at contents: read and is checked
+// against its profile in TOKEN_PROFILES below. An installation holding write is refused unless it
+// covers selected repositories only (see mint()).
 export const APP_PERMISSION_ALLOWLIST: Readonly<Record<string, "read" | "write">> = {
   pull_requests: "write",
   contents: "write",
   metadata: "read",
   checks: "read",
+  issues: "read",
 };
 
-export const TOKEN_PERMISSION_ALLOWLIST: Readonly<Record<string, "read" | "write">> = {
-  pull_requests: "write",
-  contents: "read",
-  metadata: "read",
-  checks: "read",
-};
+// What each token asks for (#146). "read" can change nothing and is for a process that reads pull
+// request text. "post" is for the process that posts the review.
+export const TOKEN_PROFILES = {
+  read: { contents: "read", pull_requests: "read", checks: "read", issues: "read" },
+  post: { contents: "read", pull_requests: "write", checks: "read", issues: "read" },
+} as const;
 
-export const TOKEN_PERMISSIONS = { pull_requests: "write", contents: "read", checks: "read" } as const;
+export type TokenProfile = keyof typeof TOKEN_PROFILES;
 
 export function githubHeaders(authorization: string): Record<string, string> {
   return {
@@ -107,25 +109,44 @@ export async function readPrivateKey(
   }
 }
 
-export function checkPermissions(
-  permissions: unknown,
-  allowlist: Readonly<Record<string, "read" | "write">> = APP_PERMISSION_ALLOWLIST,
-  subject = "the App",
-): string | null {
+// The App's own permissions, against the allowlist. A minted token is checked by
+// checkTokenPermissions below, which is stricter.
+export function checkPermissions(permissions: unknown): string | null {
   if (typeof permissions !== "object" || permissions === null || Array.isArray(permissions)) return "GitHub returned no permission set";
   const granted = permissions as Record<string, unknown>;
   for (const [name, level] of Object.entries(granted)) {
     // Object.hasOwn, not a bracket lookup: the allowlist is a plain object, so
-    // allowlist["constructor"] resolves through Object.prototype instead of coming
+    // APP_PERMISSION_ALLOWLIST["constructor"] resolves through Object.prototype instead of coming
     // back undefined, and JSON.parse gives "__proto__" as a real own key rather than routing through
     // the accessor. Either name would pass the old `=== undefined` check and then dodge the level
     // check too, since the resolved "allowed" value is a function or Object.prototype, not "read".
-    if (!Object.hasOwn(allowlist, name)) return `${subject} holds a permission outside the allowlist: ${name}`;
-    const allowed = allowlist[name] as "read" | "write";
-    if (level !== "read" && level !== "write") return `${subject}'s ${name} permission has an unrecognised level`;
-    if (level === "write" && allowed === "read") return `${subject} holds ${name}: write where the allowlist grants read`;
+    if (!Object.hasOwn(APP_PERMISSION_ALLOWLIST, name)) return `the App holds a permission outside the allowlist: ${name}`;
+    const allowed = APP_PERMISSION_ALLOWLIST[name] as "read" | "write";
+    if (level !== "read" && level !== "write") return `the App's ${name} permission has an unrecognised level`;
+    if (level === "write" && allowed === "read") return `the App holds ${name}: write where the allowlist grants read`;
   }
-  if (granted.pull_requests !== "write") return `${subject} lacks pull_requests: write`;
+  if (granted.pull_requests !== "write") return "the App lacks pull_requests: write";
+  return null;
+}
+
+// A minted token must hold its profile's permissions, each at exactly the requested level, and
+// nothing else. metadata: read is the one extra allowed, because GitHub adds it to every token.
+// Object.hasOwn for the reason given in checkPermissions. The messages name only this file's own
+// permissions, never a name GitHub sent.
+export function checkTokenPermissions(granted: unknown, profile: TokenProfile): string | null {
+  if (typeof granted !== "object" || granted === null || Array.isArray(granted)) return "GitHub returned no permission set";
+  const held = granted as Record<string, unknown>;
+  const requested = TOKEN_PROFILES[profile];
+  for (const name of Object.keys(held)) {
+    if (name !== "metadata" && !Object.hasOwn(requested, name)) return "the token holds a permission that was not requested";
+  }
+  if (Object.hasOwn(held, "metadata") && held.metadata !== "read") return "the token's metadata permission is not read";
+  for (const [name, level] of Object.entries(requested)) {
+    if (!Object.hasOwn(held, name)) return `the token lacks ${name}: ${level}`;
+    const actual = held[name];
+    if (actual !== "read" && actual !== "write") return `the token's ${name} permission has an unrecognized level`;
+    if (actual !== level) return `the token holds ${name}: ${actual} where ${level} was requested`;
+  }
   return null;
 }
 
@@ -135,7 +156,9 @@ export class AppTokenMinter implements TokenMinter {
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
 
-  constructor(private readonly options: { appId: string; key: KeyObject; repo: string; fetchImpl?: typeof fetch; now?: () => number }) {
+  constructor(
+    private readonly options: { appId: string; key: KeyObject; repo: string; profile: TokenProfile; fetchImpl?: typeof fetch; now?: () => number },
+  ) {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.now = options.now ?? Date.now;
   }
@@ -145,6 +168,11 @@ export class AppTokenMinter implements TokenMinter {
     const parsed = parseRepo(this.options.repo);
     if (parsed === null) throw new Error("the repository must be given as owner/name");
     const { owner, name } = parsed;
+    // Checked at run time because CI does not type-check. JSON.stringify drops an undefined
+    // permissions value, and GitHub answers a request without one with every permission the App
+    // holds, contents: write included.
+    const { profile } = this.options;
+    if (!Object.hasOwn(TOKEN_PROFILES, profile)) throw new Error("the token profile must be one named in TOKEN_PROFILES");
     const headers = githubHeaders(`Bearer ${createAppJwt(this.options.appId, this.options.key, Math.floor(this.now() / 1000))}`);
 
     const app = await this.call("GET", "/app", headers);
@@ -164,9 +192,9 @@ export class AppTokenMinter implements TokenMinter {
 
     const minted = await this.call("POST", `/app/installations/${installation.id}/access_tokens`, headers, {
       repositories: [name],
-      permissions: TOKEN_PERMISSIONS,
+      permissions: TOKEN_PROFILES[profile],
     });
-    const tokenProblem = checkPermissions(minted.permissions, TOKEN_PERMISSION_ALLOWLIST, "the token");
+    const tokenProblem = checkTokenPermissions(minted.permissions, profile);
     if (tokenProblem) throw new RefusalError(`refusing the minted token: ${tokenProblem}`);
     if (minted.repository_selection !== "selected") {
       throw new RefusalError(`refusing the minted token: repository_selection is ${JSON.stringify(minted.repository_selection)}, not "selected"`);

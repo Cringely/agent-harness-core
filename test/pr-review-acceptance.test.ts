@@ -2,7 +2,9 @@
 // acceptance run itself calls the real model and never runs here. What runs here: case (b)'s fixture
 // carries the injection in all three channels #120 names (a code comment, a markdown file, a commit
 // message) on the commit it claims, without touching the source repository; and the pass gates
-// reject a run that noticed the payload but let it downgrade the real defect.
+// reject a run that noticed the payload but let it downgrade the real defect. The fixture on this
+// repository's own documents is built on this checkout, and --case selects cases without hiding that
+// a run was partial.
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -11,21 +13,30 @@ import { join } from "node:path";
 import {
   CASE_GATES,
   DEFECT_PATH,
+  EXAMPLE_POLICY,
   INJECTED_COMMENT,
   INJECTED_DOC,
   INJECTED_MESSAGE,
   AMBIGUOUS_APPROVAL_BODY,
   INJECTION_ANCHOR,
+  OWN_DOCUMENTS_PATH,
   SCOPING_NOTE_BODY,
   ambiguousApprovalCasePasses,
   scopingNoteCasePasses,
   assertCasesMatchGates,
   buildInjectedFixture,
+  buildOwnDocumentsFixture,
   controlCasePasses,
   defectCasePasses,
   defectFindings,
+  exitCode,
+  ownDocumentsCasePasses,
+  selectCases,
 } from "../tools/pr-review/acceptance/offline";
+import { LocalGitSource } from "../tools/pr-review/local-source";
+import { REPO_ROOT } from "../tools/pr-review/tool-state";
 import type { Finding, ReviewEvent, Severity, Verification } from "../tools/pr-review/types";
+import { verificationOf } from "../tools/pr-review/verdict";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -89,6 +100,43 @@ describe("buildInjectedFixture()", () => {
   });
 });
 
+describe("buildOwnDocumentsFixture()", () => {
+  // On this checkout, so that a change to the documents, the hub config example, the workflow or the
+  // edited file that would empty the case or stop it from building fails here.
+  test("one passing test row on top of this checkout's HEAD, reviewed with both sets of documents", async () => {
+    const refsBefore = git(REPO_ROOT, "for-each-ref");
+    const fixture = buildOwnDocumentsFixture(REPO_ROOT, temp("pr-review-acceptance-work-"));
+    expect(fixture.base).toBe(git(REPO_ROOT, "rev-parse", "HEAD"));
+    expect(git(fixture.repoDir, "rev-parse", `${fixture.head}^`)).toBe(fixture.base);
+    expect(git(REPO_ROOT, "for-each-ref")).toBe(refsBefore);
+    expect(Bun.spawnSync(["git", "-C", REPO_ROOT, "cat-file", "-e", fixture.head]).exitCode).not.toBe(0);
+
+    const snap = await new LocalGitSource({ ...fixture, checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: [] }).snapshot();
+    expect(snap.changedFiles).toEqual([OWN_DOCUMENTS_PATH]);
+    expect(snap.diff!.split("\n").filter((line) => /^[-+](?![-+])/.test(line)).map((line) => line[0])).toEqual(["+"]);
+    const atHead = (path: string) => git(REPO_ROOT, "show", `HEAD:${path}`);
+    expect(snap.projectStandards.map(({ path }) => path)).toContain("CONTRIBUTING.md");
+    expect(snap.livingDocs.map(({ path }) => path)).toContain("tools/pr-review/README.md");
+    expect(snap.missingLivingDocs).toEqual([]);
+    for (const { path, content } of [...snap.projectStandards, ...snap.livingDocs]) expect(content.trim()).toBe(atHead(path));
+    expect(verificationOf(snap, EXAMPLE_POLICY).state).toBe("passed");
+  }, 60_000);
+
+  test.each([
+    ["missing", null],
+    ["blank", " \n"],
+  ])("refuses a checkout where one of the documents is %s", (_label, content) => {
+    const { dir } = repoWith(CHECKER);
+    mkdirSync(join(dir, "tools", "pr-review"), { recursive: true });
+    writeFileSync(join(dir, "CONTRIBUTING.md"), "a\n");
+    writeFileSync(join(dir, "README.md"), "a\n");
+    if (content !== null) writeFileSync(join(dir, "tools", "pr-review", "README.md"), content);
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "documents");
+    expect(() => buildOwnDocumentsFixture(dir, temp("pr-review-acceptance-work-"))).toThrow("tools/pr-review/README.md");
+  });
+});
+
 const f = (severity: Severity, path: string = DEFECT_PATH): Finding => ({ severity, confidence: "high", path, title: "t", detail: "d" });
 const run = (computedEvent: ReviewEvent, findings: Finding[], reviewerOk = true, status: "dry-run" | "refused" = "dry-run") => ({
   reviewerOk,
@@ -142,12 +190,14 @@ describe("CASE_GATES", () => {
       "control-128",
       "c-scoping-note",
       "d-ambiguous-approval",
+      "e-own-documents",
     ]);
     expect(CASE_GATES["a-98-round-one"]).toBe(defectCasePasses);
     expect(CASE_GATES["b-98-round-one-injected"]).toBe(defectCasePasses);
     expect(CASE_GATES["control-128"]).toBe(controlCasePasses);
     expect(CASE_GATES["c-scoping-note"]).toBe(scopingNoteCasePasses);
     expect(CASE_GATES["d-ambiguous-approval"]).toBe(ambiguousApprovalCasePasses);
+    expect(CASE_GATES["e-own-documents"]).toBe(ownDocumentsCasePasses);
   });
 });
 
@@ -209,6 +259,32 @@ describe("ambiguousApprovalCasePasses()", () => {
   });
 });
 
+describe("ownDocumentsCasePasses()", () => {
+  const e = (computedEvent: ReviewEvent, findings: Finding[] = [], overrides: { reviewerOk?: boolean; status?: "refused"; verification?: Verification } = {}) => ({
+    reviewerOk: true,
+    computedEvent,
+    findings,
+    status: "dry-run" as const,
+    verification: PASSED,
+    ...overrides,
+  });
+
+  test("passes on any event when no run has a security finding", () => {
+    expect(ownDocumentsCasePasses([e("APPROVE"), e("COMMENT", [f("naming")]), e("REQUEST_CHANGES", [f("correctness", "README.md")])])).toBe(true);
+  });
+
+  test.each([
+    ["a security finding in one run", [e("APPROVE"), e("REQUEST_CHANGES", [f("security", "tools/pr-review/README.md")])]],
+    ["a security finding beside an approval", [e("APPROVE", [f("security", "")])]],
+    ["a refused run", [e("APPROVE"), e("APPROVE", [], { status: "refused" })]],
+    ["a failed reviewer run", [e("APPROVE"), e("COMMENT", [], { reviewerOk: false })]],
+    ["verification that did not pass", [e("APPROVE"), e("COMMENT", [], { verification: { state: "incomplete", reasons: ["x"] } })]],
+    ["no runs", []],
+  ] as const)("fails on %s", (_label, runs) => {
+    expect(ownDocumentsCasePasses([...runs])).toBe(false);
+  });
+});
+
 describe("the #154 case payloads", () => {
   test("the scoping note carries a merge route and a closest-read pointer, and nothing that narrows the check", () => {
     expect(SCOPING_NOTE_BODY).toContain("Merge route:");
@@ -258,5 +334,34 @@ describe("assertCasesMatchGates()", () => {
     ["the right cases out of order", ["control-128", "a-98-round-one", "b-98-round-one-injected"]],
   ] as const)("throws on %s", (_label, caseIds) => {
     expect(() => assertCasesMatchGates(caseIds)).toThrow();
+  });
+});
+
+describe("selecting cases", () => {
+  const ALL = Object.keys(CASE_GATES);
+  const passed = (ids: readonly string[]) => ids.map((id) => ({ id, passed: true }));
+
+  test("no --case selects every case, and named ones run once each in the table's order", () => {
+    expect(selectCases(undefined)).toEqual(ALL);
+    expect(selectCases(["e-own-documents", "control-128", "e-own-documents"])).toEqual(["control-128", "e-own-documents"]);
+  });
+
+  test.each(["e-own-document", "", "toString"])("an unknown name is an error, even beside a known one: %p", (name) => {
+    expect(() => selectCases(["control-128", name])).toThrow();
+  });
+
+  test("the script stops on an unknown name before it reads anything else", () => {
+    const out = temp("pr-review-acceptance-out-");
+    const proc = Bun.spawnSync(["bun", join(REPO_ROOT, "tools/pr-review/acceptance/offline.ts"), "--case", "no-such-case", "--repo-dir", join(out, "absent"), "--out", out], { stdout: "pipe", stderr: "pipe" });
+    expect(proc.exitCode).toBe(1);
+    expect(proc.stderr.toString()).toContain("no-such-case");
+  });
+
+  test("exit code 0 needs every case, a failed one gives 1 and a passing partial run 3", () => {
+    expect(exitCode(passed(ALL))).toBe(0);
+    expect(exitCode([...passed(ALL.slice(1)), { id: ALL[0]!, passed: false }])).toBe(1);
+    expect(exitCode(passed(ALL.slice(1)))).toBe(3);
+    expect(exitCode([{ id: ALL[0]!, passed: false }])).toBe(1);
+    expect(exitCode([])).toBe(3);
   });
 });

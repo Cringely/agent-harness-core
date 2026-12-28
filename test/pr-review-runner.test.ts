@@ -10,18 +10,21 @@
 // exercised against a fake `claude` written at runtime and run by bun itself.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { basename, delimiter, dirname, join, parse, resolve } from "node:path";
 import { FINDINGS_JSON_SCHEMA } from "../tools/pr-review/findings";
 import {
   BUILTIN_PLUGINS,
+  CLAUDE_CLI_VERSION,
   ClaudeCliRunner,
   EXPECTED_TOOLS,
   MAX_ATTEMPTS,
   REVIEWER_MODEL,
+  checkClaudeVersion,
   claudeArgs,
   neutralWorkingDirectory,
+  parseClaudeVersion,
   parseStreamJson,
 } from "../tools/pr-review/runner";
 import { posixSh, posixShDir } from "./posix-sh";
@@ -64,8 +67,8 @@ const result = (patch: Record<string, unknown> = {}) =>
 const stream = (...lines: string[]) => lines.join("\n") + "\n";
 
 // Saved and restored around the "descendant holding the pipes open" test, which spawns
-// grandchildSh through ClaudeCliRunner -- and that always runs the child with this process's
-// own process.env, never a caller-supplied one. When grandchildSh came from git's own usr/bin
+// grandchildSh through ClaudeCliRunner -- and that always runs the child with the allowlisted part
+// of this process's own process.env (PATH is on the list), never a caller-supplied one. When grandchildSh came from git's own usr/bin
 // (posixShDir() set) rather than off the ambient PATH, the shell's own `cat` and `sleep` live
 // beside it and need that directory on PATH too, or the shell resolves but its subprocesses
 // don't. Restored unconditionally so a host where the ambient PATH already carries sh (posix,
@@ -102,6 +105,96 @@ function withRelativeTmpdir<T>(fn: () => T): T {
   }
 }
 
+// Sets variables on this process's live environment for one test, then puts back what was there.
+async function withEnv<T>(patch: Record<string, string>, fn: () => T | Promise<T>): Promise<T> {
+  const saved = Object.keys(patch).map((name) => [name, process.env[name]] as const);
+  Object.assign(process.env, patch);
+  try {
+    return await fn();
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
+// Variables no reviewer child may inherit, with made-up values.
+const FORBIDDEN_ENV = { OP_SERVICE_ACCOUNT_TOKEN: "synthetic", GH_TOKEN: "synthetic", PR_REVIEW_ENV_CANARY: "synthetic" };
+
+describe("the claude CLI version pin", () => {
+  test.each([
+    ["the CLI's version line", "2.1.318 (Claude Code)\n", "2.1.318"],
+    ["a CRLF ending", "2.1.318\r\n", "2.1.318"],
+    ["a prerelease of the same number", "2.1.318-beta.1 (Claude Code)\n", null],
+    ["a version that is not first", "claude 2.1.318\n", null],
+    ["no output", "", null],
+  ])("parseClaudeVersion reads %s", (_label, stdout, expected) => expect(parseClaudeVersion(stdout)).toBe(expected));
+
+  test("checkClaudeVersion accepts the pinned version", () =>
+    expect(checkClaudeVersion(() => ({ exitCode: 0, stdout: `${CLAUDE_CLI_VERSION} (Claude Code)\n` }))).toBeNull());
+
+  test.each([
+    [{ exitCode: 0, stdout: "0.0.1 (Claude Code)" }],
+    [{ exitCode: 0, stdout: `${CLAUDE_CLI_VERSION}0 (Claude Code)` }],
+    [{ exitCode: 1, stdout: "" }],
+    [{ exitCode: 1, stdout: `${CLAUDE_CLI_VERSION} (Claude Code)` }],
+  ])("checkClaudeVersion refuses %o", (r) => expect(checkClaudeVersion(() => r)).toBeString());
+
+  // A start failure can name a path, and the problem string can reach a refusal line.
+  test("checkClaudeVersion reports a claude that cannot start without quoting the error", () => {
+    const problem = checkClaudeVersion(() => {
+      throw new Error("ENOENT X:/somewhere/claude");
+    });
+    expect(problem).toBeString();
+    expect(problem).not.toContain("somewhere");
+  });
+
+  // The default run, against a fake claude on PATH that records its variable names, its arguments
+  // and what its working directory holds. It runs in a process of its own because Bun.which() reads
+  // the PATH a process started with, so a PATH set here would find the real claude.
+  test("checkClaudeVersion starts claude --version with the allowlisted environment, in an empty directory", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pr-review-fake-version-"));
+    try {
+      const script = join(dir, "record.ts");
+      const seenFile = join(dir, "seen.json");
+      writeFileSync(
+        script,
+        [
+          'import { readdirSync, writeFileSync } from "node:fs";',
+          "const [seenFile, ...args] = process.argv.slice(2);",
+          "writeFileSync(seenFile!, JSON.stringify({ args, names: Object.keys(process.env), cwd: process.cwd(), entries: readdirSync(process.cwd()) }));",
+          `console.log("${CLAUDE_CLI_VERSION} (Claude Code)");`,
+        ].join("\n"),
+      );
+      const command = `"${process.execPath}" "${script}" "${seenFile}"`;
+      if (process.platform === "win32") {
+        writeFileSync(join(dir, "claude.cmd"), `@${command} %*\r\n`);
+      } else {
+        writeFileSync(join(dir, "claude"), `#!/bin/sh\nexec ${command} "$@"\n`);
+        chmodSync(join(dir, "claude"), 0o755);
+      }
+      const caller = join(dir, "caller.ts");
+      const runnerPath = join(import.meta.dir, "..", "tools", "pr-review", "runner");
+      writeFileSync(caller, `import { checkClaudeVersion } from ${JSON.stringify(runnerPath)};\nconsole.log(JSON.stringify(checkClaudeVersion()));\n`);
+      const run = Bun.spawnSync([process.execPath, caller], {
+        cwd: dir,
+        env: { ...process.env, ...FORBIDDEN_ENV, PATH: `${dir}${delimiter}${process.env.PATH ?? ""}` },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(run.stdout.toString().trim()).toBe("null");
+      const seen = JSON.parse(readFileSync(seenFile, "utf8")) as { args: string[]; names: string[]; cwd: string; entries: string[] };
+      expect(seen.args).toEqual(["--version"]);
+      for (const name of Object.keys(FORBIDDEN_ENV)) expect(seen.names).not.toContain(name);
+      expect(seen.entries).toEqual([]);
+      expect(existsSync(seen.cwd)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
+});
+
 describe("neutralWorkingDirectory()", () => {
   // Measured 2026-09-11: the CLI tells the model its working directory. From a temp directory under
   // the user profile that line carried the username; from the drive root it named no one.
@@ -134,6 +227,9 @@ describe("claudeArgs()", () => {
     expect(after("--system-prompt-file")).toBe("/tmp/system-prompt.md");
     expect(after("--output-format")).toBe("stream-json");
   });
+
+  // --bare skips the stored login, so the session would start signed out.
+  test("never passes --bare", () => expect(claudeArgs("/p")).not.toContain("--bare"));
 
   test("gives the session no tools and no setting sources", () => {
     expect(after("--tools")).toBe("");
@@ -399,7 +495,9 @@ describe("ClaudeCliRunner relaunch on built-in plugins (#250)", () => {
       "await new Response(Bun.stdin.stream()).text();",
       'const NL = String.fromCharCode(10);',
       'const settings = JSON.parse(args[args.indexOf("--settings") + 1]!);',
-      'appendFileSync(spec.log, JSON.stringify({ args, settings }) + NL);',
+      // Names only, plus one made-up value, so no real variable's value is ever written to disk.
+      "const env = { names: Object.keys(process.env), configDir: process.env.CLAUDE_CONFIG_DIR };",
+      'appendFileSync(spec.log, JSON.stringify({ args, settings, env }) + NL);',
       'const attempt = readFileSync(spec.log, "utf8").trim().split(NL).length;',
       "const candidates = spec.fresh ? [{ name: `cc-plugin-fresh-${attempt}`, path: \"builtin\", source: `cc-plugin-fresh-${attempt}@builtin` }] : spec.loaded;",
       "const plugins = candidates.filter((p: { source: string }) => settings.enabledPlugins[p.source] !== false);",
@@ -427,7 +525,7 @@ describe("ClaudeCliRunner relaunch on built-in plugins (#250)", () => {
     // Past the fake's one-second wait, so a session that was not killed has written its marker.
     await Bun.sleep(1_500);
     const launches = existsSync(log)
-      ? (await Bun.file(log).text()).trim().split(/\r?\n/).map((line) => JSON.parse(line) as { args: string[]; settings: { enabledPlugins: Record<string, boolean> } })
+      ? (await Bun.file(log).text()).trim().split(/\r?\n/).map((line) => JSON.parse(line) as { args: string[]; settings: { enabledPlugins: Record<string, boolean> }; env: { names: string[]; configDir?: string } })
       : [];
     const modelRan = [1, 2, 3, 4].filter((n) => existsSync(`${marker}-${n}`));
     return { run, launches, modelRan };
@@ -454,6 +552,18 @@ describe("ClaudeCliRunner relaunch on built-in plugins (#250)", () => {
     });
     const systemPromptFile = second.args[second.args.indexOf("--system-prompt-file") + 1]!;
     expect(second.args).toEqual(claudeArgs(systemPromptFile, ["cc-plugin-unseen-a@builtin", "cc-plugin-unseen-b@builtin"]));
+  }, 20_000);
+
+  // #146 I1 and I6. CLAUDE_CONFIG_DIR is set after this process started, so reading it back also
+  // shows the child gets the live environment identity.ts reads, not the one Bun started with.
+  test("the first launch and the relaunch both start with the allowlisted live environment", async () => {
+    const configDir = join(dir, "synthetic-config");
+    const { launches } = await withEnv({ ...FORBIDDEN_ENV, CLAUDE_CONFIG_DIR: configDir }, () => runCase({ loaded: [builtin("cc-plugin-unseen")] }));
+    expect(launches).toHaveLength(2);
+    for (const { env } of launches) {
+      for (const name of Object.keys(FORBIDDEN_ENV)) expect(env.names).not.toContain(name);
+      expect(env.configDir).toBe(configDir);
+    }
   }, 20_000);
 
   test.each([

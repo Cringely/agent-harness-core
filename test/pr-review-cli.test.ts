@@ -23,8 +23,10 @@ import {
   stripControlChars,
   summarizeSnapshot,
 } from "../tools/pr-review/cli";
+import { resolvePolicy } from "../tools/pr-review/hub-config";
 import { syntheticCheckRuns } from "../tools/pr-review/local-source";
 import type { ReviewOutcome } from "../tools/pr-review/pipeline";
+import { loadHarnessStandards } from "../tools/pr-review/standards";
 import { REPO_ROOT } from "../tools/pr-review/tool-state";
 import { RefusalError, type PrSnapshot, type PrSource, type ReviewPoster, type ReviewerRunner } from "../tools/pr-review/types";
 import { EXAMPLE_POLICY, configWith, entry } from "./pr-review-policy-fixture";
@@ -168,8 +170,16 @@ describe("summarizeSnapshot()", () => {
       headFiles: [{ path: "patterns/INDEX.md", content: "CONTENT-TEXT" }],
       omittedFiles: [],
       linkedIssues: [{ number: 127, title: "ISSUE-TITLE", body: "ISSUE-BODY" }],
-      trustedContext: [{ path: "CONTRIBUTING.md", content: "TRUSTED-TEXT" }],
+      harnessStandards: [{ path: "core/claude/rules/fix-quality.md", content: "HARNESS-TEXT" }],
+      projectStandards: [{ path: "CONTRIBUTING.md", content: "PROJECT-TEXT" }],
       livingDocs: [{ path: "README.md", content: "LIVING-DOC-TEXT" }],
+      missingLivingDocs: ["docs/absent.md"],
+      uncoveredDiffPaths: [],
+      ciPinProblems: [],
+      repoId: 1,
+      isPublic: false,
+      headRef: "HEAD-REF-TEXT",
+      defaultBranch: "master",
       workflowText: ["jobs:", ...EXAMPLE_POLICY.requiredChecks.flatMap((c, i) => [`  job-${i}:`, `    name: ${c.name}`])].join("\n"),
       checkRuns: syntheticCheckRuns("passed", EXAMPLE_POLICY.requiredChecks),
     };
@@ -181,9 +191,14 @@ describe("summarizeSnapshot()", () => {
     expect(Object.keys(summary)).not.toContain("policyRepo");
     expect(summary.linkedIssues).toEqual([127]);
     expect(summary.changedFilesComplete).toBe(true);
+    expect(summary).not.toHaveProperty("trustedContext");
+    expect(summary.harnessStandards).toEqual(["core/claude/rules/fix-quality.md"]);
+    expect(summary.projectStandards).toEqual(["CONTRIBUTING.md"]);
     expect(summary.livingDocs).toEqual(["README.md"]);
+    expect(summary.missingLivingDocs).toEqual(["docs/absent.md"]);
+    expect([summary.repoId, summary.isPublic, summary.defaultBranch]).toEqual([1, false, "master"]);
     const text = JSON.stringify(summary);
-    for (const mark of ["TITLE-TEXT", "BODY-TEXT", "DIFF-TEXT", "COMMIT-TEXT", "CONTENT-TEXT", "ISSUE-BODY", "TRUSTED-TEXT", "LIVING-DOC-TEXT"]) {
+    for (const mark of ["TITLE-TEXT", "BODY-TEXT", "DIFF-TEXT", "COMMIT-TEXT", "CONTENT-TEXT", "ISSUE-BODY", "HARNESS-TEXT", "PROJECT-TEXT", "LIVING-DOC-TEXT", "HEAD-REF-TEXT"]) {
       expect(text).not.toContain(mark);
     }
   });
@@ -685,8 +700,16 @@ function fixtureSnapshot(headSha: string): PrSnapshot {
     headFiles: [],
     omittedFiles: [],
     linkedIssues: [],
-    trustedContext: [],
+    harnessStandards: [],
+    projectStandards: [],
     livingDocs: [],
+    missingLivingDocs: [],
+    uncoveredDiffPaths: [],
+    ciPinProblems: [],
+    repoId: 1,
+    isPublic: false,
+    headRef: "feat/x",
+    defaultBranch: "master",
     workflowText: "jobs:\n",
     checkRuns: syntheticCheckRuns("passed", EXAMPLE_POLICY.requiredChecks),
   };
@@ -812,6 +835,37 @@ describe("main(): snapshot's own refusals reach the same JSON shape as review's 
   });
 });
 
+// #146: main()'s real client, with only the network faked. Every other case here replaces
+// buildSource, so without this one a wrong or missing profile in cli.ts would first fail live.
+describe("main(): the token profile (#146)", () => {
+  test.each(["review", "snapshot"])("%s mints with the post profile", async (command) => {
+    const requested: unknown[] = [];
+    const realFetch = globalThis.fetch;
+    const log = console.log;
+    globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/app") return Response.json({ permissions: { pull_requests: "write" } });
+      if (path === "/repos/owner/name/installation") return Response.json({ id: 42, repository_selection: "selected" });
+      if (path === "/app/installations/42/access_tokens") requested.push(JSON.parse(String(init.body)).permissions);
+      return Response.json({ message: "stop here" }, { status: 422 });
+    }) as unknown as typeof fetch;
+    console.log = () => {};
+    try {
+      const { buildSource: _real, ...io } = fixtureIo("a".repeat(40));
+      const buildRunner = (): ReviewerRunner => ({
+        run: async () => {
+          throw new Error("must not be called: the mint fails first");
+        },
+      });
+      await expect(main([command, "--pr", "9", "--app-id", "1", "--key-stdin", ...HUB_ARGS], { ...io, buildRunner })).rejects.toThrow("422");
+    } finally {
+      globalThis.fetch = realFetch;
+      console.log = log;
+    }
+    expect(requested).toEqual([{ pull_requests: "write", contents: "read", checks: "read", issues: "read" }]);
+  });
+});
+
 // #146: a repository gets the policy its hub config entry gives it, and one with no entry gets no
 // review. main() resolves the policy after the BUN-CWD check and before the key is read, so a
 // refusal here never reads stdin, never builds a GitHub client, and never makes a network call.
@@ -854,7 +908,7 @@ describe("main(): the repository policy (#146)", () => {
     return { io, calls };
   }
 
-  async function capture(argv: string[], io: ReturnType<typeof spyIo>["io"]) {
+  async function capture(argv: string[], io: Parameters<typeof main>[1]) {
     const out: string[] = [];
     const err: string[] = [];
     const log = console.log;
@@ -914,18 +968,30 @@ describe("main(): the repository policy (#146)", () => {
     expect(calls.buildSource).toEqual([]);
   });
 
-  test("a listed repository proceeds, and the client is built with that entry's workflow paths", async () => {
+  test("a listed repository proceeds, and the client is built with that entry and this checkout's harness standards", async () => {
     const { io, calls } = spyIo();
     const result = await capture(["snapshot", ...base, "--repo", "owner/example", "--config", listed], io);
     expect(result.code).toBe(0);
     expect(calls.buildSource.length).toBe(1);
     expect(calls.buildSource[0]![0]).toBe("owner/example");
-    expect(calls.buildSource[0]![4]).toBe(".github/workflows/ci.yml");
-    expect(calls.buildSource[0]![5]).toEqual([".github/workflows/docs.yml"]);
+    expect(calls.buildSource[0]![4]).toEqual(resolvePolicy("owner/example", listed));
+    expect(calls.buildSource[0]![5]).toEqual(loadHarnessStandards());
     // Verification in the summary is computed under the entry's checks, not this repository's.
     const summary = JSON.parse(result.out);
     expect(summary.verification.reasons.join(" ")).toContain('"build"');
     expect(summary.verification.reasons.join(" ")).not.toContain(EXAMPLE_POLICY.requiredChecks[0]!.name);
+  });
+
+  // Without its harness standards there is no review to run, so the App key must stay unread.
+  test.each(["review", "snapshot"])("%s stops before the key is read when the harness standards cannot be loaded", async (command) => {
+    const { io, calls } = spyIo();
+    const loadHarnessStandards = () => {
+      throw new Error("no harness standards");
+    };
+    const attempt = capture([command, ...base, "--repo", "owner/example", "--config", listed], { ...io, loadHarnessStandards });
+    await expect(attempt).rejects.toThrow("no harness standards");
+    expect(calls.stdin).toBe(0);
+    expect(calls.buildSource).toEqual([]);
   });
 
   // main() must hand runReview the resolved policy. With another entry's passed instead, the
