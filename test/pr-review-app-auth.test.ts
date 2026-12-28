@@ -221,7 +221,7 @@ describe("checkTokenPermissions()", () => {
           // Same reason as the App-level row above: a profile is a plain object, so these names
           // resolve through Object.prototype under a bracket lookup or an `in` test.
           ["a prototype method name", { ...TOKEN_PROFILES[profile], constructor: "read" }],
-          ["its own __proto__ key", JSON.parse(JSON.stringify(TOKEN_PROFILES[profile]).replace("{", '{"__proto__":"read",'))],
+          ["its own __proto__ key", JSON.parse(`{"__proto__":"read",${JSON.stringify(TOKEN_PROFILES[profile]).slice(1)}`)],
           ["an empty set", {}],
           ["no permission set", null],
           ["an array", ["contents"]],

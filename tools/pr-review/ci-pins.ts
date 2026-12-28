@@ -19,10 +19,13 @@ import { allowlistedEnv } from "./child-env";
 import { extraWorkflowPaths, repoPathProblem, workflowPathProblem } from "./repo-policy";
 import type { RepoPolicy } from "./types";
 
+// Per scan. Without a cap, a head commit whose local actions call each other decides how many GitHub
+// requests one review makes. A real workflow calls a handful, and more than this is a problem, not a pass.
 const MAX_FILES = 20;
 // Over all the files of one scan. It limits the memory a parse can take and what the child prints. It
 // does not limit the time: a merge key that lists one wide mapping over and over took Bun 1.3.14
-// 5 seconds at 16 KB and up to 37 at 32 KB, and this repository's own test.yml is 19 KB.
+// 5 seconds at 16 KB and up to 37 at 32 KB, and a cap low enough to stop that would refuse ordinary
+// workflows.
 const MAX_SCAN_CHARS = 64_000;
 // For all the parsing of one snapshot, process starts included. An ordinary file takes about a tenth
 // of a second.
