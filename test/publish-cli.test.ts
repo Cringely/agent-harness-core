@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertNeutralCwd, main, parseCommand, realDeps, type CliDeps } from "../tools/publish/cli";
+import { DEFAULT_REPO, assertNeutralCwd, main, parseCommand, realDeps, type CliDeps } from "../tools/publish/cli";
 import { parsePublishConfig } from "../tools/publish/config";
 import { AfterWriteError, PublishRefusal, UsageError } from "../tools/publish/errors";
 import { childEnv, realRunner } from "../tools/publish/exec";
@@ -22,6 +22,9 @@ const NOT_A_REPO = on(["git", "-C"], { code: 128, stderr: "fatal: not a git repo
 const ABS = process.platform === "win32" ? "C:/fixture/body.md" : "/fixture/body.md";
 const PIN = "f".repeat(40);
 const RM = ["review-merge", "--repo", REPO, "--pr", "9", "--tool-head", PIN];
+
+// review-merge holds its own checkout and the reviewer's to this origin.
+test("DEFAULT_REPO is this repository", () => expect(DEFAULT_REPO).toBe("Cringely/agent-harness-core"));
 
 describe("parseCommand()", () => {
   test("parses pr create", () => {

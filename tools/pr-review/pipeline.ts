@@ -1,8 +1,9 @@
-// One review, end to end. The order is the contract:
+// One review, end to end. Phase B (phase-b.ts) runs it with a recorded model run and posts, and the
+// offline acceptance harness runs it with a live model and no poster. The order is the contract:
 //   posting preconditions (when posting: an account email to scan for, a clean reviewer checkout)
 //   -> snapshot -> verification (code) -> model run (tool-less) -> validation (code)
-//   -> event (code, from severities and verification only) -> lowering to COMMENT, when the caller or
-//      the policy's mode asks for it
+//   -> event (code, from severities and verification only) -> lowering to COMMENT, when the policy's
+//      mode asks for it
 //   -> refusal when the model's own prose reads like the body's provenance line (render.ts)
 //   -> rendered body -> identity scan (rendered body and every untruncated model-written string)
 //   -> for a public repository, the public-repository scan of the same text (public-scan.ts)
@@ -57,16 +58,6 @@ export interface ReviewDeps {
   botUserId: number;
 }
 
-export interface ReviewOptions {
-  commentOnly: boolean;
-  // #155: the head the caller means to review, when it knows one -- a wrapper's own earlier
-  // snapshot, an operator-copied PR head. Checked against the fetched snapshot before the model
-  // runs (see runReview); a mismatch refuses. Optional so a caller that never supplies it (every
-  // caller before #155) sees byte-identical behaviour; null and undefined both mean "no
-  // expectation, skip the check".
-  expectHead?: string | null;
-}
-
 export interface ReviewOutcome {
   status: "posted" | "dry-run" | "refused";
   refusal: string | null;
@@ -87,7 +78,7 @@ export interface ReviewOutcome {
   posted: PostedReview | null;
 }
 
-export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promise<ReviewOutcome> {
+export async function runReview(deps: ReviewDeps): Promise<ReviewOutcome> {
   // Posting preconditions, checked before any read or model run, strict on both booleans (I4): a
   // missing or non-boolean value takes the refusing branch rather than being coerced by truthiness.
   // The claude CLI gives the model the logged-in account's email (captured 2026-09-11), so a scan
@@ -112,25 +103,14 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   }
   const snapshot = await deps.source.snapshot();
 
-  // #155: checked case-sensitively right after the fetch, before verification or the model run,
-  // so a mismatched head costs nothing. This is one of #155's two checks; the other is the
-  // existing currentHeadSha() re-check immediately before postReview below, which already
-  // re-verifies this same snapshot.headSha right before it is used to post.
-  if (options.expectHead != null && options.expectHead !== snapshot.headSha) {
-    throw new RefusalError(
-      `refusing to review: the pull request's head is ${snapshot.headSha}, not the expected ${options.expectHead}; nothing was posted, so re-check and run again`,
-      "expect-head",
-    );
-  }
-
-  // #318: defence in depth behind cli.ts, which builds the policy and the source from one --repo.
+  // #318: defence in depth behind the callers, which build the policy and the source for one repository.
   // Skipped only for a dry run from the local source, whose snapshot names its repository "local"
   // and which can post nothing. Keyed on the source's class and the absent poster, not on a
   // snapshot field, since every snapshot field is whatever the source returned. In API mode
   // snapshot.repo is github.ts's own options.repo, which it has already required GitHub's head
   // repository full_name to equal byte for byte. The base repository's full_name is not fetched,
   // so that is what this compares against. The message names neither repository, since it can
-  // reach stdout under --json.
+  // reach a log.
   if (!(deps.poster === null && deps.source instanceof LocalGitSource) && snapshot.repo !== deps.policy.repo) {
     throw new RefusalError(
       "refusing to review: the verification policy is not the one for the repository this pull request is in; nothing was posted",
@@ -180,12 +160,11 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   const severities = findings.map((finding) => finding.severity);
   const computed = computeEvent({ reviewerOk: output !== null, severities, verification });
 
-  // The only adjustment, and it can only lower the event. Strict on commentOnly (A8.3/I4): anything
-  // other than the literal `false` takes the safer COMMENT branch, the same reasoning as the
-  // toolDirty and isOpen checks below. The policy's mode is read here as well, whatever the caller
-  // passed, so no caller can post more than a COMMENT for a repository the operator has not set to "post".
-  const event: ReviewEvent = options.commentOnly === false && deps.policy.mode === "post" ? computed.event : "COMMENT";
-  const eventNote = event !== computed.event ? "this run was limited to COMMENT reviews (--comment-only, or the repository's comment-only mode)" : null;
+  // The only adjustment, and it can only lower the event. Anything other than the literal "post" takes
+  // the safer COMMENT branch (A8.3/I4), the same reasoning as the toolDirty and isOpen checks, so no
+  // caller can post more than a COMMENT for a repository the operator has not set to "post".
+  const event: ReviewEvent = deps.policy.mode === "post" ? computed.event : "COMMENT";
+  const eventNote = event !== computed.event ? "this run was limited to COMMENT reviews (the repository's comment-only mode)" : null;
 
   const observedInstructionCount = output?.observed_instructions.length ?? 0;
 
@@ -218,7 +197,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   });
 
   // A8.6/F1/T8-1: nothing carried into a refused outcome survives, model-written or not, so a
-  // refused run stays reportable (--json, a results file, a status message) without
+  // refused run stays reportable (a results file, a status message) without
   // republishing what it caught. reviewerDiagnostic is blanked on every such refusal, not
   // only when it was itself the hit, for the same reason body and findings are: any of them
   // could be the one that leaked. The verification reasons go too, because they quote file names the
@@ -235,7 +214,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
 
   // A8.4/T8-1: render.ts truncates every field to MAX_FIELD_CHARS, keeps only the first
   // MAX_RENDERED_FINDINGS findings, and can omit whole optional sections once the body nears its
-  // length cap, so an address past any of those cuts survives in the outcome (findings, --json,
+  // length cap, so an address past any of those cuts survives in the outcome (findings,
   // results files, later PR text) unscanned if only the rendered body is checked. Every
   // model-written string the outcome can carry, untruncated, is scanned alongside the body; a hit
   // anywhere takes the refusal path. reviewerDiagnostic is not model-written, but it is claude CLI
@@ -289,9 +268,8 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     }
   }
   if (deps.poster === null) return outcome("dry-run", null, null, body, findings, reviewerDiagnostic);
-  // The exception is the review command's --comment-only flag alone. The policy's mode does not open it.
-  if (snapshot.isOpen !== true && options.commentOnly !== true) {
-    const reason = "the pull request is not open; only a review run with --comment-only may post to it";
+  if (snapshot.isOpen !== true) {
+    const reason = "the pull request is not open; nothing was posted";
     return outcome("refused", { code: "not-open", reason }, null, body, findings, reviewerDiagnostic);
   }
   // Whether GitHub would count an approval posted on a commit that is no longer the head was never tested,

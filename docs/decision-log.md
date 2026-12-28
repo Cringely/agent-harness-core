@@ -445,3 +445,16 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Unproven: no live run has gone through the hub, so neither has a merge. The operator's setup has to change first (`tools/pr-review/README.md`, "Moving the operator's setup to the hub").
 - Flips if: the operator wants merges to go on before the hub's setup is done. The earlier `review-merge` would then have to stay until it is.
 - Drafted by: coordinator. Decided by: coordinator for the move and what it keeps, the agent that built it for the rules on the line's head, as logged reversible defaults the operator may overturn.
+
+## 2026-12-28: the single-process review command is gone (#146)
+
+- Choice: `review` and `snapshot` are deleted from `tools/pr-review/cli.ts`, with `--key-stdin`, `--app-id`, `--terms` for a review, and the two options of `runReview` only they used. `hub.ts` is the only process that reads an App key.
+- Why: both commands read the pull request's text in the process that held the key. Keeping them beside the hub would leave the old way open to every script that still knows it.
+- Rejected: keeping `snapshot` as a smoke test of a new App installation. It minted a token that can post and read the pull request with it, which is what the split ends.
+- `premerge` has no default repository any more. A forgotten `--repo` would have checked this repository's pull request of the same number, and passed or failed on the wrong one. The constant that named this repository now sits in `tools/publish`, whose origin check is its last use.
+- Cost: the first test of a new installation is a `pr` run in `comment-only` mode, which uses a model run and posts a `COMMENT`. No command shows a review without posting it any more, except the offline acceptance harness.
+- Cost: nothing posts on a closed or merged pull request any more. The exception for the `--comment-only` flag went with the command.
+- Cost: any script that still runs `review`, or `premerge` without `--repo`, ends in a usage error.
+- Flips if: the operator needs reviews of merged pull requests.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, I1.
+- Drafted by: the agent that built it, from the approved plan. Decided by: operator, with the plan. The two options of `runReview` and their tests went on that agent's choice, as a logged reversible default the coordinator or operator may overturn.

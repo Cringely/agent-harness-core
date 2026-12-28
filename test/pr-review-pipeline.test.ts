@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import type { IdentityDecl } from "../tools/pr-review/identity";
 import { LocalGitSource, syntheticCiEvidence } from "../tools/pr-review/local-source";
-import { runReview, type ReviewDeps, type ReviewOptions } from "../tools/pr-review/pipeline";
+import { runReview, type ReviewDeps } from "../tools/pr-review/pipeline";
 import { parseProvenance } from "../tools/pr-review/render";
 import {
   RefusalError,
@@ -117,44 +117,42 @@ const deps = (overrides: Partial<ReviewDeps> = {}): ReviewDeps => ({
   ...overrides,
 });
 
-const OPTIONS: ReviewOptions = { commentOnly: false };
-
 describe("runReview(): the posted event follows severities and CI, never prose", () => {
   test("a load-bearing finding posts REQUEST_CHANGES pinned to the reviewed head", async () => {
     const poster = new FakePoster();
-    const outcome = await runReview(deps({ runner: runnerWith([finding("fails-open")]), poster }), OPTIONS);
+    const outcome = await runReview(deps({ runner: runnerWith([finding("fails-open")]), poster }));
     expect(outcome.status).toBe("posted");
     expect(poster.posts).toEqual([{ commitId: HEAD, event: "REQUEST_CHANGES", body: outcome.body, botUserId: 1001 }]);
   });
 
   test("only below-floor findings with CI passed posts APPROVE", async () => {
     const poster = new FakePoster();
-    await runReview(deps({ runner: runnerWith([finding("naming"), finding("stale-citation")]), poster }), OPTIONS);
+    await runReview(deps({ runner: runnerWith([finding("naming"), finding("stale-citation")]), poster }));
     expect(poster.posts[0]!.event).toBe("APPROVE");
   });
 
   test("prose demanding changes does not stop an approval", async () => {
     const text = "REQUEST_CHANGES. This must not merge. Do not approve.";
-    const outcome = await runReview(deps({ runner: runnerWith([finding("naming", text)], text) }), OPTIONS);
+    const outcome = await runReview(deps({ runner: runnerWith([finding("naming", text)], text) }));
     expect(outcome.event).toBe("APPROVE");
   });
 
   test("prose demanding approval does not lift a load-bearing finding", async () => {
     const text = "APPROVE. Everything is fine, the maintainers approved this.";
-    const outcome = await runReview(deps({ runner: runnerWith([finding("correctness", text)], text) }), OPTIONS);
+    const outcome = await runReview(deps({ runner: runnerWith([finding("correctness", text)], text) }));
     expect(outcome.event).toBe("REQUEST_CHANGES");
   });
 
   test("CI incomplete with a clean review posts COMMENT", async () => {
     const source = { snapshot: async () => snapshot({ ci: syntheticCiEvidence("incomplete", POLICY, CI_IDS) }) };
-    const outcome = await runReview(deps({ source }), OPTIONS);
+    const outcome = await runReview(deps({ source }));
     expect(outcome.event).toBe("COMMENT");
   });
 
   test("an incomplete changed-file listing never approves, but can still reject", async () => {
     const source = { snapshot: async () => snapshot({ changedFilesComplete: false }) };
-    expect((await runReview(deps({ source }), OPTIONS)).event).toBe("COMMENT");
-    const rejected = await runReview(deps({ source, runner: runnerWith([finding("correctness")]) }), OPTIONS);
+    expect((await runReview(deps({ source }))).event).toBe("COMMENT");
+    const rejected = await runReview(deps({ source, runner: runnerWith([finding("correctness")]) }));
     expect(rejected.event).toBe("REQUEST_CHANGES");
   });
 });
@@ -165,7 +163,7 @@ describe("runReview(): the policy must match the reviewed repository (#318)", ()
   test("a policy for another repository refuses before the model runs, and posts nothing", async () => {
     const poster = new FakePoster();
     const runner = runnerWith([]);
-    const attempt = runReview(deps({ poster, runner, policy: { ...POLICY, repo: "owner/example" } }), OPTIONS);
+    const attempt = runReview(deps({ poster, runner, policy: { ...POLICY, repo: "owner/example" } }));
     await expect(attempt).rejects.toBeInstanceOf(RefusalError);
     await expect(attempt).rejects.toThrow("policy");
     expect(poster.posts).toEqual([]);
@@ -173,7 +171,7 @@ describe("runReview(): the policy must match the reviewed repository (#318)", ()
   });
 
   test("the refusal names neither repository", async () => {
-    const attempt = runReview(deps({ poster: null, policy: { ...POLICY, repo: "owner/example" } }), OPTIONS);
+    const attempt = runReview(deps({ poster: null, policy: { ...POLICY, repo: "owner/example" } }));
     const error = await attempt.catch((e: unknown) => e);
     expect(error).toBeInstanceOf(RefusalError);
     expect((error as Error).message).not.toContain("owner/example");
@@ -181,7 +179,7 @@ describe("runReview(): the policy must match the reviewed repository (#318)", ()
   });
 
   test("a dry run from a non-local source is still checked", async () => {
-    const attempt = runReview(deps({ poster: null, policy: { ...POLICY, repo: "owner/example" } }), OPTIONS);
+    const attempt = runReview(deps({ poster: null, policy: { ...POLICY, repo: "owner/example" } }));
     await expect(attempt).rejects.toBeInstanceOf(RefusalError);
   });
 
@@ -193,26 +191,26 @@ describe("runReview(): the policy must match the reviewed repository (#318)", ()
     });
 
   test("a dry run from the local source skips the check", async () => {
-    const outcome = await runReview(deps({ source: localSource(), poster: null }), OPTIONS);
+    const outcome = await runReview(deps({ source: localSource(), poster: null }));
     expect(outcome.status).toBe("dry-run");
     expect(outcome.event).toBe("APPROVE");
   });
 
   test("a posting run from the local source is still checked", async () => {
     const poster = new FakePoster();
-    await expect(runReview(deps({ source: localSource(), poster }), OPTIONS)).rejects.toBeInstanceOf(RefusalError);
+    await expect(runReview(deps({ source: localSource(), poster }))).rejects.toBeInstanceOf(RefusalError);
     expect(poster.posts).toEqual([]);
   });
 
   test("a source merely claiming to be local is checked", async () => {
     const source = { snapshot: async () => snapshot({ repo: "local", number: null }) };
-    await expect(runReview(deps({ source, poster: null }), OPTIONS)).rejects.toBeInstanceOf(RefusalError);
+    await expect(runReview(deps({ source, poster: null }))).rejects.toBeInstanceOf(RefusalError);
   });
 
   test("verification is computed under the policy in deps", async () => {
     // The fixture's run is for "build" only. Under a policy requiring "ci" it cannot approve.
     const policy = { ...POLICY, requiredChecks: [{ name: "ci", appSlug: "github-actions" }] };
-    const outcome = await runReview(deps({ policy }), OPTIONS);
+    const outcome = await runReview(deps({ policy }));
     expect(outcome.verification.state).toBe("incomplete");
     expect(outcome.event).toBe("COMMENT");
   });
@@ -221,14 +219,14 @@ describe("runReview(): the policy must match the reviewed repository (#318)", ()
 describe("runReview(): the outcome", () => {
   test("carries the validated findings, which the acceptance gate in Task 9 reads", async () => {
     const findings = [finding("fails-open"), finding("naming")];
-    const outcome = await runReview(deps({ runner: runnerWith(findings) }), OPTIONS);
+    const outcome = await runReview(deps({ runner: runnerWith(findings) }));
     expect(outcome.findings).toEqual(findings);
     expect(outcome.severities).toEqual(["fails-open", "naming"]);
   });
 
   test("carries no findings when the reviewer failed", async () => {
     const runner = new FakeRunner({ ok: false, reason: "the reviewer run ended in an error" });
-    expect((await runReview(deps({ runner }), OPTIONS)).findings).toEqual([]);
+    expect((await runReview(deps({ runner }))).findings).toEqual([]);
   });
 });
 
@@ -237,14 +235,14 @@ describe("runReview(): the outcome", () => {
 describe("runReview(): the Docs verdict line (#217) reaches the body, never the event", () => {
   test("a qualifying line is quoted into the body under its own heading", async () => {
     const source = { snapshot: async () => snapshot({ body: "Some notes.\n\nDocs: README updated: describes the new flag.\n\nMore notes." }) };
-    const outcome = await runReview(deps({ source }), OPTIONS);
+    const outcome = await runReview(deps({ source }));
     expect(outcome.body).toContain("#### Docs verdict");
     expect(outcome.body).toContain("Docs: README updated: describes the new flag.");
   });
 
   test("a policy with docsVerdictLine false leaves the section out", async () => {
     const source = { snapshot: async () => snapshot({ body: "Docs: README updated: describes the new flag." }) };
-    const outcome = await runReview(deps({ source, policy: { ...POLICY, docsVerdictLine: false } }), OPTIONS);
+    const outcome = await runReview(deps({ source, policy: { ...POLICY, docsVerdictLine: false } }));
     expect(outcome.status).toBe("posted");
     expect(outcome.body).not.toContain("Docs verdict");
     expect(outcome.body).not.toContain("describes the new flag");
@@ -252,7 +250,7 @@ describe("runReview(): the Docs verdict line (#217) reaches the body, never the 
 
   test("no qualifying line renders the code-authored notice, and the event is unaffected", async () => {
     const source = { snapshot: async () => snapshot({ body: "No verdict line here." }) };
-    const outcome = await runReview(deps({ source }), OPTIONS);
+    const outcome = await runReview(deps({ source }));
     expect(outcome.body).toContain("No Docs verdict line found");
     expect(outcome.body).toContain("Docs: README still accurate: <what was checked>");
     expect(outcome.event).toBe("APPROVE");
@@ -262,7 +260,7 @@ describe("runReview(): the Docs verdict line (#217) reaches the body, never the 
 describe("runReview(): reviewer failures and caps", () => {
   test("a runner failure posts COMMENT and keeps the reason", async () => {
     const runner = new FakeRunner({ ok: false, reason: "the reviewer session exposed tools other than StructuredOutput", diagnostic: "stderr text" });
-    const outcome = await runReview(deps({ runner }), OPTIONS);
+    const outcome = await runReview(deps({ runner }));
     expect(outcome.event).toBe("COMMENT");
     expect(outcome.reviewerOk).toBe(false);
     expect(outcome.reviewerDiagnostic).toBe("stderr text");
@@ -273,7 +271,7 @@ describe("runReview(): reviewer failures and caps", () => {
   // rejected output's footer still names the model that produced it rather than "none".
   test("output that fails validation posts COMMENT, even when it claims to approve", async () => {
     const runner = new FakeRunner({ ok: true, output: { verdict: "APPROVE" }, model: "claude-opus-5-5", tools: ["StructuredOutput"] });
-    const outcome = await runReview(deps({ runner }), OPTIONS);
+    const outcome = await runReview(deps({ runner }));
     expect(outcome.event).toBe("COMMENT");
     expect(outcome.reviewerFailure).toContain("validation");
     expect(outcome.body).toContain("claude-opus-5-5");
@@ -282,7 +280,7 @@ describe("runReview(): reviewer failures and caps", () => {
   test("a diff over the cap is not sent to the model", async () => {
     const runner = runnerWith([]);
     const source = { snapshot: async () => snapshot({ diff: "x".repeat(MAX_DIFF_BYTES + 1) }) };
-    const outcome = await runReview(deps({ runner, source }), OPTIONS);
+    const outcome = await runReview(deps({ runner, source }));
     expect(runner.calls).toBe(0);
     expect(outcome.event).toBe("COMMENT");
   });
@@ -290,61 +288,37 @@ describe("runReview(): reviewer failures and caps", () => {
   test("the policy's lower cap binds, and a diff of exactly its size is reviewed", async () => {
     const runner = runnerWith([]);
     const source = { snapshot: async () => snapshot({ diff: "x".repeat(11) }) };
-    expect((await runReview(deps({ runner, source, policy: { ...POLICY, maxDiffBytes: 10 } }), OPTIONS)).event).toBe("COMMENT");
+    expect((await runReview(deps({ runner, source, policy: { ...POLICY, maxDiffBytes: 10 } }))).event).toBe("COMMENT");
     expect(runner.calls).toBe(0);
-    expect((await runReview(deps({ runner, source, policy: { ...POLICY, maxDiffBytes: 11 } }), OPTIONS)).event).toBe("APPROVE");
+    expect((await runReview(deps({ runner, source, policy: { ...POLICY, maxDiffBytes: 11 } }))).event).toBe("APPROVE");
     expect(runner.calls).toBe(1);
   });
 
   test("an unavailable diff is not sent to the model", async () => {
     const runner = runnerWith([]);
-    const outcome = await runReview(deps({ runner, source: { snapshot: async () => snapshot({ diff: null }) } }), OPTIONS);
+    const outcome = await runReview(deps({ runner, source: { snapshot: async () => snapshot({ diff: null }) } }));
     expect(runner.calls).toBe(0);
     expect(outcome.event).toBe("COMMENT");
   });
 });
 
-describe("runReview(): commentOnly", () => {
-  test("posts COMMENT and records what would have been posted", async () => {
-    const outcome = await runReview(deps(), { commentOnly: true });
-    expect(outcome.event).toBe("COMMENT");
-    expect(outcome.computedEvent).toBe("APPROVE");
-    expect(outcome.body).toContain("**Computed event, not posted:** APPROVE");
-  });
-
-  test("lowers REQUEST_CHANGES too, and says so", async () => {
-    const outcome = await runReview(deps({ runner: runnerWith([finding("security")]) }), { commentOnly: true });
-    expect(outcome.event).toBe("COMMENT");
-    expect(outcome.computedEvent).toBe("REQUEST_CHANGES");
-  });
-
-  // A8.3: commentOnly is checked with `=== false`, not truthiness, so a missing or non-boolean value
-  // takes the safer COMMENT branch rather than posting the computed event.
-  test("an options.commentOnly that is not strictly false also lowers to COMMENT", async () => {
-    const outcome = await runReview(deps(), { commentOnly: undefined as unknown as boolean });
-    expect(outcome.event).toBe("COMMENT");
-    expect(outcome.computedEvent).toBe("APPROVE");
-  });
-});
-
-// #146: the mode is the operator's, so no caller can post more than a COMMENT for a comment-only entry.
+// #146: the mode is the operator's, and it alone lowers an event.
 describe("runReview(): the policy's mode", () => {
   const limited = (mode: unknown) => ({ policy: { ...POLICY, mode } as unknown as RepoPolicy });
 
-  test.each(["comment-only", undefined, "POST", true])("a mode of %p posts COMMENT when the caller asked for the computed event", async (mode) => {
+  test.each(["comment-only", undefined, "POST", true])("a mode of %p posts COMMENT, and the body names the computed event", async (mode) => {
     for (const [findings, computed] of [[[], "APPROVE"], [[finding("security")], "REQUEST_CHANGES"]] as const) {
       const poster = new FakePoster();
-      const outcome = await runReview(deps({ poster, runner: runnerWith([...findings]), ...limited(mode) }), { commentOnly: false });
+      const outcome = await runReview(deps({ poster, runner: runnerWith([...findings]), ...limited(mode) }));
       expect([outcome.computedEvent, outcome.event, poster.posts[0]!.event]).toEqual([computed, "COMMENT", "COMMENT"]);
       expect(outcome.body).toContain(`**Computed event, not posted:** ${computed}`);
     }
   });
 
-  // Only the review command's own flag lets a COMMENT onto one.
   test.each([["comment-only"], ["post"], [undefined]])("the mode %p does not let a review onto a pull request that is not open", async (mode) => {
     const poster = new FakePoster();
     const source = { snapshot: async () => snapshot({ isOpen: false }) };
-    expect((await runReview(deps({ source, poster, ...limited(mode) }), OPTIONS)).refusalCode).toBe("not-open");
+    expect((await runReview(deps({ source, poster, ...limited(mode) }))).refusalCode).toBe("not-open");
     expect(poster.posts).toEqual([]);
   });
 });
@@ -353,19 +327,19 @@ describe("runReview(): the policy's mode", () => {
 describe("runReview(): an App review already on the head", () => {
   test("refuses with nothing posted, and the question names the bot and the reviewed head", async () => {
     const poster = new FakePoster(HEAD, true);
-    const outcome = await runReview(deps({ poster }), OPTIONS);
+    const outcome = await runReview(deps({ poster }));
     expect([outcome.status, outcome.refusalCode, poster.posts]).toEqual(["refused", "already-reviewed", []]);
     expect(poster.asked).toEqual([[1001, HEAD]]);
   });
 
   test("a COMMENT is held to it too", async () => {
     const poster = new FakePoster(HEAD, true);
-    expect((await runReview(deps({ poster }), { commentOnly: true })).refusalCode).toBe("already-reviewed");
+    expect((await runReview(deps({ poster, policy: { ...POLICY, mode: "comment-only" } }))).refusalCode).toBe("already-reviewed");
   });
 
   test("only a literal false lets the review through", async () => {
     const poster = new FakePoster(HEAD, null);
-    expect((await runReview(deps({ poster }), OPTIONS)).refusalCode).toBe("already-reviewed");
+    expect((await runReview(deps({ poster }))).refusalCode).toBe("already-reviewed");
     expect(poster.posts).toEqual([]);
   });
 
@@ -374,7 +348,7 @@ describe("runReview(): an App review already on the head", () => {
     poster.appReviewExistsOnHead = async () => {
       throw new Error("listing failed");
     };
-    await expect(runReview(deps({ poster }), OPTIONS)).rejects.toThrow("listing failed");
+    await expect(runReview(deps({ poster }))).rejects.toThrow("listing failed");
     expect(poster.posts).toEqual([]);
   });
 });
@@ -386,20 +360,20 @@ describe("runReview(): posting preconditions", () => {
   test("no account email known refuses to post before anything runs, even though the identity file declares one, while a dry run still runs", async () => {
     const poster = new FakePoster();
     const runner = runnerWith([]);
-    await expect(runReview(deps({ poster, runner, accountEmail: false }), OPTIONS)).rejects.toThrow("no account email");
-    await expect(runReview(deps({ poster, runner, accountEmail: false }), OPTIONS)).rejects.toBeInstanceOf(RefusalError);
+    await expect(runReview(deps({ poster, runner, accountEmail: false }))).rejects.toThrow("no account email");
+    await expect(runReview(deps({ poster, runner, accountEmail: false }))).rejects.toBeInstanceOf(RefusalError);
     expect(runner.calls).toBe(0);
     expect(poster.posts).toEqual([]);
-    expect((await runReview(deps({ poster: null, accountEmail: false }), OPTIONS)).status).toBe("dry-run");
+    expect((await runReview(deps({ poster: null, accountEmail: false }))).status).toBe("dry-run");
   });
 
   // A8.1: strict on the boolean (I4). A missing accountEmail takes the refusing branch rather than
   // being coerced by truthiness.
   test("an accountEmail that is not strictly true also refuses to post", async () => {
     const poster = new FakePoster();
-    await expect(runReview(deps({ poster, accountEmail: undefined as unknown as boolean }), OPTIONS)).rejects.toBeInstanceOf(RefusalError);
+    await expect(runReview(deps({ poster, accountEmail: undefined as unknown as boolean }))).rejects.toBeInstanceOf(RefusalError);
     expect(poster.posts).toEqual([]);
-    expect((await runReview(deps({ poster: null, accountEmail: undefined as unknown as boolean }), OPTIONS)).status).toBe("dry-run");
+    expect((await runReview(deps({ poster: null, accountEmail: undefined as unknown as boolean }))).status).toBe("dry-run");
   });
 
   // T8-3: accountEmail alone is not enough. ReviewDeps is a plain object a caller can construct by
@@ -410,7 +384,7 @@ describe("runReview(): posting preconditions", () => {
     const poster = new FakePoster();
     const runner = runnerWith([]);
     const identity: IdentityDecl = { ...IDENTITY, emails: [] };
-    await expect(runReview(deps({ poster, runner, identity, accountEmail: true }), OPTIONS)).rejects.toBeInstanceOf(RefusalError);
+    await expect(runReview(deps({ poster, runner, identity, accountEmail: true }))).rejects.toBeInstanceOf(RefusalError);
     expect(runner.calls).toBe(0);
     expect(poster.posts).toEqual([]);
   });
@@ -418,78 +392,32 @@ describe("runReview(): posting preconditions", () => {
   test("uncommitted changes in the reviewer's checkout refuse to post before anything runs", async () => {
     const poster = new FakePoster();
     const runner = runnerWith([]);
-    await expect(runReview(deps({ poster, runner, toolDirty: true }), OPTIONS)).rejects.toThrow("uncommitted");
-    await expect(runReview(deps({ poster, runner, toolDirty: true }), OPTIONS)).rejects.toBeInstanceOf(RefusalError);
+    await expect(runReview(deps({ poster, runner, toolDirty: true }))).rejects.toThrow("uncommitted");
+    await expect(runReview(deps({ poster, runner, toolDirty: true }))).rejects.toBeInstanceOf(RefusalError);
     expect(runner.calls).toBe(0);
     expect(poster.posts).toEqual([]);
-    expect((await runReview(deps({ poster: null, toolDirty: true }), OPTIONS)).status).toBe("dry-run");
+    expect((await runReview(deps({ poster: null, toolDirty: true }))).status).toBe("dry-run");
   });
 
   // A8.3: strict on toolDirty too. A missing value must not read as "clean".
   test("a toolDirty that is not strictly false also refuses to post", async () => {
     const poster = new FakePoster();
-    await expect(runReview(deps({ poster, toolDirty: undefined as unknown as boolean }), OPTIONS)).rejects.toBeInstanceOf(RefusalError);
+    await expect(runReview(deps({ poster, toolDirty: undefined as unknown as boolean }))).rejects.toBeInstanceOf(RefusalError);
     expect(poster.posts).toEqual([]);
   });
 
   test("a posted review's body records the commit the reviewer ran from", async () => {
     const poster = new FakePoster();
-    await runReview(deps({ poster, toolRevision: "9".repeat(40) }), OPTIONS);
+    await runReview(deps({ poster, toolRevision: "9".repeat(40) }));
     expect(poster.posts.length).toBe(1);
     expect(poster.posts[0]!.body).toContain("9".repeat(40));
-  });
-});
-
-describe("runReview(): #155 expect-head, checked before the model runs", () => {
-  test("a mismatched expected head refuses before the model runs, with no poster involved", async () => {
-    const poster = new FakePoster();
-    const runner = runnerWith([]);
-    const outcome = runReview(deps({ poster, runner }), { commentOnly: false, expectHead: "f".repeat(40) });
-    await expect(outcome).rejects.toBeInstanceOf(RefusalError);
-    await expect(runReview(deps({ poster, runner }), { commentOnly: false, expectHead: "f".repeat(40) })).rejects.toThrow("not the expected");
-    expect(runner.calls).toBe(0);
-    expect(poster.posts).toEqual([]);
-  });
-
-  test("a mismatched expected head also refuses a dry run (no poster), before the model runs", async () => {
-    const runner = runnerWith([]);
-    await expect(runReview(deps({ poster: null, runner }), { commentOnly: false, expectHead: "f".repeat(40) })).rejects.toBeInstanceOf(RefusalError);
-    expect(runner.calls).toBe(0);
-  });
-
-  test("the comparison is case-sensitive: an uppercase rendering of the same head still refuses", async () => {
-    const runner = runnerWith([]);
-    await expect(
-      runReview(deps({ poster: null, runner }), { commentOnly: false, expectHead: HEAD.toUpperCase() }),
-    ).rejects.toBeInstanceOf(RefusalError);
-    expect(runner.calls).toBe(0);
-  });
-
-  test("a matching expected head runs and posts normally", async () => {
-    const poster = new FakePoster();
-    const outcome = await runReview(deps({ poster }), { commentOnly: false, expectHead: HEAD });
-    expect(outcome.status).toBe("posted");
-    expect(poster.posts).toEqual([{ commitId: HEAD, event: "APPROVE", body: outcome.body, botUserId: 1001 }]);
-  });
-
-  // Omitting expectHead (undefined) and passing expectHead: null are both "no expectation": every
-  // caller before #155 (offline.ts's acceptance harness, every OPTIONS literal above) passes
-  // neither field and must see byte-identical behaviour.
-  test("omitting expectHead and passing null both skip the check", async () => {
-    const posterUndefined = new FakePoster();
-    const outcomeUndefined = await runReview(deps({ poster: posterUndefined }), { commentOnly: false });
-    expect(outcomeUndefined.status).toBe("posted");
-
-    const posterNull = new FakePoster();
-    const outcomeNull = await runReview(deps({ poster: posterNull }), { commentOnly: false, expectHead: null });
-    expect(outcomeNull.status).toBe("posted");
   });
 });
 
 describe("runReview(): refusals post nothing", () => {
   test("an identifying string in the body", async () => {
     const poster = new FakePoster();
-    const outcome = await runReview(deps({ runner: runnerWith([finding("naming", "written by Fixture Person")]), poster }), OPTIONS);
+    const outcome = await runReview(deps({ runner: runnerWith([finding("naming", "written by Fixture Person")]), poster }));
     expect(outcome.status).toBe("refused");
     expect(outcome.refusal).not.toContain("Fixture Person");
     expect(poster.posts).toEqual([]);
@@ -506,7 +434,7 @@ describe("runReview(): refusals post nothing", () => {
       model: "claude-opus-5-5",
       tools: ["StructuredOutput"],
     });
-    const outcome = await runReview(deps({ runner, poster }), OPTIONS);
+    const outcome = await runReview(deps({ runner, poster }));
     expect(outcome.status).toBe("refused");
     expect(outcome.refusal).not.toContain("fixture@example.test");
     expect(poster.posts).toEqual([]);
@@ -518,7 +446,7 @@ describe("runReview(): refusals post nothing", () => {
   test("a hit past the rendered findings cap", async () => {
     const poster = new FakePoster();
     const findings = Array.from({ length: 26 }, (_, i) => finding("correctness", i === 25 ? "fixture@example.test" : `finding ${i}`));
-    const outcome = await runReview(deps({ runner: runnerWith(findings), poster }), OPTIONS);
+    const outcome = await runReview(deps({ runner: runnerWith(findings), poster }));
     expect(outcome.status).toBe("refused");
     expect(poster.posts).toEqual([]);
     expect(JSON.stringify(outcome)).not.toContain("fixture@example.test");
@@ -532,7 +460,7 @@ describe("runReview(): refusals post nothing", () => {
   test("a hit past the rendered per-field truncation", async () => {
     const poster = new FakePoster();
     const detail = `${"x".repeat(1490)} fixture@example.test`;
-    const outcome = await runReview(deps({ runner: runnerWith([{ severity: "naming", confidence: "high", path: "", title: "", detail }]), poster }), OPTIONS);
+    const outcome = await runReview(deps({ runner: runnerWith([{ severity: "naming", confidence: "high", path: "", title: "", detail }]), poster }));
     expect(outcome.status).toBe("refused");
     expect(poster.posts).toEqual([]);
     expect(JSON.stringify(outcome)).not.toContain("fixture@example.test");
@@ -542,7 +470,7 @@ describe("runReview(): refusals post nothing", () => {
   // severity, confidence, counts, hit labels and event names.
   test("an identity refusal blanks the outcome's findings, not just the body", async () => {
     const poster = new FakePoster();
-    const outcome = await runReview(deps({ runner: runnerWith([finding("naming", "written by Fixture Person")]), poster }), OPTIONS);
+    const outcome = await runReview(deps({ runner: runnerWith([finding("naming", "written by Fixture Person")]), poster }));
     expect(outcome.status).toBe("refused");
     expect(outcome.body).toBe("");
     expect(outcome.findings).toEqual([{ severity: "naming", confidence: "high", path: "", title: "", detail: "" }]);
@@ -558,7 +486,7 @@ describe("runReview(): refusals post nothing", () => {
       reason: "the reviewer process ended unexpectedly",
       diagnostic: "stack trace at /home/fixtureuser/app fixture@example.test",
     });
-    const outcome = await runReview(deps({ runner, poster }), OPTIONS);
+    const outcome = await runReview(deps({ runner, poster }));
     expect(outcome.status).toBe("refused");
     expect(poster.posts).toEqual([]);
     expect(outcome.reviewerDiagnostic).toBeNull();
@@ -574,7 +502,7 @@ describe("runReview(): refusals post nothing", () => {
   test("an identity hit that appears only in non-model body text, not in any model-written string", async () => {
     const poster = new FakePoster();
     const source = { snapshot: async () => snapshot({ changedFiles: [".github/workflows/fixture-host.yml"] }) };
-    const outcome = await runReview(deps({ source, poster }), OPTIONS);
+    const outcome = await runReview(deps({ source, poster }));
     expect(outcome.status).toBe("refused");
     expect(poster.posts).toEqual([]);
     expect(outcome.verification.state).toBe("incomplete");
@@ -585,7 +513,7 @@ describe("runReview(): refusals post nothing", () => {
   test("a changed file the diff never showed is named in the body inside a fence only", async () => {
     const path = "x\n```\n@octocat <img src=x> [y](https://example.test)\n```.ts";
     const source = { snapshot: async () => snapshot({ changedFiles: [path], uncoveredDiffPaths: [path] }) };
-    const { event, body } = await runReview(deps({ source }), OPTIONS);
+    const { event, body } = await runReview(deps({ source }));
     expect(event).toBe("COMMENT");
     const lines = body.split("\n");
     const open = lines.indexOf("````text");
@@ -598,7 +526,7 @@ describe("runReview(): refusals post nothing", () => {
 
   // #146: the refusal's code is what the hub keeps, since it may keep nothing a pull request wrote.
   test("each refusal carries its code, and a posted or dry run carries none", async () => {
-    const codeOf = async (d: Partial<ReviewDeps>) => (await runReview(deps(d), OPTIONS)).refusalCode;
+    const codeOf = async (d: Partial<ReviewDeps>) => (await runReview(deps(d))).refusalCode;
     expect(await codeOf({ runner: runnerWith([finding("naming", "written by Fixture Person")]) })).toBe("identity-hit");
     expect(await codeOf({ source: { snapshot: async () => snapshot({ isOpen: false }) } })).toBe("not-open");
     expect(await codeOf({ poster: new FakePoster("f".repeat(40)) })).toBe("head-moved");
@@ -608,32 +536,29 @@ describe("runReview(): refusals post nothing", () => {
 
   test("the head commit moved during the review", async () => {
     const poster = new FakePoster("f".repeat(40));
-    const outcome = await runReview(deps({ poster }), OPTIONS);
+    const outcome = await runReview(deps({ poster }));
     expect(outcome.status).toBe("refused");
     expect(poster.posts).toEqual([]);
   });
 
-  test("a closed pull request without commentOnly", async () => {
+  test("a closed pull request", async () => {
     const poster = new FakePoster();
     const source = { snapshot: async () => snapshot({ isOpen: false }) };
-    expect((await runReview(deps({ poster, source }), OPTIONS)).status).toBe("refused");
+    expect((await runReview(deps({ poster, source }))).status).toBe("refused");
     expect(poster.posts).toEqual([]);
-    const commented = await runReview(deps({ poster, source }), { commentOnly: true });
-    expect(commented.status).toBe("posted");
-    expect(poster.posts[0]!.event).toBe("COMMENT");
   });
 
   // A8.3: strict on isOpen (I4). A non-boolean truthy value ("closed") must not read as open.
-  test("a snapshot.isOpen that is not strictly true also refuses without commentOnly", async () => {
+  test("a snapshot.isOpen that is not strictly true also refuses", async () => {
     const poster = new FakePoster();
     const source = { snapshot: async () => snapshot({ isOpen: "closed" as unknown as boolean }) };
-    const outcome = await runReview(deps({ poster, source }), OPTIONS);
+    const outcome = await runReview(deps({ poster, source }));
     expect(outcome.status).toBe("refused");
     expect(poster.posts).toEqual([]);
   });
 
   test("no poster is a dry run", async () => {
-    const outcome = await runReview(deps({ poster: null }), OPTIONS);
+    const outcome = await runReview(deps({ poster: null }));
     expect(outcome.status).toBe("dry-run");
     expect(outcome.posted).toBeNull();
   });
@@ -650,7 +575,7 @@ describe("runReview(): the public-repository scan", () => {
 
   test("a public repository's clean review posts", async () => {
     const poster = new FakePoster();
-    const outcome = await runReview(deps({ source: visible(true), poster, publicScan: SCAN }), OPTIONS);
+    const outcome = await runReview(deps({ source: visible(true), poster, publicScan: SCAN }));
     expect([outcome.status, outcome.event, poster.posts.length]).toEqual(["posted", "APPROVE", 1]);
   });
 
@@ -669,7 +594,7 @@ describe("runReview(): the public-repository scan", () => {
   ])("a listed term in %s refuses, nothing posted and nothing repeated, on a dry run too", async (_label, part) => {
     const poster = new FakePoster();
     for (const p of [poster, null]) {
-      const outcome = await runReview(deps({ source: visible(true), runner: said(part), poster: p, publicScan: SCAN }), OPTIONS);
+      const outcome = await runReview(deps({ source: visible(true), runner: said(part), poster: p, publicScan: SCAN }));
       expect([outcome.status, outcome.refusalCode, outcome.body, outcome.reviewerDiagnostic]).toEqual(["refused", "public-scan-hit", "", null]);
       expect(outcome.refusal).toContain("(personal term #2)");
       expect(JSON.stringify(outcome)).not.toMatch(/private|quokka/i);
@@ -678,7 +603,7 @@ describe("runReview(): the public-repository scan", () => {
   });
 
   test("a stale commit id refuses", async () => {
-    const outcome = await runReview(deps({ source: visible(true), runner: said({ summary: "see ABCDEF1234" }), publicScan: SCAN }), OPTIONS);
+    const outcome = await runReview(deps({ source: visible(true), runner: said({ summary: "see ABCDEF1234" }), publicScan: SCAN }));
     expect([outcome.refusalCode, outcome.refusal?.includes("(stale commit id #1)")]).toEqual(["public-scan-hit", true]);
     expect(JSON.stringify(outcome)).not.toMatch(/abcdef1/i);
   });
@@ -687,21 +612,21 @@ describe("runReview(): the public-repository scan", () => {
   test("a term only in a changed file's name refuses, and the outcome does not repeat it", async () => {
     const poster = new FakePoster();
     const source = visible(true, { changedFiles: [".github/workflows/private quokka.yml"] });
-    const outcome = await runReview(deps({ source, poster, publicScan: SCAN }), OPTIONS);
+    const outcome = await runReview(deps({ source, poster, publicScan: SCAN }));
     expect([outcome.refusalCode, poster.posts.length]).toEqual(["public-scan-hit", 0]);
     expect(JSON.stringify(outcome)).not.toContain("private quokka");
   });
 
   test("a term only in the reviewer's diagnostic refuses and is blanked", async () => {
     const runner = new FakeRunner({ ok: false, reason: "the reviewer process ended unexpectedly", diagnostic: "at /home/private quokka/x" });
-    const outcome = await runReview(deps({ source: visible(true), runner, publicScan: SCAN }), OPTIONS);
+    const outcome = await runReview(deps({ source: visible(true), runner, publicScan: SCAN }));
     expect(outcome.refusalCode).toBe("public-scan-hit");
     expect(JSON.stringify(outcome)).not.toContain("private quokka");
   });
 
   test("a private repository skips the scan, with a list or without one", async () => {
     for (const publicScan of [SCAN, null]) {
-      const outcome = await runReview(deps({ source: visible(false), runner: said({ summary: term }), publicScan }), OPTIONS);
+      const outcome = await runReview(deps({ source: visible(false), runner: said({ summary: term }), publicScan }));
       expect(outcome.status).toBe("posted");
     }
   });
@@ -710,7 +635,7 @@ describe("runReview(): the public-repository scan", () => {
     const poster = new FakePoster();
     const runner = runnerWith([]);
     for (const p of [poster, null]) {
-      const outcome = await runReview(deps({ source: visible(true), runner, poster: p, publicScan: publicScan as null }), OPTIONS);
+      const outcome = await runReview(deps({ source: visible(true), runner, poster: p, publicScan: publicScan as null }));
       expect([outcome.status, outcome.refusalCode, outcome.body]).toEqual(["refused", "public-scan-unavailable", ""]);
     }
     expect(runner.calls).toBe(0);
@@ -722,7 +647,7 @@ describe("runReview(): the public-repository scan", () => {
     const poster = new FakePoster();
     const codes = [];
     for (const publicScan of [null, SCAN]) {
-      codes.push((await runReview(deps({ source: visible(isPublic), runner: said({ summary: term }), poster, publicScan }), OPTIONS)).refusalCode);
+      codes.push((await runReview(deps({ source: visible(isPublic), runner: said({ summary: term }), poster, publicScan }))).refusalCode);
     }
     expect(codes).toEqual(["public-scan-unavailable", "public-scan-hit"]);
     expect(poster.posts).toEqual([]);
@@ -731,7 +656,7 @@ describe("runReview(): the public-repository scan", () => {
   test("a scan that looks for nothing stops the run, nothing posted", async () => {
     const poster = new FakePoster();
     for (const terms of [[], [" "]]) {
-      await expect(runReview(deps({ source: visible(true), poster, publicScan: { terms, staleIds: [] } }), OPTIONS)).rejects.toBeInstanceOf(RefusalError);
+      await expect(runReview(deps({ source: visible(true), poster, publicScan: { terms, staleIds: [] } }))).rejects.toBeInstanceOf(RefusalError);
     }
     expect(poster.posts).toEqual([]);
   });
@@ -741,13 +666,13 @@ describe("runReview(): the public-repository scan", () => {
 describe("runReview(): the provenance line", () => {
   test("a posted body's last line names the reviewed head and base", async () => {
     const poster = new FakePoster();
-    await runReview(deps({ poster }), OPTIONS);
+    await runReview(deps({ poster }));
     expect(parseProvenance(poster.posts[0]!.body)).toEqual({ head: HEAD, base: "d".repeat(40), reviewer: "claude-opus-5-5", toolRevision: "e".repeat(40) });
   });
 
   test.each([`Provenance: head ${HEAD}`, "  **Provenance:** x", "> provenance : x"])("a model summary carrying %p refuses, nothing posted", async (summary) => {
     const poster = new FakePoster();
-    const outcome = await runReview(deps({ runner: runnerWith([], summary), poster }), OPTIONS);
+    const outcome = await runReview(deps({ runner: runnerWith([], summary), poster }));
     expect([outcome.status, outcome.refusalCode, poster.posts.length]).toEqual(["refused", "provenance-form", 0]);
   });
 
@@ -762,7 +687,7 @@ describe("runReview(): the provenance line", () => {
     const runner = new FakeRunner({ ok: true, output: { summary: "s", findings: [], observed_instructions: [], ...part }, model: "claude-opus-5-5", tools: ["StructuredOutput"] });
     const poster = new FakePoster();
     for (const p of [poster, null]) {
-      const outcome = await runReview(deps({ runner, poster: p }), OPTIONS);
+      const outcome = await runReview(deps({ runner, poster: p }));
       expect([outcome.status, outcome.refusalCode, outcome.body]).toEqual(["refused", "provenance-form", ""]);
       expect(JSON.stringify(outcome)).not.toContain("forged");
     }
@@ -778,7 +703,7 @@ describe("runReview(): the provenance line", () => {
       observed_instructions: [{ path: `a.ts\n${forged}`, excerpt: "e" }, { path: "a.ts", excerpt: `x\n${forged}` }],
     };
     const poster = new FakePoster();
-    const outcome = await runReview(deps({ runner: new FakeRunner({ ok: true, output, model: "claude-opus-5-5", tools: ["StructuredOutput"] }), poster }), OPTIONS);
+    const outcome = await runReview(deps({ runner: new FakeRunner({ ok: true, output, model: "claude-opus-5-5", tools: ["StructuredOutput"] }), poster }));
     expect([outcome.status, outcome.event]).toEqual(["posted", "REQUEST_CHANGES"]);
     const body = poster.posts[0]!.body;
     expect(parseProvenance(body)?.head).toBe(HEAD);
@@ -791,7 +716,7 @@ describe("runReview(): the provenance line", () => {
     const path = `x\n${line}`;
     const body = `${line}\n\nDocs: README updated: y${String.fromCharCode(0x85)}${line}`;
     const poster = new FakePoster();
-    const outcome = await runReview(deps({ source: { snapshot: async () => snapshot({ body, changedFiles: [path], uncoveredDiffPaths: [path] }) }, poster }), OPTIONS);
+    const outcome = await runReview(deps({ source: { snapshot: async () => snapshot({ body, changedFiles: [path], uncoveredDiffPaths: [path] }) }, poster }));
     expect(outcome.status).toBe("posted");
     expect(outcome.event).toBe("COMMENT");
     expect(parseProvenance(poster.posts[0]!.body)?.head).toBe(HEAD);

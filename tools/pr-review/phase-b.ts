@@ -30,9 +30,7 @@ export async function runPostPhase(deps: PostPhaseDeps, options: { expectHead: s
   const { artifact } = options;
   const mismatch = checkArtifactBinding(artifact, { repo: deps.policy.repo, pr: options.pr, headSha: options.expectHead, toolRevision: deps.toolRevision });
   if (mismatch !== null) throw new RefusalError(mismatch, "artifact-mismatch");
-  // runReview() holds the event to the policy's mode by itself. commentOnly is the review command's flag, which
-  // also lets a COMMENT onto a pull request that is not open, and phase B refuses one in every mode.
-  return runReview({ ...deps, source: pinnedSource(deps.source, artifact), runner: new ArtifactRunner(artifact.result) }, { commentOnly: false });
+  return runReview({ ...deps, source: pinnedSource(deps.source, artifact), runner: new ArtifactRunner(artifact.result) });
 }
 
 // What the command prints, and all the hub may pass on. Every field is one code computed or checked: a fixed

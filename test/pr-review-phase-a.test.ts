@@ -303,9 +303,6 @@ describe("the phase-a command", () => {
     const cwd = freshDir();
     return {
       cwd: () => cwd,
-      exit: (code) => {
-        throw new Error(`exited with ${code}`);
-      },
       stdin: { isTTY: false, read: async () => JSON.stringify(childInput()) },
       fetchImpl: github.impl,
       buildRunner: () => runner,

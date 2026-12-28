@@ -296,9 +296,6 @@ describe("the phase-b command", () => {
     const cwd = freshDir();
     return {
       cwd: () => cwd,
-      exit: (code) => {
-        throw new Error(`exited with ${code}`);
-      },
       stdin: stdinOf(),
       fetchImpl: github.impl,
       buildRunner: never("build a model runner"),

@@ -12,7 +12,6 @@ import {
   checkTokenPermissions,
   createAppJwt,
   parsePrivateKey,
-  readPrivateKey,
 } from "../tools/pr-review/app-auth";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -55,63 +54,15 @@ describe("parsePrivateKey()", () => {
     const ec = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
     expect(parsePrivateKey(ec).ok).toBe(false);
   });
-});
-
-describe("readPrivateKey()", () => {
-  test("parses a key piped on stdin", async () => {
-    expect((await readPrivateKey({ isTTY: false, read: async () => PKCS1_PEM })).ok).toBe(true);
-  });
-
-  test("a terminal on stdin is refused without reading from it", async () => {
-    let read = false;
-    const result = await readPrivateKey({
-      isTTY: true,
-      read: async () => {
-        read = true;
-        return PKCS1_PEM;
-      },
-    });
-    expect(result.ok).toBe(false);
-    expect(read).toBe(false);
-  });
 
   test.each([
-    ["empty input", ""],
+    ["empty text", ""],
     ["only whitespace", "\r\n  \n"],
-    ["text that is not a key", "hello"],
-  ])("%s is refused", async (_label, text) => {
-    expect((await readPrivateKey({ isTTY: false, read: async () => text })).ok).toBe(false);
-  });
-
-  test("a refusal never quotes what was read", async () => {
-    const result = await readPrivateKey({ isTTY: false, read: async () => "SECRET-MATERIAL-XYZ" });
+    ["text that is not a key", "SECRET-MATERIAL-XYZ"],
+  ])("%s is refused, and the reason never quotes what was read", (_label, text) => {
+    const result = parsePrivateKey(text);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).not.toContain("SECRET-MATERIAL-XYZ");
-  });
-
-  test("a read that never resolves times out instead of hanging forever", async () => {
-    // A10.4: under Git Bash's mintty, a native program can see stdin as a pipe (isTTY false) even
-    // when the operator forgot to pipe a key in, so the bound below is what actually catches it.
-    //
-    // F3: this test races readPrivateKey against a guard timer of its own, independent of the
-    // implementation under test. Without the guard, ablating the 60s bound leaves this await on a
-    // promise that never settles: bun's own per-test timeout does not reliably fire once the
-    // implementation's 50ms timer has already gone off and cleared, so the runner hangs instead of
-    // failing (measured: killed externally at 45s, no summary line). The guard below fails this
-    // test in about a second instead, and CI has no timeout-minutes set on this job either, so
-    // without it a regression here would hang the whole workflow to GitHub's 360-minute default.
-    const guardMs = 2_000;
-    let guardTimer: ReturnType<typeof setTimeout>;
-    const guard = new Promise<never>((_, reject) => {
-      guardTimer = setTimeout(() => reject(new Error(`guard: readPrivateKey did not settle within ${guardMs}ms`)), guardMs);
-    });
-    try {
-      const result = await Promise.race([readPrivateKey({ isTTY: false, read: () => new Promise<string>(() => {}) }, { timeoutMs: 50 }), guard]);
-      expect(result.ok).toBe(false);
-      if (!result.ok) expect(result.reason).toContain("pipe it from op read");
-    } finally {
-      clearTimeout(guardTimer!);
-    }
   });
 });
 

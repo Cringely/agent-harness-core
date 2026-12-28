@@ -21,7 +21,7 @@ import { HIDDEN_FILES_NOTE, REPO_ROOT } from "../tools/pr-review/tool-state";
 import { DETERMINISTIC_REFUSAL_CODES, RefusalError, SEVERITY_SET, type HubConfig } from "../tools/pr-review/types";
 import { appReview, fakeHubGitHub, shaOf, type FakePull } from "./pr-review-hub-fixtures";
 import { CLEAN_OUTPUT, IDENTITY, copiedReviewer, fakeGitHub, json } from "./pr-review-phase-fixtures";
-import { configWith, entry } from "./pr-review-policy-fixture";
+import { EXAMPLE_POLICY, configWith, entry } from "./pr-review-policy-fixture";
 
 const TMP = mkdtempSync(join(tmpdir(), "pr-review-hub-"));
 afterAll(() => {
@@ -612,12 +612,22 @@ describe("pass and pr", () => {
     }
   });
 
-  test("pr for a repository the config does not name refuses before any secret is read, and prints no line", async () => {
+  // No repository has a policy built in, this one included. The lookup is exact, case and all.
+  test.each(["owner/zebra", "Owner/Example", EXAMPLE_POLICY.repo])("pr for %s, which the config does not name, refuses before any secret is read, and prints no line", async (repo) => {
     const { config } = hub();
-    const { code, out, err } = await run(["pr", "--config", config, "--state", state, "--repo", "owner/zebra", "--pr", "5"]);
+    const { code, out, err } = await run(["pr", "--config", config, "--state", state, "--repo", repo, "--pr", "5"]);
     expect([code, out]).toEqual([2, ""]);
     expect(err).toStartWith("refused: ");
-    expect(err).not.toContain("zebra");
+    for (const named of [repo, REPO, config]) expect(err).not.toContain(named);
+    expect(calls).toEqual({ fetch: 0, spawn: 0, stdin: 0 });
+  });
+
+  test("pr refuses on a config that is invalid in another repository's entry, before any secret is read", async () => {
+    const config = writeConfig(configWith([entry(), entry({ repo: "owner/zebra", mode: "x" })]));
+    const { code, out, err } = await run(["pr", "--config", config, "--state", state, "--repo", REPO, "--pr", "5"]);
+    expect([code, out]).toEqual([2, ""]);
+    expect(err).toContain("repos[1].mode");
+    for (const named of ["zebra", config]) expect(err).not.toContain(named);
     expect(calls).toEqual({ fetch: 0, spawn: 0, stdin: 0 });
   });
 
@@ -835,9 +845,6 @@ describe("pass and pr", () => {
       try {
         const exitCode = await main(cmd.slice(2), {
           cwd: () => cwd,
-          exit: () => {
-            throw new Error("exited");
-          },
           stdin: { isTTY: false, read: async () => stdin },
           fetchImpl: github.impl,
           buildRunner: () => ({ run: async () => ({ ok: true, output: { ...CLEAN_OUTPUT, findings: [finding] }, model: REVIEWER_MODEL, tools: [...EXPECTED_TOOLS] }) }),

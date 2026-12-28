@@ -21,7 +21,7 @@ const HIDDEN_INDEX_TAG_RE = /^[a-zS]/;
 
 // A git error fails closed on both fields: an unreadable revision throws, and a status or ls-files
 // read that cannot be read counts as dirty.
-// The review command and the acceptance harness pass neither argument, so they read this checkout. The two
+// The acceptance harness passes neither argument, so it reads this checkout. The two
 // phases (cli.ts) and the hub (hub.ts) name this checkout and pass `env`, and tools/publish passes both for
 // the checkouts it pins. `env`, when given, is the whole environment of every git child, and no caller's
 // holds a variable that points git at another repository. Left out, the children inherit this process's environment.

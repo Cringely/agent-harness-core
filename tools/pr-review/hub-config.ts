@@ -1,7 +1,7 @@
 // The hub config (#146): one operator-held JSON file that says, for every repository this reviewer
 // serves, which checks and which CI workflow verify a pull request, and how a review may post. It
 // is the only source of that policy. No repository, this one included, has a policy built in, and
-// one the file does not list gets no review: the CLI refuses before the App key is read.
+// one the file does not list gets no review: the hub refuses before it reads a secret.
 // hub-config.example.json is a complete file with placeholder references.
 //
 // Every key is required at every level except a check's workflowPath, and any other key refuses. An
@@ -9,8 +9,8 @@
 // valid part of a file its operator got wrong.
 //
 // Refusal reasons name a key path and a rule, never a value from the file, a key the operator wrote,
-// the file's own path, or another repository in it: the reason reaches stdout under --json, and the
-// path carries the workstation username. The file holds references to secrets, never a secret.
+// the file's own path, or another repository in it: the reason reaches the hub's stderr, which
+// tools/publish repeats, and the path carries the workstation username. The file holds references to secrets, never a secret.
 
 import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { checkOutsideCheckout, type PolicyFsOps } from "./outside-checkout";
@@ -273,7 +273,7 @@ function parseWholeFile(raw: string): HubConfig {
 
 // Pure validation of the file's text. Every error maps to an invalid file, not only RefusalError:
 // deep nesting can overflow the stack in JSON.parse or in the key count with a RangeError, and the
-// CLI must still print its structured refusal rather than crash.
+// hub must still print its refusal rather than crash.
 export function parseHubConfig(raw: string): HubConfigLoad {
   try {
     return { ok: true, config: deepFreeze(parseWholeFile(raw)) };
@@ -305,21 +305,4 @@ export function loadHubConfig(path: string, fs: Partial<PolicyFsOps> = {}): HubC
   }
   if (Buffer.byteLength(raw, "utf8") > MAX_HUB_CONFIG_BYTES) return tooLarge;
   return parseHubConfig(raw);
-}
-
-// The policy for one review and the bot user id of the App that posts it, or a RefusalError. Lookup is
-// exact, case included, the same as github.ts's head-repository check.
-export function resolveReviewer(
-  repo: string,
-  configPath: string,
-  load: (path: string) => HubConfigLoad = (path) => loadHubConfig(path),
-): { policy: RepoPolicy; botUserId: number } {
-  const loaded = load(configPath);
-  if (!loaded.ok) throw new RefusalError(`refusing to review: the hub config is invalid (${loaded.reason}). Nothing was read or posted`);
-  const policy = loaded.config.repos.find((candidate) => candidate.repo === repo);
-  if (policy === undefined) {
-    throw new RefusalError("refusing to review: the hub config has no entry for this repository (lookup is exact, case included). Nothing was read or posted");
-  }
-  // The file is refused unless every entry's app is one it declares.
-  return { policy, botUserId: loaded.config.apps[policy.app]!.botUserId };
 }

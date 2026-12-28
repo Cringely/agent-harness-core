@@ -1,7 +1,7 @@
 // GitHub App authentication for the reviewer (#120). By the operator's ruling of 2026-09-11 the
-// private key lives in 1Password and reaches this process only on stdin, piped from `op read`, so it
-// never exists as a file this tool could misplace. It is parsed once and never leaves this file: no
-// log line, error message, environment variable or child process carries it. The installation token
+// private key lives in 1Password and reaches the hub (hub.ts) only on stdin, in one of its secret frames
+// (frames.ts), so it never exists as a file this tool could misplace. It is parsed once and never leaves
+// that process: no log line, error message, environment variable or child process carries it. The installation token
 // it mints lives in the caller's memory for one run and is never written to disk.
 //
 // Permissions. Every run reads the App's configured permissions with the JWT and refuses to continue
@@ -78,35 +78,7 @@ export function parsePrivateKey(pem: string): KeyLoad {
     const key = createPrivateKey(pem);
     return key.asymmetricKeyType === "rsa" ? { ok: true, key } : { ok: false, reason: "the key is not an RSA private key" };
   } catch {
-    return { ok: false, reason: "stdin did not carry a parseable private key" };
-  }
-}
-
-// A terminal on stdin means nothing was piped, so refusing before reading keeps a key from ever
-// being typed or echoed on a console terminal. That refusal is only as good as `isTTY`, though:
-// under Git Bash's mintty, the shell the live commands run from, a native Windows program sees
-// stdin as a pipe even when the operator forgot the `op read | ...` in front of it, so `isTTY`
-// cannot catch that case. The bound below is what actually catches a missing pipe there: a run
-// with nothing arriving on stdin times out instead of waiting forever for someone to type or paste
-// a key (a paste inside the bound still works and still succeeds).
-export async function readPrivateKey(
-  stdin: { isTTY: boolean; read: () => Promise<string> },
-  options: { timeoutMs?: number } = {},
-): Promise<KeyLoad> {
-  if (stdin.isTTY) return { ok: false, reason: "stdin is a console terminal; pipe the key in from op read" };
-  const timeoutMs = options.timeoutMs ?? 60_000;
-  let timer: ReturnType<typeof setTimeout>;
-  const timedOut = new Promise<KeyLoad>((resolve) => {
-    timer = setTimeout(
-      () => resolve({ ok: false, reason: `no key arrived on stdin within ${Math.round(timeoutMs / 1000)} seconds; pipe it from op read` }),
-      timeoutMs,
-    );
-  });
-  const read = stdin.read().then((pem): KeyLoad => (pem.trim() === "" ? { ok: false, reason: "stdin carried no key" } : parsePrivateKey(pem)));
-  try {
-    return await Promise.race([read, timedOut]);
-  } finally {
-    clearTimeout(timer!);
+    return { ok: false, reason: "the text is not a parseable private key" };
   }
 }
 

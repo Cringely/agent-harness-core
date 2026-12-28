@@ -14,7 +14,7 @@
 // scanned for. It is read at run time and never logged, printed or placed in a refusal reason.
 // accountEmail reports only whether that read produced an address; it never comes from the
 // identity file's own declared emails, so an identity file with an email cannot satisfy the check
-// review --post makes for the CLI's account email (Task 8).
+// both phases and runReview() make for the CLI's account email (Task 8).
 //
 // Hits are reported by class and index, never by the string, so a refusal message cannot publish
 // what it caught.
@@ -180,7 +180,7 @@ function identityFileExists(path: string, fs: IdentityFsOps): boolean {
 }
 
 // Absent account state, or state without an email (an API-key login, say), adds nothing and
-// leaves accountEmail false, and review --post refuses on that (Task 8, F3). An email in the
+// leaves accountEmail false, and a review refuses on that (Task 8, F3). An email in the
 // identity file does not substitute. State that exists but is not JSON refuses, because the
 // address the model sees cannot be known.
 function readAccountEmail(dir: string, fs: IdentityFsOps): { ok: true; email: string | null } | { ok: false; reason: string } {

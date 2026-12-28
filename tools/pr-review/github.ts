@@ -615,7 +615,7 @@ export class GitHubClient extends GitHubRequests implements PrSource, ReviewPost
         throw new RefusalError("the repository's visibility changed after it was read, or GitHub did not say; nothing was posted, so run the review again", "visibility-changed");
       }
       // #146: the snapshot's isOpen is as old as its first request. A pull request that was already closed
-      // then is runReview()'s decision, since a COMMENT may still go to one.
+      // then is runReview()'s to refuse, which it does before it asks this.
       if (this.baseline.isOpen && pull.state !== "open") {
         throw new RefusalError("the pull request was closed or merged after it was read; nothing was posted", "not-open");
       }

@@ -406,7 +406,6 @@ async function main(argv: string[]): Promise<number> {
             // Nothing is posted, so no App is asked about.
             botUserId: 0,
           },
-          { commentOnly: false },
         );
         writeFileSync(join(outDir, `${spec.id}-run${i}.json`), JSON.stringify(outcome, null, 2));
         outcomes.push(outcome);
