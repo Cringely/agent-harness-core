@@ -11,7 +11,7 @@ import type { IdentityDecl } from "./identity";
 import { ArtifactRunner, checkArtifactBinding, pinnedSource, type ModelRunArtifact } from "./model-run";
 import { runReview, type ReviewOutcome } from "./pipeline";
 import type { PublicScan } from "./public-scan";
-import { RefusalError, SEVERITY_SET, type PrSource, type RepoPolicy, type ReviewEvent, type ReviewPoster, type Severity } from "./types";
+import { RefusalError, SEVERITY_SET, type PhaseRefusalCode, type PrSource, type RepoPolicy, type ReviewEvent, type ReviewPoster, type Severity } from "./types";
 
 export interface PostPhaseDeps {
   source: PrSource;
@@ -39,8 +39,8 @@ export async function runPostPhase(deps: PostPhaseDeps, options: { expectHead: s
 // code, an event name, a number or a commit SHA. No text of the file, the model or GitHub is in it.
 export interface PhaseBReport {
   status: "posted" | "refused";
-  // A RefusalCode, or the code of a thrown RefusalError. Null when a review was posted.
-  code: string | null;
+  // Null when a review was posted.
+  code: PhaseRefusalCode | null;
   // What was posted. On a refusal, what would have been, or COMMENT when the refusal was thrown.
   event: ReviewEvent;
   computedEvent: ReviewEvent;
@@ -72,6 +72,6 @@ export function phaseBReport(outcome: ReviewOutcome): PhaseBReport {
 // the last look at the pull request (base-changed, visibility-changed, not-open) come after, and the event
 // and counts are not carried over. COMMENT is the event of a review that judged nothing, and the head is the
 // one the caller asked for.
-export function thrownRefusalReport(code: string, expectHead: string): PhaseBReport {
+export function thrownRefusalReport(code: PhaseRefusalCode, expectHead: string): PhaseBReport {
   return { status: "refused", code, event: "COMMENT", computedEvent: "COMMENT", counts: countsOf([]), reviewId: null, headSha: expectHead };
 }

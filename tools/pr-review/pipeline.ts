@@ -20,6 +20,7 @@ import { LocalGitSource } from "./local-source";
 import { buildPrompt } from "./prompt";
 import { findPublicScanHits, type PublicScan } from "./public-scan";
 import { hasProvenanceForm, renderReviewBody } from "./render";
+import { HIDDEN_FILES_NOTE } from "./tool-state";
 import {
   RefusalError,
   type Finding,
@@ -107,7 +108,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     );
   }
   if (deps.poster !== null && deps.toolDirty !== false) {
-    throw new RefusalError("refusing to post: the reviewer's checkout has uncommitted changes, so the review would not trace to committed code", "tool-dirty");
+    throw new RefusalError(`refusing to post: the reviewer's checkout has uncommitted changes, so the review would not trace to committed code. ${HIDDEN_FILES_NOTE}`, "tool-dirty");
   }
   const snapshot = await deps.source.snapshot();
 

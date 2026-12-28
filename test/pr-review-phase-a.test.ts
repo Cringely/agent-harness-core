@@ -11,7 +11,7 @@ import { hubIdentity } from "../tools/pr-review/identity";
 import { MAX_ARTIFACT_BYTES, MAX_ARTIFACT_REASON_CHARS, readArtifactFile, validateModelRunArtifact, type ModelRunArtifact } from "../tools/pr-review/model-run";
 import { runModelPhase, writeArtifactFile, type ModelPhaseDeps } from "../tools/pr-review/phase-a";
 import { CLAUDE_CLI_VERSION, ClaudeCliRunner, EXPECTED_TOOLS, REVIEWER_MODEL } from "../tools/pr-review/runner";
-import { REPO_ROOT } from "../tools/pr-review/tool-state";
+import { HIDDEN_FILES_NOTE, REPO_ROOT } from "../tools/pr-review/tool-state";
 import { RefusalError, type PrSnapshot, type PromptPair, type RunnerResult } from "../tools/pr-review/types";
 import {
   BASE,
@@ -461,6 +461,7 @@ describe("the phase-a command", () => {
     const over = io(github, overrides());
     expect(await start(over, args?.())).toBe(2);
     expect(stdout).toEqual([JSON.stringify({ status: "refused", code })]);
+    if (code === "tool-dirty") expect(stderr[0]).toContain(HIDDEN_FILES_NOTE);
     expect([github.requests.length, runner.calls]).toEqual([0, 0]);
     expectNoToken(stderr.join("\n"));
   });

@@ -8,6 +8,7 @@ import { parsePublishConfig } from "../tools/publish/config";
 import { AfterWriteError, PublishError, PublishRefusal } from "../tools/publish/errors";
 import type { PipedResult, RunResult } from "../tools/publish/exec";
 import { DEFAULT_REPO, parseCliArgs } from "../tools/pr-review/cli";
+import { HIDDEN_FILES_NOTE } from "../tools/pr-review/tool-state";
 import { remoteMatches, reviewerPolicyArgs, reviewMerge, type ReviewMergeArgs, type ReviewMergeContext } from "../tools/publish/review-merge";
 import { BASE_HEAD, FakeRunner, HEAD, NOT_FOUND, on, REPO, TEST_MERGE, type Responder } from "./publish-fakes";
 
@@ -489,7 +490,7 @@ Thanks, Fixture Person.
     await refusal(
       reviewMerge(ctx(runner, { toolState: (root) => ({ revision: TOOL_HEAD, dirty: root === TOOL_ROOT }) }), ARGS),
       runner,
-      "own checkout has uncommitted changes",
+      `own checkout has uncommitted changes. ${HIDDEN_FILES_NOTE}`,
       false,
     );
     expect(runner.calls.some((call) => call.argv[1] === "pr")).toBe(false);
@@ -636,7 +637,7 @@ Thanks, Fixture Person.
     await refusal(
       reviewMerge(ctx(runner, { toolState: (root) => ({ revision: TOOL_HEAD, dirty: root === CHECKOUT }) }), ARGS),
       runner,
-      "reviewer checkout is not a clean copy of --tool-head",
+      `reviewer checkout is not a clean copy of --tool-head. ${HIDDEN_FILES_NOTE}`,
       false,
     );
   });

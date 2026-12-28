@@ -38,8 +38,8 @@ import { checkOutsideCheckout } from "./outside-checkout";
 import { parsePublicScan, type PublicScan } from "./public-scan";
 import { RUN_TIMEOUT_MS, checkClaudeVersion, killProcessTree } from "./runner";
 import { loadHarnessStandards } from "./standards";
-import { REPO_ROOT, toolState } from "./tool-state";
-import { RefusalError, SHA_RE, WRONG_BOT_USER, parseRepo, type FileText, type HubConfig, type PhaseRefusalCode, type RepoPolicy } from "./types";
+import { HIDDEN_FILES_NOTE, REPO_ROOT, toolState } from "./tool-state";
+import { RefusalError, SHA_RE, WRONG_BOT_USER, parseRepo, type FileText, type HubConfig, type RepoPolicy } from "./types";
 
 const APP_ID_RE = /^[0-9]{1,12}$/;
 
@@ -145,7 +145,7 @@ function readable<T>(read: () => T, refusal: string): T {
 function requirePinnedCheckout(config: HubConfig, io: HubIo): void {
   const tool = readable(io.toolState, "the hub does not run from a git checkout it can read");
   if (tool.revision !== config.harness.pin) throw new RefusalError("the hub's checkout is not at the commit harness.pin names");
-  if (tool.dirty) throw new RefusalError("the hub's checkout has uncommitted changes, untracked files included");
+  if (tool.dirty) throw new RefusalError(`the hub's checkout has uncommitted changes. ${HIDDEN_FILES_NOTE}`);
 }
 
 // Every check that needs no network, so a refusal here costs no token and no request. `frames` is what

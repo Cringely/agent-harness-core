@@ -288,7 +288,7 @@ export const REFUSAL_CODES = [
 export type RefusalCode = (typeof REFUSAL_CODES)[number];
 
 // #146: every code a phase can print, those of a thrown RefusalError included. The hub passes on no code
-// that is not in it, so a code added to a phase and not here makes that refusal read as a failed phase.
+// that is not in it. RefusalError takes no other, and a test holds the list to the codes the reviewer throws.
 export const PHASE_REFUSAL_CODES = [
   ...REFUSAL_CODES,
   "refused",
@@ -327,7 +327,7 @@ export const MAX_HEAD_FILE_FETCHES = 50;
 export class RefusalError extends Error {
   constructor(
     message: string,
-    readonly code: string = "refused",
+    readonly code: PhaseRefusalCode = "refused",
   ) {
     super(message);
     this.name = "RefusalError";

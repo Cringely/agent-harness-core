@@ -89,7 +89,7 @@ export function parsePhaseA({ exitCode, stdout }: ChildEnd): { status: "artifact
 export function parsePhaseB(
   { exitCode, stdout }: ChildEnd,
   expectHead: string,
-): (PhaseBReport & { code: PhaseRefusalCode | null }) | { status: "error"; code: typeof WRONG_BOT_USER } | null {
+): PhaseBReport | { status: "error"; code: typeof WRONG_BOT_USER } | null {
   if (exitCode === 1) {
     const error = onlyObject(stdout, ["status", "code"]);
     return error?.status === "error" && error.code === WRONG_BOT_USER ? { status: "error", code: WRONG_BOT_USER } : null;

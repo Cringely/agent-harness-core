@@ -66,7 +66,7 @@ import { parsePublicScan, type PublicScan } from "./public-scan";
 import { ClaudeCliRunner, checkClaudeVersion } from "./runner";
 import { loadHarnessStandards } from "./standards";
 import { REPO_ROOT, toolState } from "./tool-state";
-import { RefusalError, SHA_RE, WRONG_BOT_USER, WrongBotUserError, parseRepo, type FileText, type PrSnapshot, type PrSource, type RepoPolicy, type ReviewPoster, type ReviewerRunner } from "./types";
+import { RefusalError, SHA_RE, WRONG_BOT_USER, WrongBotUserError, parseRepo, type FileText, type PhaseRefusalCode, type PrSnapshot, type PrSource, type RepoPolicy, type ReviewPoster, type ReviewerRunner } from "./types";
 import { verificationOf } from "./verdict";
 
 // The repository this tool comes from: premerge's --repo default, and the origin tools/publish holds
@@ -585,7 +585,7 @@ interface PhaseEnd {
 async function runPhase<Checked>(
   target: { repo: string; pr: number },
   io: CliIo,
-  phase: { checkFile: () => Checked; run: (checked: Checked, start: PhaseStart) => Promise<PhaseEnd>; refusedLine: (code: string) => unknown },
+  phase: { checkFile: () => Checked; run: (checked: Checked, start: PhaseStart) => Promise<PhaseEnd>; refusedLine: (code: PhaseRefusalCode) => unknown },
 ): Promise<number> {
   let token: string | null = null;
   const note = (kind: "refused" | "error", text: string) => {

@@ -135,7 +135,7 @@ A `COMMENT` never merges, whatever its verification reasons, the ones CI cannot 
 
 ### Run it from a dedicated clone
 
-`review-merge` runs only from a clone of agent-harness-core that is clean, untracked files included, and at `--tool-head`, a full 40-character commit id that must be agent-harness-core's default branch head. The reviewer checkout meets the same bar at the same pin, because the reviewer gets the App's key and `premerge` the owner's token. There is no default pin, and a missing or malformed one is a usage error. Keep a dedicated clone for it (`~/.claude-publish/tool` in the operator's setup, which doubles as the reviewer checkout), bring it to the default branch head before each run, and pass the commit it now holds:
+`review-merge` runs only from a clone of agent-harness-core that is clean, untracked files included, also one that only a local ignore rule hides from `git status`, and at `--tool-head`, a full 40-character commit id that must be agent-harness-core's default branch head. The reviewer checkout meets the same bar at the same pin, because the reviewer gets the App's key and `premerge` the owner's token. There is no default pin, and a missing or malformed one is a usage error. Keep a dedicated clone for it (`~/.claude-publish/tool` in the operator's setup, which doubles as the reviewer checkout), bring it to the default branch head before each run, and pass the commit it now holds:
 
 ```
 git -C <clone> fetch origin <default branch>

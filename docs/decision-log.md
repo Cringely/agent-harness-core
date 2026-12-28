@@ -377,13 +377,13 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Flips if: the stage 2 container runs unattended. It would then need a limit on their age.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
 
-## 2026-12-28: a deleted linked issue is skipped (#146)
+## 2026-12-28: a deleted or moved linked issue is skipped (#146)
 
-- Choice: a 410 for an issue the pull request closes skips that issue, as a 404 already does, and the review runs without it.
-- Why: GitHub documents 410 for a deleted issue. Taken as a failed read, it failed `phase-a` on every pass, and each of those failures used one of the repository's `dailyModelRuns`, until no other pull request there could be reviewed that day.
-- Rejected: a refusal. `issue-forbidden` is not a refusal the store records, so the head would still use a run on every pass.
-- Cost: an issue read before it was deleted is no longer seen by the next review.
-- Unproven: the 410 itself. It is GitHub's documented answer, and no live capture exists. A repository with its issues turned off may answer 410 as well, and its issues would then be skipped too. Only an administrator of the repository can delete an issue or turn them off.
+- Choice: a 410 for an issue the pull request closes skips that issue, as a 404 already does, and the review runs without it. So does a 301, and the redirect is not followed.
+- Why: GitHub documents 410 for a deleted issue and 301 for one transferred to another repository. Taken as a failed read, either failed `phase-a` on every pass, and each of those failures used one of the repository's `dailyModelRuns`, until no other pull request there could be reviewed that day.
+- Rejected: a refusal. `issue-forbidden` is not a refusal the store records, so the head would still use a run on every pass. Following the redirect, because the token is for one repository and would be sent to an address GitHub's answer chose.
+- Cost: an issue read before it was deleted or moved is no longer seen by the next review. A moved issue may still hold a requirement, and the review does not say it was left out.
+- Unproven: the 410 and the 301 themselves. They are GitHub's documented answers, and no live capture of either exists. A repository with its issues turned off may answer 410 as well, and its issues would then be skipped too. Only an administrator of the repository can delete an issue or turn them off.
 - Flips if: an enrolled repository needs reviews to stop while its issues are turned off.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
 

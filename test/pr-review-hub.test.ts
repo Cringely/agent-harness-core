@@ -15,7 +15,7 @@ import { LOCK_FILE, STORE_FILE, initStore, openStore } from "../tools/pr-review/
 import { main } from "../tools/pr-review/cli";
 import { readArtifactFile } from "../tools/pr-review/model-run";
 import { CLAUDE_CLI_VERSION, EXPECTED_TOOLS, REVIEWER_MODEL, RUN_TIMEOUT_MS } from "../tools/pr-review/runner";
-import { REPO_ROOT } from "../tools/pr-review/tool-state";
+import { HIDDEN_FILES_NOTE, REPO_ROOT } from "../tools/pr-review/tool-state";
 import { DETERMINISTIC_REFUSAL_CODES, RefusalError, SEVERITY_SET, type HubConfig } from "../tools/pr-review/types";
 import { appReview, fakeHubGitHub, shaOf, type FakePull } from "./pr-review-hub-fixtures";
 import { CLEAN_OUTPUT, IDENTITY, fakeGitHub, json } from "./pr-review-phase-fixtures";
@@ -154,7 +154,7 @@ describe("preflight()", () => {
   };
   test.each<[string, string, () => ReadonlyMap<string, string>, Partial<HubIo>]>([
     ["tool checkout off pin", "harness.pin", frames, { toolState: () => ({ revision: "d".repeat(40), dirty: false }) }],
-    ["dirty checkout", "uncommitted", frames, { toolState: () => ({ revision: PIN, dirty: true }) }],
+    ["dirty checkout", `uncommitted changes. ${HIDDEN_FILES_NOTE}`, frames, { toolState: () => ({ revision: PIN, dirty: true }) }],
     ["a checkout that cannot be read", "checkout", frames, { toolState: throwing("git") }],
     ["missing harness standard", "harness standards", frames, { harnessStandards: throwing("standard") }],
     ["CLI version mismatch", "version 9.9.9", frames, { checkCli: () => "the claude CLI is version 9.9.9" }],

@@ -319,7 +319,12 @@ class GitHubRequests {
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
-  protected async request(method: "GET" | "POST", path: string, accept: string, body?: unknown): Promise<Response> {
+  protected async request(
+    method: "GET" | "POST",
+    path: string,
+    accept: string,
+    { body, redirect = "error" }: { body?: unknown; redirect?: "error" | "manual" } = {},
+  ): Promise<Response> {
     if (this.token === null) this.token = await this.minter.mint();
     const headers = { ...githubHeaders(`Bearer ${this.token.token}`), Accept: accept };
     return this.fetchImpl(`${GITHUB_API}${path}`, {
@@ -328,13 +333,14 @@ class GitHubRequests {
       body: body === undefined ? undefined : JSON.stringify(body),
       // A10.6, extended here: every request carries the installation token, so it fails closed on
       // any redirect (same reasoning as app-auth.ts's JWT- and token-bearing calls) rather than
-      // risking the Authorization header on a redirect target this tool never chose.
-      redirect: "error",
+      // risking the Authorization header on a redirect target this tool never chose. "manual" follows
+      // none either. It hands the caller the 3xx itself.
+      redirect,
     });
   }
 
   protected async json<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-    const response = await this.request(method, path, "application/vnd.github+json", body);
+    const response = await this.request(method, path, "application/vnd.github+json", { body });
     if (!response.ok) throw new Error(await describeFailure(method, path, response));
     return (await response.json()) as T;
   }
@@ -527,14 +533,15 @@ export class GitHubClient extends GitHubRequests implements PrSource, ReviewPost
     }
     const { headFiles, omittedFiles } = selectHeadFiles(candidates);
 
-    // A 404 on the issue skips it, because the number may name nothing, and so does the 410 of a deleted
-    // one, which would otherwise fail every review of this pull request. A 403 does not say that, so it
+    // A 404 on the issue skips it, because the number may name nothing. So do the 410 of a deleted one and
+    // the 301 of one moved to another repository, which would otherwise fail every review of this pull
+    // request. The redirect is not followed: the token is for this repository alone. A 403 does not say that, so it
     // refuses rather than reviewing without a requirement that may exist. So does a 403 or 404 on the
     // comments of an issue just read, since the repository owner's rulings are in them.
     const linkedIssues: IssueText[] = [];
     for (const number of linkedIssueNumbers(pull.body ?? "")) {
-      const response = await this.request("GET", `/repos/${repo}/issues/${number}`, "application/vnd.github+json");
-      if (response.status === 404 || response.status === 410) continue;
+      const response = await this.request("GET", `/repos/${repo}/issues/${number}`, "application/vnd.github+json", { redirect: "manual" });
+      if (response.status === 301 || response.status === 404 || response.status === 410) continue;
       if (response.status === 403) throw new RefusalError(LINKED_ISSUE_UNREADABLE, "issue-forbidden");
       if (!response.ok) throw new Error(await describeFailure("GET", `/repos/${repo}/issues/${number}`, response));
       const issue = (await response.json()) as { title?: string; body?: string | null; pull_request?: unknown };
@@ -657,7 +664,8 @@ export class GitHubClient extends GitHubRequests implements PrSource, ReviewPost
     // because the review is there.
     if (data.user?.id !== input.botUserId) {
       throw new WrongBotUserError(
-        "the review was posted, but by another account than the configured botUserId, so the bot user id in the hub config is wrong. Correct it and look at the pull request before running again",
+        "the review was posted, but by another account than the configured botUserId, so the bot user id in the hub config is wrong. Correct it and look at the pull request before running again " +
+          `(id=${data.id}, url=${data.html_url})`,
       );
     }
     return { id: data.id as number, htmlUrl: data.html_url as string };

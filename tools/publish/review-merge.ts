@@ -73,6 +73,7 @@ import { stripControlChars } from "../pr-review/cli";
 import type { IdentityLoad } from "../pr-review/identity";
 import { ownerIdentity, reviewerConfig, type OwnerIdentity, type PublishConfig, type ReviewerConfig } from "./config";
 import { AfterWriteError, PublishError, PublishRefusal } from "./errors";
+import { HIDDEN_FILES_NOTE } from "../pr-review/tool-state";
 import { parseRepo } from "../pr-review/types";
 import { childEnv, type RunResult, type Runner } from "./exec";
 import { Gh, type ClosingRef, type PrState } from "./gh";
@@ -224,7 +225,9 @@ function assertReviewerPinned(ctx: ReviewMergeContext, gh: Gh, owner: OwnerIdent
   } catch {
     throw new PublishRefusal("the reviewer checkout is not a readable git checkout");
   }
-  if (state.dirty || state.revision !== toolHead) throw new PublishRefusal("the reviewer checkout is not a clean copy of --tool-head");
+  if (state.dirty || state.revision !== toolHead) {
+    throw new PublishRefusal(`the reviewer checkout is not a clean copy of --tool-head${state.dirty ? `. ${HIDDEN_FILES_NOTE}` : ""}`);
+  }
 }
 
 // The tool's own checkout is often an operator's working clone, on another branch or carrying
@@ -240,7 +243,7 @@ function assertToolCurrent(ctx: ReviewMergeContext, gh: Gh, owner: OwnerIdentity
     throw new PublishRefusal("this tool is not running from a readable git checkout");
   }
   if (state.dirty) {
-    throw new PublishRefusal("this tool's own checkout has uncommitted changes. Run review-merge from a clean checkout of the default branch");
+    throw new PublishRefusal(`this tool's own checkout has uncommitted changes. ${HIDDEN_FILES_NOTE}. Run review-merge from a clean checkout of the default branch`);
   }
   const origin = git(ctx, owner, gh.token, ctx.toolRoot, ["remote", "get-url", "origin"]);
   if (origin.code !== 0 || !remoteMatches(origin.stdout, ctx.toolRepo)) {

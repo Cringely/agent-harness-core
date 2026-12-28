@@ -8,6 +8,10 @@ import { SHA_RE } from "./types";
 
 export const REPO_ROOT = join(import.meta.dir, "..", "..");
 
+// Follows every message that calls a checkout dirty, because git status calls the same one clean when only a
+// local ignore rule hides the file.
+export const HIDDEN_FILES_NOTE = "A file that only a local ignore rule hides from git status counts too. git ls-files --others --exclude-from=.gitignore lists them";
+
 // git ls-files -v tags every entry with a letter: uppercase for the normal states (H cached, S
 // skip-worktree, M unmerged, R removed, C changed, K to-be-killed), lowercase for the
 // assume-unchanged twin of whichever tag would otherwise apply. So any lowercase letter, or the
