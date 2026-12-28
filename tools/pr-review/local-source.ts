@@ -7,6 +7,7 @@
 // and syntheticCheckRuns() turns that statement into check runs with the policy's required names.
 // The policy (#318) also names the workflow and the documents read at the base commit.
 
+import { uncoveredDiffPaths } from "./diff-coverage";
 import { extraWorkflowPaths, policyPathsProblem } from "./repo-policy";
 import { readPolicyDocs, selectHeadFiles } from "./snapshot";
 import type { CheckRun, FileText, IssueText, PrSnapshot, PrSource, RepoPolicy, RequiredCheck } from "./types";
@@ -57,7 +58,10 @@ export class LocalGitSource implements PrSource {
     const baseSha = git(repoDir, ["rev-parse", "--verify", `${this.options.base}^{commit}`]).trim();
     const headSha = git(repoDir, ["rev-parse", "--verify", `${this.options.head}^{commit}`]).trim();
 
-    const diff = git(repoDir, ["diff", "--no-color", "--no-ext-diff", baseSha, headSha]);
+    // The prefixes and the submodule format are what diff-coverage.ts reads. The operator's git config
+    // can change both.
+    const format = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short"];
+    const diff = git(repoDir, ["diff", ...format, baseSha, headSha]);
     // --no-renames lists both sides of a rename, which is what the coverage rules in verdict.ts need.
     const changedFiles = git(repoDir, ["diff", "--name-only", "-z", "--no-renames", baseSha, headSha]).split("\0").filter(Boolean);
     const commitMessages = git(repoDir, ["log", "--reverse", "--format=%B%x00", `${baseSha}..${headSha}`])
@@ -90,6 +94,7 @@ export class LocalGitSource implements PrSource {
       changedFiles,
       // git diff --name-only lists every changed path; there is no ceiling to fall short of.
       changedFilesComplete: true,
+      uncoveredDiffPaths: uncoveredDiffPaths(diff, changedFiles),
       commitMessages,
       headFiles,
       omittedFiles,

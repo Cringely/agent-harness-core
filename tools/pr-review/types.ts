@@ -69,6 +69,9 @@ export interface PrSnapshot {
   // False when the source could not list every changed file (GitHub lists at most 3,000). A review
   // that did not see every file may reject on what it saw but never approves.
   changedFilesComplete: boolean;
+  // The entries of changedFiles with no header in the diff (diff-coverage.ts), all of them when the
+  // diff is null. The reviewer was never shown these changes.
+  uncoveredDiffPaths: string[];
   commitMessages: string[];
   headFiles: FileText[];
   omittedFiles: string[];

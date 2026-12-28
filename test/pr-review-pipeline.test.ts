@@ -52,6 +52,7 @@ const snapshot = (overrides: Partial<PrSnapshot> = {}): PrSnapshot => ({
   projectStandards: [],
   livingDocs: [],
   missingLivingDocs: [],
+  uncoveredDiffPaths: [],
   repoId: 1,
   isPublic: false,
   headRef: "feat/x",

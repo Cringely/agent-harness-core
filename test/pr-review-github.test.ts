@@ -201,6 +201,26 @@ describe("GitHubClient.snapshot()", () => {
     expect((await client(fakeGitHub({ pull })).snapshot()).changedFilesComplete).toBe(false);
   });
 
+  test("names the changed files the compare diff has no header for, a rename's previous name included", async () => {
+    const pages = [[
+      { filename: "src/a.ts", status: "modified" },
+      { filename: "docs/new.md", previous_filename: "docs/old.md", status: "renamed" },
+      { filename: "src/left-out.ts", status: "modified" },
+      { filename: "docs/left-out-new.md", previous_filename: "docs/left-out-old.md", status: "renamed" },
+    ]];
+    const compareDiffText =
+      "diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n" +
+      "diff --git a/docs/old.md b/docs/new.md\nsimilarity index 100%\nrename from docs/old.md\nrename to docs/new.md\n";
+    const snap = await client(fakeGitHub({ pages, compareDiffText, pull: pullWith({ changed_files: 4 }) })).snapshot();
+    expect(snap.uncoveredDiffPaths).toEqual(["src/left-out.ts", "docs/left-out-new.md", "docs/left-out-old.md"]);
+  });
+
+  test("a compare diff GitHub would not give leaves every changed file uncovered", async () => {
+    const snap = await client(fakeGitHub({ diffStatus: 406 })).snapshot();
+    expect(snap.diff).toBeNull();
+    expect(snap.uncoveredDiffPaths).toEqual(snap.changedFiles);
+  });
+
   test("reads project standards and the workflow at the base SHA", async () => {
     const snap = await client(fakeGitHub()).snapshot();
     expect(snap.projectStandards).toEqual([{ path: "CONTRIBUTING.md", content: "BASE CONTRIBUTING" }]);

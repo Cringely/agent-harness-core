@@ -18,6 +18,7 @@
 // posting, is what catches a push landing after this function returns.
 
 import { GITHUB_API, githubHeaders } from "./app-auth";
+import { uncoveredDiffPaths } from "./diff-coverage";
 import { extraWorkflowPaths, policyPathsProblem } from "./repo-policy";
 import { linkedIssueNumbers, readPolicyDocs, selectHeadFiles } from "./snapshot";
 import {
@@ -302,6 +303,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
       diff,
       changedFiles,
       changedFilesComplete,
+      uncoveredDiffPaths: uncoveredDiffPaths(diff, changedFiles),
       commitMessages,
       headFiles,
       omittedFiles: [...omittedFiles, ...beyondFetchCap],

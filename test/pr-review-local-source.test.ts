@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { uncoveredDiffPaths } from "../tools/pr-review/diff-coverage";
 import { LocalGitSource, syntheticCheckRuns } from "../tools/pr-review/local-source";
 import { linkedIssueNumbers, selectHeadFiles } from "../tools/pr-review/snapshot";
 import { MAX_HEAD_FILE_BYTES, RefusalError, type RepoPolicy } from "../tools/pr-review/types";
@@ -83,6 +84,78 @@ describe("LocalGitSource.snapshot()", () => {
     expect(snap.omittedFiles).toEqual(["big.txt", "blob.bin"]);
     expect(snap.workflowText).toBe("jobs:\n");
     expect(snap.changedFilesComplete).toBe(true);
+  });
+
+  // Two commits built through the index alone, because Windows cannot create most of these files.
+  // One entry per kind of change: an edit, a mode change, a deletion, a rename, a submodule and new
+  // files whose names git quotes or whose names imitate a header.
+  function makeOddlyNamedChange() {
+    const { dir, base } = makeRepo();
+    const run = (stdin: string | Buffer, ...args: string[]) => {
+      const proc = Bun.spawnSync(["git", "-C", dir, "-c", "core.protectNTFS=false", ...args], { stdin: typeof stdin === "string" ? Buffer.from(stdin) : stdin, stdout: "pipe", stderr: "pipe" });
+      if (proc.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${proc.stderr.toString()}`);
+      return proc.stdout.toString().trim();
+    };
+    const blob = (text: string) => run(text, "hash-object", "-w", "--stdin");
+    const commit = (parent: string, entries: Array<[mode: string, id: string, path: string]>) => {
+      run(entries.map(([mode, id, path]) => `${mode} ${id}\t${path}\0`).join(""), "update-index", "-z", "--index-info");
+      return run("", "commit-tree", run("", "write-tree"), "-p", parent, "-m", "m");
+    };
+    const NONE = "0".repeat(40);
+    const long = blob(Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n"));
+    const from = commit(base, [
+      ["100644", blob("one"), "foo b/bar"],
+      ["100644", blob("run"), "run me.sh"],
+      ["100644", blob("gone"), 'quo"te'],
+      ["100644", long, "foo"],
+    ]);
+    const added = ["empty file", "back\\slash\\303", "caf\u00e9.md", "tab\there", "x\ndiff --git a/hidden b/hidden", "a b/a", "-- a"];
+    const to = commit(from, [
+      ["100644", blob("two\ndiff --git a/hidden b/hidden\n"), "foo b/bar"],
+      ["100755", blob("run"), "run me.sh"],
+      ["0", NONE, 'quo"te'],
+      ["0", NONE, "foo"],
+      ["100644", long, "bar b/foo b/bar"],
+      ["160000", base, "sub module"],
+      ...added.map((path, i): [string, string, string] => ["100644", blob(i === 0 ? "" : path), path]),
+    ]);
+    // One more commit adding a file whose name is the single byte 0xFF, which is not UTF-8.
+    run(Buffer.concat([Buffer.from(`100644 ${blob("x")}\t`), Buffer.of(0xff, 0)]), "update-index", "-z", "--index-info");
+    const toUnreadableName = run("", "commit-tree", run("", "write-tree"), "-p", to, "-m", "m");
+    return { dir, from, to, toUnreadableName, changed: ["foo b/bar", "run me.sh", 'quo"te', "foo", "bar b/foo b/bar", "sub module", ...added].sort() };
+  }
+
+  test("the diff covers every changed file, whatever its name", async () => {
+    const { dir, from, to, changed } = makeOddlyNamedChange();
+    const snap = await new LocalGitSource({ repoDir: dir, base: from, head: to, checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot();
+    expect([...snap.changedFiles].sort()).toEqual(changed);
+    expect(snap.diff).toContain("rename from foo\n");
+    expect(snap.uncoveredDiffPaths).toEqual([]);
+  });
+
+  test("a file left out of that diff is uncovered, and nothing else is", async () => {
+    const { dir, from, to, changed } = makeOddlyNamedChange();
+    // Git writes the sections and the names in one order.
+    const sections = git(dir, "diff", "--no-renames", from, to).split(/^(?=diff --git )/m);
+    const names = git(dir, "diff", "--no-renames", "--name-only", "-z", from, to).split("\0").filter(Boolean);
+    expect([...names].sort()).toEqual(changed);
+    expect(sections.length).toBe(names.length);
+    for (const [i, name] of names.entries()) {
+      expect(uncoveredDiffPaths(sections.filter((_, j) => j !== i).join(""), names)).toEqual([name]);
+    }
+  });
+
+  test("a changed file whose name is not UTF-8 is uncovered", async () => {
+    const { dir, to, toUnreadableName } = makeOddlyNamedChange();
+    const snap = await new LocalGitSource({ repoDir: dir, base: to, head: toUnreadableName, checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot();
+    expect(snap.uncoveredDiffPaths).toEqual([String.fromCharCode(0xfffd)]);
+  });
+
+  test("the operator's own diff settings do not change what the diff covers", async () => {
+    const { dir, from, to } = makeOddlyNamedChange();
+    for (const [key, value] of [["diff.noprefix", "true"], ["diff.submodule", "log"], ["core.quotePath", "false"], ["diff.renames", "copies"]]) git(dir, "config", key!, value!);
+    const snap = await new LocalGitSource({ repoDir: dir, base: from, head: to, checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot();
+    expect(snap.uncoveredDiffPaths).toEqual([]);
   });
 
   test("project standards are the base commit's copy, even when the change edits it", async () => {
