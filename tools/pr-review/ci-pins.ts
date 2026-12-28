@@ -7,7 +7,10 @@
 // workflow, a fixed reason and a count, never text from the files.
 //
 // Not covered: a job's `container` and `services` images, a Dockerfile's base image, what a `run`
-// line downloads, and what a pinned external action or workflow itself refers to.
+// line downloads, what a pinned external action or workflow itself refers to, and a local path that a
+// second checkout step put in the workspace, where the repository's own file is read instead.
+// A key that is duplicated or wrongly cased (`Uses`) is also not looked for: that relies on GitHub
+// refusing the file, which is an assumption and was not checked live.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -142,44 +145,72 @@ async function parseInChild(text: string, budget: ParseBudget): Promise<Parsed> 
   }
 }
 
-// Scans the workflow and, breadth first, every local file it reaches. `read` answers null for a path
-// that does not exist. Each problem is one kind of thing found, with a count.
-export async function collectPinProblems(
-  read: (path: string) => Promise<string | null>,
-  workflowPath: string,
-  maxFiles: number = MAX_FILES,
-  budget: ParseBudget = { remainingMs: PARSE_BUDGET_MS },
-): Promise<string[]> {
-  const counts = new Map<string, number>();
-  const note = (reason: string, times = 1) => counts.set(reason, (counts.get(reason) ?? 0) + times);
+// Answers null for a path that does not exist.
+type Read = (path: string) => Promise<string | null>;
 
-  const paths = new Set([workflowPath]);
-  let scanned = 0;
-  let chars = 0;
-  // A Set's iteration also visits what is added during it, and visits nothing twice.
+// One workflow at one commit, with what follow() has found so far.
+interface Scan {
+  readonly read: Read;
+  readonly workflowPath: string;
+  readonly maxFiles: number;
+  readonly budget: ParseBudget;
+  // The paths looked for, and those among them that do not exist.
+  readonly reached: Set<string>;
+  readonly absent: Set<string>;
+  // The workflow, and what this commit's own files call. Only one of these has to exist.
+  readonly named: Set<string>;
+  readonly counts: Map<string, number>;
+  chars: number;
+  // A limit was hit. That is a problem already, and nothing more is read.
+  stopped: boolean;
+}
+
+const newScan = (read: Read, workflowPath: string, maxFiles: number, budget: ParseBudget): Scan => ({
+  read,
+  workflowPath,
+  maxFiles,
+  budget,
+  reached: new Set(),
+  absent: new Set(),
+  named: new Set([workflowPath]),
+  counts: new Map(),
+  chars: 0,
+  stopped: false,
+});
+
+// Each problem is one kind of thing found, with a count.
+const scanProblems = ({ counts, workflowPath }: Scan) =>
+  [...counts].map(([reason, count]) => `${workflowPath}: ${reason}${count > 1 ? ` (${count} times)` : ""}`);
+
+// Scans the files at `from` that the scan has not reached yet and, breadth first, every local file
+// they reach.
+async function follow(scan: Scan, from: Iterable<string>): Promise<void> {
+  const note = (reason: string, times = 1) => scan.counts.set(reason, (scan.counts.get(reason) ?? 0) + times);
+  const stop = (reason: string) => {
+    note(reason);
+    scan.stopped = true;
+  };
+  const noteMissing = () => note("a workflow or local action file is missing");
+
+  // A Set's iteration also visits what is added during it.
+  const paths = new Set(from);
   for (const path of paths) {
-    if (scanned === maxFiles) {
-      note(`there are more than ${maxFiles} files to scan`);
-      break;
-    }
-    scanned++;
-    let text = await read(path);
+    if (scan.stopped) return;
+    if (scan.reached.has(path)) continue;
+    if (scan.reached.size === scan.maxFiles) return stop(`there are more than ${scan.maxFiles} files to scan`);
+    scan.reached.add(path);
+    let text = await scan.read(path);
     // GitHub reads action.yaml when there is no action.yml.
-    if (text === null && workflowPathProblem(path) !== null) text = await read(path.replace(/\.yml$/, ".yaml"));
+    if (text === null && workflowPathProblem(path) !== null) text = await scan.read(path.replace(/\.yml$/, ".yaml"));
     if (text === null) {
-      note("a workflow or local action file is missing");
+      scan.absent.add(path);
+      if (scan.named.has(path)) noteMissing();
       continue;
     }
-    chars += text.length;
-    if (chars > MAX_SCAN_CHARS) {
-      note("there is more text to scan than this check reads");
-      break;
-    }
-    const parsed = await parseInChild(text, budget);
-    if (parsed.kind === "out of time") {
-      note("the files take too long to parse");
-      break;
-    }
+    scan.chars += text.length;
+    if (scan.chars > MAX_SCAN_CHARS) return stop("there is more text to scan than this check reads");
+    const parsed = await parseInChild(text, scan.budget);
+    if (parsed.kind === "out of time") return stop("the files take too long to parse");
     if (parsed.kind === "unreadable") {
       note("a file cannot be read as a workflow or an action");
       continue;
@@ -187,27 +218,56 @@ export async function collectPinProblems(
     for (const [uses, count] of parsed.uses) {
       const reason = pinProblem(uses);
       if (reason !== null) note(reason, count);
-      for (const target of localTargets([uses])) paths.add(target);
+      for (const target of localTargets([uses])) {
+        if (!scan.named.has(target) && scan.absent.has(target)) noteMissing();
+        scan.named.add(target);
+        paths.add(target);
+      }
     }
   }
-  return [...counts].map(([reason, count]) => `${workflowPath}: ${reason}${count > 1 ? ` (${count} times)` : ""}`);
+}
+
+// Scans the workflow and every local file it reaches.
+export async function collectPinProblems(
+  read: Read,
+  workflowPath: string,
+  maxFiles: number = MAX_FILES,
+  budget: ParseBudget = { remainingMs: PARSE_BUDGET_MS },
+): Promise<string[]> {
+  const scan = newScan(read, workflowPath, maxFiles, budget);
+  await follow(scan, [workflowPath]);
+  return scanProblems(scan);
 }
 
 // PrSnapshot.ciPinProblems: every workflow that carries a required check (#349), at both commits. The
-// pull request's checks run a merge of the two, so a reference in either can be one they ran. The base
-// goes first, so an author's file cannot use up the time the base needs.
+// base goes first, so an author's file cannot use up the time the base needs.
+//
+// The pull request's checks run a merge of the two commits, and a clean scan of each does not cover
+// it: the base's workflow can call an action the head's does not, and run the head's copy of it. So a
+// file either side reaches is then read on the other side too, until neither reaches a new one. A copy
+// that is not there is no problem, since the merge may not have it either. Still not covered is a file
+// that only the merge has: one git joined from edits on both sides, or an action.yaml that runs because
+// one side deleted the action.yml this scan read on the other.
 export async function collectSidePinProblems(
   policy: RepoPolicy,
-  sides: Record<"base" | "head", (path: string) => Promise<string | null>>,
+  sides: Record<"base" | "head", Read>,
   budget: ParseBudget = { remainingMs: PARSE_BUDGET_MS },
 ): Promise<string[]> {
-  const problems: string[] = [];
-  for (const side of ["base", "head"] as const) {
-    for (const path of [policy.ciWorkflowPath, ...extraWorkflowPaths(policy)]) {
-      for (const problem of await collectPinProblems(sides[side], path, MAX_FILES, budget)) problems.push(`${side}: ${problem}`);
-    }
+  const start = (side: "base" | "head") =>
+    [policy.ciWorkflowPath, ...extraWorkflowPaths(policy)].map((path) => newScan(sides[side], path, MAX_FILES, budget));
+  const base = start("base");
+  const head = start("head");
+  for (const scan of [...base, ...head]) await follow(scan, [scan.workflowPath]);
+  for (const [i, baseScan] of base.entries()) {
+    const headScan = head[i]!;
+    let before: number;
+    do {
+      before = baseScan.reached.size + headScan.reached.size;
+      await follow(baseScan, headScan.reached);
+      await follow(headScan, baseScan.reached);
+    } while (baseScan.reached.size + headScan.reached.size > before);
   }
-  return problems;
+  return [...base.flatMap(scanProblems).map((problem) => `base: ${problem}`), ...head.flatMap(scanProblems).map((problem) => `head: ${problem}`)];
 }
 
 // The child parseInChild starts: the file's text on stdin, each distinct reference with its count on

@@ -3,7 +3,7 @@
 // file the scan cannot follow or read is a problem, never a clean result, and no problem string
 // carries text from the files.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -336,4 +336,67 @@ describe("collectSidePinProblems()", () => {
     const problems = await collectSidePinProblems(policy, { base: reader(good), head: reader(head) }, { remainingMs: 4_000 });
     expect(problems).toEqual([`head: ${CI}: ${TOO_SLOW}`, `head: ${DOCS}: ${TOO_SLOW}`]);
   }, 60_000);
+
+  // GitHub runs a merge of the two commits, so a file one side calls can run as the other side has it.
+  describe("a local file only one side's workflow calls", () => {
+    const calls = (...names: string[]) => ({ ...good, [CI]: job(...names.map((name) => `./${name}`)) });
+    const action = (name: string, ...uses: string[]) => ({ [`${name}/action.yml`]: composite(...uses) });
+    const sides = (base: Record<string, string>, head: Record<string, string>, budget?: { remainingMs: number }) =>
+      collectSidePinProblems(policy, { base: reader(base), head: reader(head) }, budget);
+
+    test("is read at the head when the base calls it, and at the base when the head does", async () => {
+      const pinned = action("s", PINNED);
+      const loose = action("s", "x/y@v1");
+      expect(await sides({ ...calls("s"), ...pinned }, { ...good, ...loose })).toEqual([`head: ${CI}: ${UNPINNED}`]);
+      expect(await sides({ ...good, ...loose }, { ...calls("s"), ...pinned })).toEqual([`base: ${CI}: ${UNPINNED}`]);
+      expect(await sides({ ...calls("s"), ...pinned }, { ...good, ...pinned })).toEqual([]);
+    });
+
+    test("is no problem when the other side does not have it", async () => {
+      expect(await sides({ ...calls("s"), ...action("s", PINNED) }, good)).toEqual([]);
+      expect(await sides(good, { ...calls("s"), ...action("s", PINNED) })).toEqual([]);
+    });
+
+    test("is a problem when the other side's copy cannot be read or parses too slowly", async () => {
+      const base = { ...calls("s"), ...action("s", PINNED) };
+      expect(await sides(base, { ...good, "s/action.yml": "runs: [" })).toEqual([`head: ${CI}: ${UNREADABLE}`]);
+      expect(await sides(base, { ...good, "s/action.yml": slowYaml("<<") }, { remainingMs: 4_000 })).toEqual([`head: ${CI}: ${TOO_SLOW}`]);
+    }, 60_000);
+
+    test("is followed to the files that copy calls, on both sides", async () => {
+      const base = { ...calls("s"), ...action("s", PINNED) };
+      const head = { ...good, ...action("s", "./t") };
+      expect(await sides(base, { ...head, ...action("t", "x/y@v1") })).toEqual([`head: ${CI}: ${UNPINNED}`]);
+      expect(await sides({ ...base, ...action("t", "x/y@v1") }, { ...head, ...action("t", PINNED) })).toEqual([`base: ${CI}: ${UNPINNED}`]);
+      // Missing where the file that calls it is, so the runner would take it from somewhere unscanned.
+      expect(await sides(base, head)).toEqual([`head: ${CI}: ${MISSING}`]);
+      expect(await sides({ ...calls("s", "t"), ...action("s", PINNED), ...action("t", PINNED) }, head)).toEqual([`head: ${CI}: ${MISSING}`]);
+      expect(await sides({ ...calls("t", "s"), ...action("s", PINNED), ...action("t", PINNED) }, head)).toEqual([`head: ${CI}: ${MISSING}`]);
+    }, 60_000);
+
+    test("counts toward the other side's file cap", async () => {
+      const names = (prefix: string) => Array.from({ length: 10 }, (_, i) => `${prefix}${i}`);
+      const own = (prefix: string) => ({ ...calls(...names(prefix)), ...Object.assign({}, ...names(prefix).map((name) => action(name, PINNED))) });
+      const tooMany = `${CI}: there are more than 20 files to scan`;
+      expect(await sides(own("a"), own("b"))).toEqual([`base: ${tooMany}`, `head: ${tooMany}`]);
+    }, 60_000);
+  });
+});
+
+// Read from the timer that ends the parsing child, because waiting for a scan to run out of time would
+// add its whole length to the suite. 20 seconds, less what starting the scan took.
+test("a scan given no budget allows 20 seconds of parsing", async () => {
+  const timer = spyOn(globalThis, "setTimeout");
+  try {
+    const files = reader({ [CI]: job(PINNED), [EXAMPLE_POLICY.ciWorkflowPath]: job(PINNED) });
+    for (const run of [() => collectPinProblems(files, CI), () => collectSidePinProblems(EXAMPLE_POLICY, { base: files, head: files })]) {
+      timer.mockClear();
+      expect(await run()).toEqual([]);
+      const longest = Math.max(...timer.mock.calls.map(([, delay]) => delay ?? 0));
+      expect(longest).toBeGreaterThan(15_000);
+      expect(longest).toBeLessThanOrEqual(20_000);
+    }
+  } finally {
+    timer.mockRestore();
+  }
 });
