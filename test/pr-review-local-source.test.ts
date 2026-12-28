@@ -280,11 +280,14 @@ describe("LocalGitSource.snapshot()", () => {
 describe("syntheticCiEvidence()", () => {
   test.each(["passed", "failed", "incomplete"] as const)("%s produces that verification state", (state) => {
     const verification = computeVerification({
-      checkRuns: syntheticCiEvidence(state, EXAMPLE_POLICY, { repoId: 0, prNumber: 0, headSha: "a".repeat(40), headRef: "HEAD", defaultBranch: "HEAD~1" }).checkRuns,
-      changedFiles: ["README.md"],
+      ci: syntheticCiEvidence(state, EXAMPLE_POLICY, { repoId: 0, prNumber: 0, headSha: "a".repeat(40), headRef: "HEAD", defaultBranch: "HEAD~1" }),
+      changedFiles: ["src/a.ts"],
       workflowText: ["jobs:", ...EXAMPLE_POLICY.requiredChecks.flatMap((c, i) => [`  job-${i}:`, `    name: ${c.name}`])].join("\n"),
       changedFilesComplete: true,
       policy: EXAMPLE_POLICY,
+      missingLivingDocs: [],
+      uncoveredDiffPaths: [],
+      ciPinProblems: [],
     });
     expect(verification.state).toBe(state);
   });

@@ -9,9 +9,9 @@ const MAX_WORKFLOW_PATH_CHARS = 200;
 const MAX_CHECK_NAME_CHARS = 100;
 const MAX_REPO_PATH_CHARS = 200;
 // GitHub Actions, plus the code-scanning app (#349). verdict.ts discounts a pull request that edits
-// .github/workflows/ or .github/actions/, and no rule discounts an edit to another CI system's
-// config, so a check from another app could be satisfied by the pull request it vouches for. Code
-// scanning's default setup is configured in the repository's settings, which no pull request edits.
+// anything under .github/, and no rule discounts an edit to another CI system's config, so a check from
+// another app could be satisfied by the pull request it vouches for. Code scanning's default setup is
+// configured in the repository's settings, which no pull request edits.
 export const ACTIONS_APP_SLUG = "github-actions";
 const ALLOWED_APP_SLUGS: readonly string[] = [ACTIONS_APP_SLUG, CODE_SCANNING_APP_SLUG];
 const APP_SLUG_RE = /^[a-z0-9-]+$/;

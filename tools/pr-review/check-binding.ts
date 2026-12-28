@@ -123,22 +123,32 @@ export function combineRequiredCheck(
 
 // Every required check's reasons. A policy with no required checks gives none, so the caller refuses
 // that policy itself.
+//
+// A check waits for every bound run of its workflow to complete. A re-run keeps the run's id, so while it
+// is queued the pass of the attempt before it still stands alone. The run's status shows that, and its
+// attempt number does not: a re-run of only the failed jobs may leave a check that passed with no result
+// in the new attempt, and no capture shows how GitHub lists that. So an attempt cancelled before its jobs
+// existed leaves the older pass standing. That is accepted (docs/decision-log.md, 2026-12-28).
 export function bindRequiredChecks(ci: CiEvidence, policy: RepoPolicy): { failed: string[]; incomplete: string[] } {
   const reasons = { failed: [] as string[], incomplete: [] as string[] };
   for (const required of policy.requiredChecks) {
     const bound = boundCheckRuns(ci, policy, required);
     let missing: RunWithoutResult[] = [];
+    let unfinished = false;
     if (required.appSlug !== CODE_SCANNING_APP_SLUG) {
       const { ids, reason } = boundRunIds(ci, checkWorkflowPath(policy, required));
       if (reason !== null) {
         reasons.incomplete.push(`required check "${required.name}" has no result that counts: ${reason}`);
         continue;
       }
+      const runs = ci.runs.filter((run) => ids.has(run.id));
       const answered = new Set(bound.map((result) => result.run?.id));
-      missing = ci.runs.filter((run) => ids.has(run.id) && !answered.has(run.id)).map((run) => ({ check: null, job: null, run }));
+      missing = runs.filter((run) => !answered.has(run.id)).map((run) => ({ check: null, job: null, run }));
+      unfinished = runs.some((run) => run.status !== "completed");
     }
     const { state, reason } = combineRequiredCheck([...bound, ...missing], required);
-    if (state !== "passed") reasons[state].push(reason);
+    if (unfinished && state !== "failed") reasons.incomplete.push(`required check "${required.name}" has a run of its workflow that has not completed`);
+    else if (state !== "passed") reasons[state].push(reason);
   }
   return reasons;
 }

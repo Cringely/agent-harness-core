@@ -242,3 +242,14 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Rejected: skipping a missing file, because a review without its standards would still be able to approve.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Configuration schema.
 - Drafted by: coordinator. Decided by: coordinator, following the approved spec.
+
+## 2026-12-28: a CI run that has not completed withholds approval (#146)
+
+- Choice: a required check passes only when every CI run of its workflow that counts for the pull request has completed. The reviewer reads this from the run's status.
+- Why: a re-run keeps its run's id. Until the new attempt's jobs are listed, the only result there is the older attempt's pass, which would have counted.
+- Rejected: comparing attempt numbers. A re-run of only the failed jobs may leave a passed check with no result in the new attempt, and no capture shows how GitHub lists that, so the rule could withhold approval from a good re-run for good.
+- Accepted: when a new attempt is canceled before its jobs exist, the run is completed and the older attempt's pass still counts. That pass is a real one, for the same commit and the same workflow.
+- Cost: approval waits for the whole workflow run, including jobs that no required check names.
+- Flips if: a capture shows how GitHub lists a passed check after a re-run of only the failed jobs. The attempt number could then close the accepted case.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, `requiredChecks`.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.

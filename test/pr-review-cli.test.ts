@@ -174,8 +174,8 @@ describe("summarizeSnapshot()", () => {
       projectStandards: [{ path: "CONTRIBUTING.md", content: "PROJECT-TEXT" }],
       livingDocs: [{ path: "README.md", content: "LIVING-DOC-TEXT" }],
       missingLivingDocs: ["docs/absent.md"],
-      uncoveredDiffPaths: [],
-      ciPinProblems: [],
+      uncoveredDiffPaths: ["patterns/INDEX.md"],
+      ciPinProblems: ["head: .github/workflows/test.yml: a reason"],
       repoId: 1,
       isPublic: false,
       headRef: "HEAD-REF-TEXT",
@@ -184,7 +184,9 @@ describe("summarizeSnapshot()", () => {
       ci: syntheticCiEvidence("passed", EXAMPLE_POLICY, { repoId: 1, prNumber: 132, headSha: "2".repeat(40), headRef: "HEAD-REF-TEXT", defaultBranch: "master" }),
     };
     const summary = summarizeSnapshot(snapshot, EXAMPLE_POLICY);
-    expect(summary.verification).toEqual({ state: "passed", reasons: [] });
+    const verified = (overrides: Partial<PrSnapshot>) => summarizeSnapshot({ ...snapshot, ...overrides }, EXAMPLE_POLICY).verification;
+    expect(summary.verification).toMatchObject({ state: "failed" });
+    expect(verified({ missingLivingDocs: [], uncoveredDiffPaths: [], ciPinProblems: [] })).toEqual({ state: "passed", reasons: [] });
     expect(summary.extraWorkflowsPresent).toEqual({});
     const extra = summarizeSnapshot({ ...snapshot, extraWorkflowTexts: { ".github/workflows/a.yml": "jobs: {}", ".github/workflows/b.yml": null } }, EXAMPLE_POLICY);
     expect(extra.extraWorkflowsPresent).toEqual({ ".github/workflows/a.yml": true, ".github/workflows/b.yml": false });
@@ -196,6 +198,8 @@ describe("summarizeSnapshot()", () => {
     expect(summary.projectStandards).toEqual(["CONTRIBUTING.md"]);
     expect(summary.livingDocs).toEqual(["README.md"]);
     expect(summary.missingLivingDocs).toEqual(["docs/absent.md"]);
+    expect(summary.uncoveredDiffPaths).toEqual(["patterns/INDEX.md"]);
+    expect(summary.ciPinProblems).toEqual(["head: .github/workflows/test.yml: a reason"]);
     expect([summary.repoId, summary.isPublic, summary.defaultBranch]).toEqual([1, false, "master"]);
     const text = JSON.stringify(summary);
     for (const mark of ["TITLE-TEXT", "BODY-TEXT", "DIFF-TEXT", "COMMIT-TEXT", "CONTENT-TEXT", "ISSUE-BODY", "HARNESS-TEXT", "PROJECT-TEXT", "LIVING-DOC-TEXT", "HEAD-REF-TEXT"]) {
@@ -1015,7 +1019,7 @@ describe("main(): the repository policy (#146)", () => {
       workflowText: "jobs:\n  build:\n    runs-on: x\n",
       ci: syntheticCiEvidence(
         "passed",
-        { ...EXAMPLE_POLICY, requiredChecks: [{ name: "build", appSlug: "github-actions" }] },
+        { ...EXAMPLE_POLICY, ciWorkflowPath: ".github/workflows/ci.yml", requiredChecks: [{ name: "build", appSlug: "github-actions" }] },
         { repoId: 1, prNumber: 7, headSha: "a".repeat(40), headRef: "feat/x", defaultBranch: "master" },
       ),
     });

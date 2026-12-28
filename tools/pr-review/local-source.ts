@@ -40,6 +40,7 @@ export function syntheticCiEvidence(
       headRepositoryId: ids.repoId,
       createdAt: "2026-01-01T00:00:00Z",
       runAttempt: 1,
+      status: "completed",
       pullRequests: [{ number: ids.prNumber, baseRef: ids.defaultBranch }],
     })),
     jobs: checks

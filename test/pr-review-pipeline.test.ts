@@ -500,6 +500,21 @@ describe("runReview(): refusals post nothing", () => {
     expect(poster.posts).toEqual([]);
   });
 
+  // The pull request's author chose this name, and git allows every character in it.
+  test("a changed file the diff never showed is named in the body inside a fence only", async () => {
+    const path = "x\n```\n@octocat <img src=x> [y](https://example.test)\n```.ts";
+    const source = { snapshot: async () => snapshot({ changedFiles: [path], uncoveredDiffPaths: [path] }) };
+    const { event, body } = await runReview(deps({ source }), OPTIONS);
+    expect(event).toBe("COMMENT");
+    const lines = body.split("\n");
+    const open = lines.indexOf("````text");
+    const close = lines.indexOf("````");
+    expect(open).toBeGreaterThan(-1);
+    const marked = lines.flatMap((line, i) => (/octocat|<img|example\.test/.test(line) ? [i] : []));
+    expect(marked.length).toBeGreaterThan(0);
+    for (const i of marked) expect(i > open && i < close).toBe(true);
+  });
+
   test("the head commit moved during the review", async () => {
     const poster = new FakePoster("f".repeat(40));
     const outcome = await runReview(deps({ poster }), OPTIONS);

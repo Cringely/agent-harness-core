@@ -56,6 +56,7 @@ const RUN = {
   head_repository: { id: REPO_ID },
   created_at: "2026-09-10T00:00:00Z",
   run_attempt: 1,
+  status: "completed",
   pull_requests: [{ number: 7, base: { ref: "master" } }],
 };
 const JOB = {
@@ -456,6 +457,7 @@ describe("GitHubClient.snapshot()", () => {
           headRepositoryId: REPO_ID,
           createdAt: "2026-09-10T00:00:00Z",
           runAttempt: 1,
+          status: "completed",
           pullRequests: [{ number: 7, baseRef: "master" }],
         },
       ],

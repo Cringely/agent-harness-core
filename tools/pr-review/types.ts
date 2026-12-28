@@ -60,6 +60,8 @@ export interface WorkflowRunRecord {
   // UTC, in the one form that sorts as text: 2026-12-25T01:40:13Z.
   createdAt: string;
   runAttempt: number;
+  // "completed" once every job of the latest attempt has ended. Empty when GitHub gives none.
+  status: string;
   pullRequests: Array<{ number: number; baseRef: string }>;
 }
 

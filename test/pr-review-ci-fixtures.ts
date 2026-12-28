@@ -6,6 +6,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fetchCiEvidence } from "../tools/pr-review/github";
+import { syntheticCiEvidence } from "../tools/pr-review/local-source";
+import { checkWorkflowPath } from "../tools/pr-review/repo-policy";
 import type { CheckRun, CiEvidence, JobRecord, RepoPolicy, RequiredCheck, WorkflowRunRecord } from "../tools/pr-review/types";
 import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
 
@@ -29,6 +31,7 @@ export const run = (overrides: Partial<WorkflowRunRecord> = {}): WorkflowRunReco
   headRepositoryId: 2001,
   createdAt: "2026-12-25T01:00:00Z",
   runAttempt: 1,
+  status: "completed",
   pullRequests: [{ number: 1, baseRef: "main" }],
   ...overrides,
 });
@@ -68,6 +71,24 @@ export const evidence = (overrides: Partial<CiEvidence> = {}): CiEvidence => ({
   baseRefChanged: false,
   ...overrides,
 });
+
+// Evidence in which each given Actions check run is a job that ran in this pull request's own run of its
+// workflow. A check given more than once has one result per attempt, in the order given.
+export const ciWith = (checkRuns: CheckRun[], policy: RepoPolicy): CiEvidence => {
+  const ci = syntheticCiEvidence("passed", policy, { repoId: 1, prNumber: 1, headSha: HEAD_SHA, headRef: "feat/x", defaultBranch: "main" });
+  const attempts = new Map<string, number>();
+  const jobs = checkRuns
+    .filter((check) => check.appSlug === "github-actions")
+    .map((check) => {
+      const required = policy.requiredChecks.find((r) => r.name === check.name && r.appSlug === check.appSlug);
+      const path = required === undefined ? policy.ciWorkflowPath : checkWorkflowPath(policy, required);
+      const runAttempt = (attempts.get(check.name) ?? 0) + 1;
+      attempts.set(check.name, runAttempt);
+      const { id, name, status, conclusion } = check;
+      return job({ id, checkRunId: id, name, status, conclusion, runAttempt, runId: ci.runs.find((r) => r.path === path)!.id });
+    });
+  return { ...ci, jobs, checkRuns };
+};
 
 export const capture = (name: string): any => JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "pr-review-live", name), "utf8"));
 

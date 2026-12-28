@@ -66,7 +66,7 @@ const CI_EDIT_COMMENT_OUTPUT = JSON.stringify({
   ...JSON.parse(APPROVE_OUTPUT),
   event: "COMMENT",
   severities: ["naming"],
-  verification: { state: "incomplete", reasons: ["the pull request edits CI definitions, so its own checks cannot vouch for it: .github/workflows/test.yml"] },
+  verification: { state: "incomplete", reasons: ["the pull request edits paths its own checks cannot vouch for: .github/workflows/test.yml"] },
 });
 const PREMERGE_OK = `premerge #9  head=${HEAD}\n  checks: ok (1 total, 1 pass, 0 skipping, 0 other)\nPREMERGE OK  #9  head=${HEAD}\n`;
 const isPremerge = (argv: readonly string[]) => argv[0] === "/fixture/bun" && argv[4] === "premerge";
@@ -703,7 +703,7 @@ Thanks, Fixture Person.
   for (const [name, output] of [
     ["an edit to CI definitions", CI_EDIT_COMMENT_OUTPUT],
     ["a changed-file listing too long to read whole", commentWith(["the changed-file listing is incomplete, so files this review never saw could decide it"])],
-    ["a required check that never ran", commentWith(['required check "secret scan (Gitleaks)" has no run on the head commit'])],
+    ["a required check that never ran", commentWith(['required check "secret scan (Gitleaks)" has no result that counts on the head commit'])],
   ] as const) {
     test(`a COMMENT for ${name}, even with --allow-admin on a blocked merge`, async () => {
       const runner = withReviewer(

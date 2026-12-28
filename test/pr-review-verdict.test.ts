@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { syntheticCiEvidence } from "../tools/pr-review/local-source";
 import {
+  cannotVouchPaths,
   ciCoveredPesterSuites,
   computeEvent,
   computeVerification,
@@ -23,6 +24,7 @@ import {
   type RequiredCheck,
   type Verification,
 } from "../tools/pr-review/types";
+import { CI_POLICY, ONLY_SUCCESS_CASES, checkRun, ciWith, evidence, job, run as workflowRun } from "./pr-review-ci-fixtures";
 import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
 
 const CI_IDS = { repoId: 1, prNumber: 1, headSha: "2".repeat(40), headRef: "feat/x", defaultBranch: "master" };
@@ -44,10 +46,10 @@ const jobNameLines = (checks: readonly RequiredCheck[]) => checks.map((c, i) => 
 const withRun = (index: number, patch: Partial<CheckRun>): CheckRun[] =>
   green().map((run, i) => (i === index ? { ...run, ...patch } : run));
 
-// Gives the required check at `index` one run per entry in `patches`, each defaulting to a
-// completed success unless the patch overrides it, while every other required check stays a
-// single green run. Used to test that a check with more than one run on the head commit is
-// judged on all of them, not on whichever run the API happens to return first (I5).
+// Gives the required check at `index` one result per entry in `patches`, each in a later attempt than
+// the one before it (ciWith) and a completed success unless the patch overrides it, while every other
+// required check stays a single green run. Used to test that a check with more than one result on the
+// head commit is judged on all of them, not on whichever the API happens to return first (I5).
 const manyRuns = (index: number, patches: ReadonlyArray<Partial<CheckRun>>): CheckRun[] => {
   const check = REQUIRED_CHECKS[index]!;
   const others = green().filter((_, i) => i !== index);
@@ -70,13 +72,28 @@ const WORKFLOW = [
   "        run: pwsh -NoProfile -File install/Restore-ClaudeProject.Tests.ps1",
 ].join("\r\n");
 
+type VerificationInput = Parameters<typeof computeVerification>[0];
+
+// Everything computeVerification reads, in the state that passes.
+const input = (overrides: Partial<VerificationInput> = {}): VerificationInput => ({
+  ci: ciWith(green(), EXAMPLE_POLICY),
+  changedFiles: ["src/a.ts"],
+  workflowText: WORKFLOW,
+  changedFilesComplete: true,
+  policy: EXAMPLE_POLICY,
+  missingLivingDocs: [],
+  uncoveredDiffPaths: [],
+  ciPinProblems: [],
+  ...overrides,
+});
+
 const verify = (
   checkRuns: CheckRun[],
-  changedFiles: string[] = ["README.md"],
+  changedFiles: string[] = ["src/a.ts"],
   workflowText: string | null = WORKFLOW,
   changedFilesComplete = true,
   policy: RepoPolicy = EXAMPLE_POLICY,
-) => computeVerification({ checkRuns, changedFiles, workflowText, changedFilesComplete, policy });
+) => computeVerification(input({ ci: ciWith(checkRuns, policy), changedFiles, workflowText, changedFilesComplete, policy }));
 
 const PASSED: Verification = { state: "passed", reasons: [] };
 const FAILED: Verification = { state: "failed", reasons: ["x"] };
@@ -90,7 +107,7 @@ describe("this repository's required checks are tied to the workflow they measur
   });
 
   test("the example entry verifies against its real workflow as passed when every check is green", () => {
-    expect(verify(green(), ["README.md"], REAL_WORKFLOW).state).toBe("passed");
+    expect(verify(green(), ["src/a.ts"], REAL_WORKFLOW).state).toBe("passed");
   });
 });
 
@@ -258,13 +275,13 @@ describe("computeVerification()", () => {
   });
 
   test("no workflow file at the base commit: incomplete", () => {
-    expect(verify(green(), ["README.md"], null).state).toBe("incomplete");
+    expect(verify(green(), ["src/a.ts"], null).state).toBe("incomplete");
   });
 
   // GitHub lists at most 3,000 changed files. A workflow edit or an uncovered .ps1 past the end of
   // the listing would never be seen, and verification would read passed.
   test("an incomplete changed-file listing: incomplete even when every check is green", () => {
-    const result = verify(green(), ["README.md"], WORKFLOW, false);
+    const result = verify(green(), ["src/a.ts"], WORKFLOW, false);
     expect(result.state).toBe("incomplete");
     expect(result.reasons.join(" ")).toContain("listing");
   });
@@ -278,7 +295,7 @@ describe("computeVerification()", () => {
   // Strict on purpose (I4): a non-boolean must not be read for its truthiness. "true" is a
   // non-empty string, and a truthiness read would treat it as a complete listing.
   test("a non-boolean changedFilesComplete is incomplete", () => {
-    const result = verify(green(), ["README.md"], WORKFLOW, "true" as unknown as boolean);
+    const result = verify(green(), ["src/a.ts"], WORKFLOW, "true" as unknown as boolean);
     expect(result.state).toBe("incomplete");
   });
 
@@ -297,16 +314,15 @@ describe("computeVerification()", () => {
     });
   });
 
-  // #148: a concurrency cancel-in-progress leaves a "cancelled" sibling on the same head as a
-  // completed success. That run carries no signal about the code, so it must not keep the check
-  // permanently incomplete once a completed success exists for the same check name + app.
-  describe("a cancelled run alongside a completed success for the same check (#148)", () => {
-    test.each([
-      ["success", "cancelled"],
-      ["cancelled", "success"],
-    ] as const)("conclusions [%s, %s]: passed, order does not matter", (first, second) => {
-      const result = verify(manyRuns(0, [{ conclusion: first }, { conclusion: second }]));
-      expect(result.state).toBe("passed");
+  // #148: a cancelled result carries no signal about the code, so a later success excuses it. An
+  // earlier one does not: the pass would be of an attempt somebody then ran again.
+  describe("a cancelled result beside a completed success for the same check (#148)", () => {
+    test("a success in a later attempt excuses the cancel: passed", () => {
+      expect(verify(manyRuns(0, [{ conclusion: "cancelled" }, { conclusion: "success" }])).state).toBe("passed");
+    });
+
+    test("a cancel in a later attempt than the success: incomplete", () => {
+      expect(verify(manyRuns(0, [{ conclusion: "success" }, { conclusion: "cancelled" }])).state).toBe("incomplete");
     });
 
     // No success anywhere among that check's runs: the existing "cancelled: incomplete" case
@@ -324,12 +340,8 @@ describe("computeVerification()", () => {
     });
   });
 
-  // #168: the #148 exemption above is narrow on purpose, keyed on the literal conclusion
-  // "cancelled". A different non-success terminal conclusion sitting beside a completed success
-  // for the same check must still read incomplete (or failed, for a FAILED_CONCLUSIONS member)
-  // exactly as it did before #159 introduced the exemption. The single-run test.each at line 100
-  // never reaches the exemption branch, since it only triggers once a completed success exists for
-  // the same check, and none of those single-run cases have one.
+  // #168: only a cancelled result is excused by a later success. Any other result that is not a success
+  // still counts with a success after it.
   describe("a non-cancelled terminal conclusion alongside a completed success is not exempted (#168)", () => {
     test.each(["skipped", "neutral", "action_required", "stale"])(
       "conclusions [%s, success]: still incomplete, not exempted like cancelled",
@@ -339,30 +351,21 @@ describe("computeVerification()", () => {
       },
     );
 
-    // timed_out is a FAILED_CONCLUSIONS member (line 30), so beside a success it must still read
-    // failed, the same way [failure, success] does above, rather than being pulled toward the
-    // cancelled exemption's "passed" outcome.
     test("conclusions [timed_out, success]: still failed, not exempted like cancelled", () => {
       const result = verify(manyRuns(0, [{ conclusion: "timed_out" }, { conclusion: "success" }]));
       expect(result.state).toBe("failed");
     });
   });
 
-  // #168 (second comment): the exemption's own `run.status === "completed"` guard is unpinned.
-  // It gates the candidate run being considered for exemption, the one carrying conclusion
-  // "cancelled", not the success run beside it (the success run's completeness is already a
-  // separate condition inside anySucceeded above). Without the guard, a run reported with status
-  // "in_progress" and conclusion "cancelled" would still match `conclusion === "cancelled" &&
-  // anySucceeded` and get exempted, reading passed while that run has not actually completed.
-  // GitHub does not emit status "in_progress" with a non-null conclusion today, which is why this
-  // sits below the severity floor rather than at it, but the guard exists and nothing pins it.
+  // GitHub does not send a conclusion with a status that is not completed today. Were it to, the result
+  // would not be a finished cancel, so no later success may excuse it (#168).
   test("a run with status in_progress and conclusion cancelled beside a success: still incomplete, the exemption needs status completed", () => {
     const result = verify(manyRuns(0, [{ status: "in_progress", conclusion: "cancelled" }, { conclusion: "success" }]));
     expect(result.state).toBe("incomplete");
   });
 });
 
-describe("verificationOf() reads exactly the four fields from a PrSnapshot", () => {
+describe("verificationOf() reads its fields from a PrSnapshot", () => {
   // body, title and headSha are decoys for workflowText: none of the three contains a `run:` line,
   // so reading any of them instead changes which files count as uncovered. diff is a decoy for
   // workflowText too, for the same reason. isOpen is a decoy for changedFilesComplete (both
@@ -555,12 +558,7 @@ describe("computeVerification() under a repository's own policy (#318)", () => {
   });
 
   test("a missing policy is incomplete, never passed", () => {
-    const result = computeVerification({
-      checkRuns: green(),
-      changedFiles: ["src/a.ts"],
-      workflowText: WORKFLOW,
-      changedFilesComplete: true,
-    } as unknown as Parameters<typeof computeVerification>[0]);
+    const result = computeVerification(input({ policy: undefined as unknown as RepoPolicy }));
     expect(result.state).toBe("incomplete");
   });
 
@@ -583,7 +581,7 @@ describe("computeVerification() under a repository's own policy (#318)", () => {
     const missing = WORKFLOW.split("\r\n")
       .map((line) => (line.trim() === `name: ${REQUIRED_CHECKS[3]!.name}` ? "    runs-on: ubuntu-latest" : line))
       .join("\r\n");
-    const result = verify(green(), ["README.md"], missing);
+    const result = verify(green(), ["src/a.ts"], missing);
     expect(result.state).toBe("incomplete");
     expect(result.reasons.join("\n")).toContain(REQUIRED_CHECKS[3]!.name);
   });
@@ -630,10 +628,6 @@ describe("an edit under .github/actions/ is a CI-definition edit (#318)", () => 
     expect(result.state).toBe("incomplete");
     expect(result.reasons.join("\n")).toContain(path);
   });
-
-  test("a CODEOWNERS edit stays approvable", () => {
-    expect(verify(green(), [".github/CODEOWNERS"]).state).toBe("passed");
-  });
 });
 
 // #349: a check names its workflow job by the job's name: value, or by the job id when the job has
@@ -656,7 +650,7 @@ describe("job matching, per-check workflows, code-scanning checks and cannotVouc
     extraWorkflowTexts: Record<string, string | null> | undefined = undefined,
     checkRuns: CheckRun[] = greenFor(policy.requiredChecks),
     changedFiles: string[] = ["src/a.ts"],
-  ) => computeVerification({ checkRuns, changedFiles, workflowText, extraWorkflowTexts, changedFilesComplete: true, policy });
+  ) => computeVerification(input({ ci: ciWith(checkRuns, policy), changedFiles, workflowText, extraWorkflowTexts, policy }));
 
   const BUILD = policyWith([{ name: "build", appSlug: "github-actions" }]);
 
@@ -773,7 +767,7 @@ describe("job matching, per-check workflows, code-scanning checks and cannotVouc
       ];
       const result = run(WITH_CODEQL, CI_TEXT, undefined, runs);
       expect(result.state).toBe("incomplete");
-      expect(result.reasons.join("\n")).toContain('required check "CodeQL" has no run on the head commit');
+      expect(result.reasons.join("\n")).toContain('required check "CodeQL" has no result that counts on the head commit');
     });
 
     test("a code-scanning run never satisfies a github-actions check of the same name", () => {
@@ -807,7 +801,7 @@ describe("job matching, per-check workflows, code-scanning checks and cannotVouc
       (path) => {
         const result = run(ADDED, CI_TEXT, undefined, undefined, ["src/a.ts", path]);
         expect(result.state).toBe("incomplete");
-        expect(result.reasons.join("\n")).toContain(`this repository's policy lists as paths its own checks cannot vouch for: ${path}`);
+        expect(result.reasons.join("\n")).toContain(`edits paths its own checks cannot vouch for: ${path}`);
       },
     );
 
@@ -828,9 +822,12 @@ describe("job matching, per-check workflows, code-scanning checks and cannotVouc
       expect(run(policy, CI_TEXT, undefined, undefined, [path]).state).toBe("passed");
     });
 
-    test("a hand-built cannotVouchAdd that is not an array: incomplete", () => {
-      const policy = { ...ADDED, cannotVouchAdd: "scripts/" } as unknown as RepoPolicy;
-      expect(run(policy, CI_TEXT).state).toBe("incomplete");
+    test.each(["cannotVouchAdd", "livingDocs", "projectStandards"])("a hand-built %s that is not a list of paths: incomplete, naming the list", (field) => {
+      for (const value of ["scripts/", undefined, null, [""], [7]]) {
+        const result = run({ ...ADDED, [field]: value } as unknown as RepoPolicy, CI_TEXT);
+        expect(result.state).toBe("incomplete");
+        expect(result.reasons.join("\n")).toContain(`${field} list is malformed`);
+      }
     });
   });
 
@@ -870,5 +867,138 @@ describe("job matching, per-check workflows, code-scanning checks and cannotVouc
     };
     expect(verificationOf(snap, policy)).toEqual({ state: "passed", reasons: [] });
     expect(verificationOf({ ...snap, extraWorkflowTexts: {} }, policy).state).toBe("incomplete");
+  });
+});
+
+const withAdd = (cannotVouchAdd: string[]): RepoPolicy => ({ ...EXAMPLE_POLICY, cannotVouchAdd });
+
+// #146: the paths a pull request may not both change and be approved by its own CI.
+describe("cannotVouchPaths(), the floor no repository's policy can lower (#146)", () => {
+  test.each([".github/CODEOWNERS", ".claude/settings.json", ".claude/.harness-manifest.json", "CONTRIBUTING.md", "README.md", "deploy/compose.yaml", "sub/.gitattributes"])(
+    "a change to %s cannot be vouched for",
+    (path) => {
+      const result = computeVerification(input({ changedFiles: ["src/a.ts", path], policy: withAdd(["deploy/"]) }));
+      expect(result).toEqual({ state: "incomplete", reasons: [`the pull request edits paths its own checks cannot vouch for: ${path}`] });
+    },
+  );
+
+  test.each([".CLAUDE/settings.json", ".Claude/hooks/x.ts", ".GitHub/workflows/x.yml", ".GITATTRIBUTES", "sub/.GitAttributes", ".Gitleaks.toml", ".GitleaksIgnore", "readme.md", "Deploy/compose.yaml"])(
+    "the case variant %s is on the floor, in the spelling it was given",
+    (path) => expect(cannotVouchPaths([path], withAdd(["deploy/"]))).toEqual([path]),
+  );
+
+  // Git lists a link or a submodule in a directory's place as one path with no slash.
+  test.each([".claude", ".github", ".Claude"])("%s itself is on the floor", (path) => expect(cannotVouchPaths([path], EXAMPLE_POLICY)).toEqual([path]));
+
+  test.each(["docs/.github/x.yml", "sub/.claude/x.md", ".github-old/x.yml", ".claude.json", "docs/.gitleaks.toml", "docs/README.md", "README.md.bak", "src/a.ts"])("%s is not", (path) =>
+    expect(cannotVouchPaths([path], EXAMPLE_POLICY)).toEqual([]),
+  );
+
+  test("a rename out of .github/ counts through its previous path", () => {
+    expect(cannotVouchPaths(["x.yml", ".github/workflows/x.yml"], EXAMPLE_POLICY)).toEqual([".github/workflows/x.yml"]);
+    expect(computeVerification(input({ changedFiles: ["x.yml", ".github/workflows/x.yml"] })).state).toBe("incomplete");
+  });
+
+  test("a policy whose lists cannot be read still leaves the fixed paths on the floor", () => {
+    const broken = { ...EXAMPLE_POLICY, livingDocs: null, projectStandards: "x", cannotVouchAdd: undefined } as unknown as RepoPolicy;
+    expect(cannotVouchPaths([".claude/x", ".gitleaks.toml", "src/a.ts"], broken)).toEqual([".claude/x", ".gitleaks.toml"]);
+  });
+});
+
+describe("what else withholds approval (#146)", () => {
+  const reasonsOf = (overrides: Partial<VerificationInput>, state: Verification["state"]) => {
+    const result = computeVerification(input(overrides));
+    expect(result.state).toBe(state);
+    expect(result.reasons).toHaveLength(1);
+    return result.reasons[0]!;
+  };
+
+  test("the input every case here changes passes", () => expect(computeVerification(input())).toEqual({ state: "passed", reasons: [] }));
+
+  test("CI pin problems fail verification, each as its own reason", () => {
+    expect(reasonsOf({ ciPinProblems: ["head: x"] }, "failed")).toContain("head: x");
+    expect(computeVerification(input({ ciPinProblems: ["base: x", "head: y"] })).reasons).toHaveLength(2);
+    expect(computeEvent({ reviewerOk: true, severities: [], verification: computeVerification(input({ ciPinProblems: ["head: x"] })) }).event).toBe("REQUEST_CHANGES");
+  });
+
+  test("a missing living doc withholds APPROVE", () => expect(reasonsOf({ missingLivingDocs: ["README.md"] }, "incomplete")).toContain("README.md"));
+  test("an uncovered diff path withholds APPROVE", () => expect(reasonsOf({ uncoveredDiffPaths: ["a.ts"] }, "incomplete")).toContain("a.ts"));
+
+  // bun does not type-check, so a source that leaves one out would otherwise read as "none".
+  test.each(["ciPinProblems", "missingLivingDocs", "uncoveredDiffPaths"])("a %s that is not a list withholds, and never reads as empty", (field) => {
+    for (const value of [undefined, null, "", {}, 0]) {
+      const result = computeVerification(input({ [field]: value }));
+      expect(result.state).toBe("incomplete");
+      expect(result.reasons).toHaveLength(1);
+    }
+  });
+
+  test("powershellSuiteCoverage false skips the Pester rule, true applies it", () => {
+    const changedFiles = ["scripts/tool.ps1"];
+    expect(computeVerification(input({ changedFiles, policy: { ...EXAMPLE_POLICY, powershellSuiteCoverage: false } })).state).toBe("passed");
+    expect(reasonsOf({ changedFiles, policy: { ...EXAMPLE_POLICY, powershellSuiteCoverage: true } }, "incomplete")).toContain("scripts/tool.ps1");
+  });
+});
+
+// #146: a required check counts only through this pull request's own CI run, all the way from a snapshot
+// to the event.
+describe("a snapshot whose required check has no result that counts never approves (#146)", () => {
+  const snapshotWith = (ci: PrSnapshot["ci"], overrides: Partial<PrSnapshot> = {}): PrSnapshot => ({
+    repo: CI_POLICY.repo,
+    number: ci.prNumber,
+    title: "",
+    body: "",
+    baseSha: "a".repeat(40),
+    headSha: ci.headSha,
+    isOpen: true,
+    diff: "diff --git a/src/a.ts b/src/a.ts\n",
+    changedFiles: ["src/a.ts"],
+    changedFilesComplete: true,
+    commitMessages: [],
+    headFiles: [],
+    omittedFiles: [],
+    linkedIssues: [],
+    harnessStandards: [],
+    projectStandards: [],
+    livingDocs: [],
+    missingLivingDocs: [],
+    uncoveredDiffPaths: [],
+    ciPinProblems: [],
+    repoId: ci.repoId,
+    isPublic: false,
+    headRef: ci.headRef,
+    defaultBranch: ci.defaultBranch,
+    workflowText: "jobs:\n  build:\n    runs-on: x\n",
+    ci,
+    ...overrides,
+  });
+  const verdictOf = (snapshot: PrSnapshot) => {
+    const verification = verificationOf(snapshot, CI_POLICY);
+    return [verification.state, computeEvent({ reviewerOk: true, severities: [], verification }).event];
+  };
+
+  test("the pull request's own green run approves", () => expect(verdictOf(snapshotWith(evidence()))).toEqual(["passed", "APPROVE"]));
+
+  test.each(ONLY_SUCCESS_CASES)("not when the only success is %s", (_name, ci) => expect(verdictOf(snapshotWith(ci))).toEqual(["incomplete", "COMMENT"]));
+
+  test("not when attempt 1 passed and attempt 2 of the same run was cancelled", () => {
+    const ci = evidence({
+      runs: [workflowRun({ runAttempt: 2 })],
+      jobs: [job(), job({ id: 202, checkRunId: 302, runAttempt: 2, conclusion: "cancelled" })],
+      checkRuns: [checkRun(), checkRun({ id: 302, conclusion: "cancelled" })],
+    });
+    expect(verdictOf(snapshotWith(ci))).toEqual(["incomplete", "COMMENT"]);
+  });
+
+  test("not while a re-run of the run that passed is still queued", () => {
+    expect(verdictOf(snapshotWith(evidence({ runs: [workflowRun({ runAttempt: 2, status: "queued" })] })))).toEqual(["incomplete", "COMMENT"]);
+  });
+
+  test.each([
+    ["ciPinProblems", ["head: x"], ["failed", "REQUEST_CHANGES"]],
+    ["missingLivingDocs", ["README.md"], ["incomplete", "COMMENT"]],
+    ["uncoveredDiffPaths", ["src/a.ts"], ["incomplete", "COMMENT"]],
+  ])("the snapshot's %s reaches the event", (field, value, expected) => {
+    expect(verdictOf(snapshotWith(evidence(), { [field]: value }))).toEqual(expected);
   });
 });

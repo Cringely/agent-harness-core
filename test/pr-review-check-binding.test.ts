@@ -390,6 +390,32 @@ describe("bindRequiredChecks()", () => {
     });
   });
 
+  // A re-run keeps its run's id and goes back to an unfinished status, while the pass of the attempt
+  // before it is still listed.
+  describe("a bound run that has not completed", () => {
+    test.each(["queued", "in_progress", "waiting", "pending", "requested", ""])("with status %p withholds an older pass", (status) => {
+      expect(bind(history([{ run: { ...early, status, runAttempt: 2 }, results: [green] }]))).toEqual(WITHHELD);
+      expect(bind(history([{ run: early, results: [green] }, { run: { ...late, status }, results: [green] }]))).toEqual(WITHHELD);
+    });
+
+    test("is not excused by a later green run", () => {
+      expect(bind(history([{ run: { ...early, status: "queued" }, results: [cancel] }, { run: late, results: [green] }]))).toEqual(WITHHELD);
+    });
+
+    test("does not hide a failure", () => {
+      expect(bind(history([{ run: { ...early, status: "in_progress" }, results: [{ conclusion: "failure" }] }]))).toEqual(FAILED);
+    });
+
+    test("does nothing when the run does not bind", () => {
+      expect(bind(history([{ run: early, results: [green] }, { run: { ...late, status: "queued", event: "push" }, results: [] }]))).toEqual(PASSED);
+    });
+
+    // Accepted: nothing recorded shows how GitHub lists an attempt canceled before its jobs existed.
+    test("a completed later attempt with no result leaves the earlier attempt's pass standing", () => {
+      expect(bind(history([{ run: { ...early, runAttempt: 2 }, results: [green] }]))).toEqual(PASSED);
+    });
+  });
+
   describe("with several required checks", () => {
     const scan = checkRun({ id: 390, name: "CodeQL", appSlug: CODE_SCANNING_APP_SLUG });
     const docsRun = run({ id: 3, path: DOCS_PATH, createdAt: T3 });
@@ -415,6 +441,12 @@ describe("bindRequiredChecks()", () => {
       });
     });
 
+    test("an unfinished run withholds the checks of its own workflow alone", () => {
+      const ci = all([green]);
+      const runs = ci.runs.map((r) => (r.path === DOCS_PATH ? { ...r, status: "queued" } : r));
+      expect(bindAll({ ...ci, runs })).toEqual({ failed: [], incomplete: [expect.stringContaining('"docs"')] });
+    });
+
     test("with no evidence every check is incomplete", () => {
       expect(bindAll(evidence({ runs: [], jobs: [], checkRuns: [] })).incomplete).toHaveLength(3);
     });
@@ -433,6 +465,7 @@ describe("bindRequiredChecks()", () => {
       history([{ run: at(987654, T1), results: [green] }, { run: at(987655, T2), results: [cancel] }]),
       history([{ run: at(987654, T1), results: [green] }, { run: at(987655, T2), results: [] }]),
       history([{ run: at(987654, T1), results: [{ conclusion: null }] }]),
+      history([{ run: { ...at(987654, T1), status: "queued" }, results: [green] }]),
     ];
     for (const { failed, incomplete } of cases.map(bind)) {
       expect([...failed, ...incomplete]).toHaveLength(1);
@@ -518,6 +551,24 @@ describe("fetchCiEvidence(): which listings it reads", () => {
     const { fake, evidence: ci } = fetchWith({ pulls: [pull(1), pull(2)] }, { headRef: ref });
     expect((await ci).otherPullsOnHeadRef).toBe(1);
     expect(fake.requests.some((path) => path.includes(`state=all&head=owner:${encodeURIComponent(ref)}&`))).toBe(true);
+  });
+
+  // GitHub's filter already does this, so only an answer it did not filter shows the check in code.
+  test("a listed pull request with another head branch is not counted", async () => {
+    const own = FORGED.pulls[0];
+    const other = { ...own, id: 2, number: 2, head: { ...own.head, ref: "feat/other" } };
+    const unfiltered = (listed: unknown[]) => (listing: keyof Listings, page: number) => (listing === "pulls" ? (page === 1 ? listed : []) : undefined);
+    expect((await fetchWith({}, {}, unfiltered([own, other])).evidence).otherPullsOnHeadRef).toBe(0);
+    await expect(fetchWith({}, {}, unfiltered([{ ...other, number: FORGED_ARGS.pr }])).evidence).rejects.toThrow("pull request");
+  });
+
+  // Read last, a run could be listed that a second pull request started after the pulls listing said
+  // there was none. Read first, that run is not in the listing.
+  test("the runs are read before the pull requests and the events", async () => {
+    const { fake, evidence: ci } = fetchWith({});
+    await ci;
+    const at = (part: string) => fake.requests.flatMap((path, i) => (path.includes(part) ? [i] : []));
+    for (const later of ["/pulls?", "/events?"]) expect(Math.max(...at("/actions/runs?"))).toBeLessThan(Math.min(...at(later)));
   });
 
   test("a pull request from a fork's branch of the same name, or a deleted repository's, is not counted", async () => {
@@ -621,8 +672,9 @@ describe("fetchCiEvidence(): a record GitHub did not fill in", () => {
   const JOB_FIELDS = ["id", "run_id", "run_attempt", "check_run_url", "runner_id", "steps"];
   const CHECK_FIELDS = ["id", "name", "app", "app.slug", "head_sha"];
   // The type of these is checked, but empty text is a value GitHub could in principle send, and null is
-  // what it sends for the conclusion of an unfinished job.
-  const TEXT_FIELDS = [["jobs", "name"], ["jobs", "status"], ["checkRuns", "status"], ["jobs", "conclusion"], ["checkRuns", "conclusion"]] as const;
+  // what it sends for the conclusion of an unfinished job. A run's status may be null too, and reads as
+  // not completed.
+  const TEXT_FIELDS = [["runs", "status"], ["jobs", "name"], ["jobs", "status"], ["checkRuns", "status"], ["jobs", "conclusion"], ["checkRuns", "conclusion"]] as const;
 
   const withField = (record: any, path: string, value: unknown) => {
     const copy = structuredClone(record);
@@ -659,6 +711,12 @@ describe("fetchCiEvidence(): a record GitHub did not fill in", () => {
 
   test.each(TEXT_FIELDS)("%s: %s is an error when it is missing or not text", async (listing, field) => {
     for (const value of [undefined, {}, 1]) expect(await outcome(listing, field, value)).toBe("error");
+  });
+
+  test("a run with no status binds and withholds", async () => {
+    const ci = await fetchWith({ runs: [{ ...realRun, status: null }] }).evidence;
+    expect(boundRunIds(ci, policy.ciWorkflowPath).ids.size).toBe(1);
+    expect(bindRequiredChecks(ci, policy).incomplete).toHaveLength(1);
   });
 
   test.each([

@@ -140,6 +140,7 @@ function runOf(value: unknown): WorkflowRunRecord {
     headRepositoryId: headRepository === null ? null : positiveOf(headRepository.id, "a workflow run's head_repository"),
     createdAt,
     runAttempt: positiveOf(run.run_attempt, "a workflow run's run_attempt"),
+    status: nullOr(run.status, "a workflow run's status", textOf) ?? "",
     pullRequests: (nullOr(run.pull_requests, "a workflow run's pull_requests", listOf) ?? []).map((item) => {
       const pull = objectOf(item, "a workflow run's pull request");
       const base = objectOf(pull.base, "a workflow run's pull request");
@@ -224,7 +225,8 @@ async function plainListing<T extends { id: number }>(get: GetJson, path: string
 // What GitHub reports about CI on one pull request's head commit, for check-binding.ts. Any listing that
 // errors, or that cannot be read whole, throws, so nothing binds on half an answer. Jobs are read only
 // for the runs that bind. Jobs and check runs are read with filter=all, because the default drops the
-// earlier attempts of a re-run job.
+// earlier attempts of a re-run job. The runs are read first. Read after the pull requests, they could hold
+// one that a second pull request started in between.
 export async function fetchCiEvidence(
   get: GetJson,
   args: { repo: string; pr: number; headSha: string; headRef: string; repoId: number; defaultBranch: string; policy: RepoPolicy },
