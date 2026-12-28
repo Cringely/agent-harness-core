@@ -65,7 +65,7 @@ The working directory matters, and it is why each command names its script by it
 
 Reviews come from a clean checkout at the commit `harness.pin` names. The hub and both phases refuse when it has any uncommitted change, untracked files included, and they see through `assume-unchanged` and `skip-worktree` index bits that would hide an edit from `git status`. An untracked file passes only when the root `.gitignore` covers it. One that `.git/info/exclude`, your own `core.excludesFile` or another `.gitignore` hides still refuses, although `git status` calls the checkout clean, because Bun could load it in place of a reviewer file. `git ls-files --others --exclude-from=.gitignore` lists such files. Every review body's last line records the commit the reviewer ran from, so a posted review traces to committed code.
 
-Exit codes stand with each command below. Exit code 1 from `phase-b`, from `pass` and from `pr` may have posted a review.
+Exit codes stand with each command below. Exit code 1 from `phase-b` may have posted a review. The exit code of `pass` or `pr` alone never shows whether one was posted, so read the lines they print (see "What it prints" under "The hub").
 
 ## Premerge hygiene check
 
