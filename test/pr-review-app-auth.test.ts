@@ -120,9 +120,9 @@ describe("checkPermissions()", () => {
     expect(checkPermissions({ ...APP_PERMISSION_ALLOWLIST })).toBeNull();
   });
 
-  test("the allowlist is exactly #120's three permissions, #314's checks: read, and #146's issues: read", () => {
+  test("the allowlist is exactly #120's three permissions, #314's checks: read, and #146's issues and actions read", () => {
     // 2026-09-14: contents is write on the App (approval counting needs installation push access)
-    // and stays read on every token. #314 and #146: checks and issues are read, because a
+    // and stays read on every token. #314 and #146: checks, issues and actions are read, because a
     // private repository refuses those reads without them.
     expect(APP_PERMISSION_ALLOWLIST).toEqual({
       pull_requests: "write",
@@ -130,6 +130,7 @@ describe("checkPermissions()", () => {
       metadata: "read",
       checks: "read",
       issues: "read",
+      actions: "read",
     });
   });
 
@@ -141,10 +142,8 @@ describe("checkPermissions()", () => {
     expect(checkPermissions({ pull_requests: "write", contents: "write", metadata: "read", checks: "read" })).toBeNull();
   });
 
-  test("an App holding issues: read passes the App allowlist, one that also holds actions: read does not", () => {
-    expect(checkPermissions({ pull_requests: "write", contents: "write", metadata: "read", checks: "read", issues: "read" })).toBeNull();
-    // Nothing reads Actions data yet, so the App must not hold it.
-    expect(checkPermissions({ ...APP_PERMISSION_ALLOWLIST, actions: "read" })).toContain("actions");
+  test("an App holding issues: read and actions: read passes the App allowlist", () => {
+    expect(checkPermissions({ pull_requests: "write", contents: "write", metadata: "read", checks: "read", issues: "read", actions: "read" })).toBeNull();
   });
 
   test.each([
@@ -154,8 +153,9 @@ describe("checkPermissions()", () => {
     ["workflows", { ...APP_PERMISSION_ALLOWLIST, workflows: "write" }],
     // The App-side write outside the allowlist that is not an unlisted name: metadata stays read.
     ["metadata write", { ...APP_PERMISSION_ALLOWLIST, metadata: "write" }],
-    // #146: issues is allowed at read only, so write still refuses.
+    // #146: issues and actions are allowed at read only, so write still refuses.
     ["issues write", { ...APP_PERMISSION_ALLOWLIST, issues: "write" }],
+    ["actions write", { ...APP_PERMISSION_ALLOWLIST, actions: "write" }],
     ["no pull_requests write", { contents: "read", metadata: "read" }],
     ["an unknown level", { ...APP_PERMISSION_ALLOWLIST, contents: "admin" }],
     ["no permission set", null],
@@ -182,8 +182,8 @@ describe("checkPermissions()", () => {
 describe("checkTokenPermissions()", () => {
   test("the profiles are exactly these, and differ only in pull_requests", () => {
     expect(TOKEN_PROFILES).toEqual({
-      read: { contents: "read", pull_requests: "read", checks: "read", issues: "read" },
-      post: { contents: "read", pull_requests: "write", checks: "read", issues: "read" },
+      read: { contents: "read", pull_requests: "read", checks: "read", issues: "read", actions: "read" },
+      post: { contents: "read", pull_requests: "write", checks: "read", issues: "read", actions: "read" },
     });
   });
 
@@ -195,7 +195,7 @@ describe("checkTokenPermissions()", () => {
   });
 
   // One row per permission, so no single name can lose its check.
-  const NAMES = ["contents", "pull_requests", "checks", "issues"];
+  const NAMES = ["contents", "pull_requests", "checks", "issues", "actions"];
   const EACH = BOTH.flatMap(([profile]) => NAMES.map((name) => [profile, name] as [TokenProfile, string]));
 
   test.each(EACH)("the %s profile refuses a granted set missing %s", (profile, name) => {
@@ -242,7 +242,7 @@ describe("checkTokenPermissions()", () => {
 
 describe("AppTokenMinter", () => {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-  const GRANTED = { pull_requests: "write", contents: "read", metadata: "read", checks: "read", issues: "read" };
+  const GRANTED = { pull_requests: "write", contents: "read", metadata: "read", checks: "read", issues: "read", actions: "read" };
 
   function fakeFetch(routes: Record<string, (init: RequestInit) => Response>) {
     const calls: Array<{ key: string; init: RequestInit }> = [];
@@ -293,7 +293,7 @@ describe("AppTokenMinter", () => {
   test("a read-profile mint requests only read permissions", async () => {
     const { minter, requests } = fakeMint({ profile: "read", granted: TOKEN_PROFILES.read });
     await minter.mint();
-    expect(requests.accessTokens[0]!.permissions).toEqual({ contents: "read", pull_requests: "read", checks: "read", issues: "read" });
+    expect(requests.accessTokens[0]!.permissions).toEqual({ contents: "read", pull_requests: "read", checks: "read", issues: "read", actions: "read" });
   });
 
   test("the phase A token carries no write permission: a granted write on a read mint refuses", async () => {
@@ -334,7 +334,7 @@ describe("AppTokenMinter", () => {
     expect(auth.slice("Bearer ".length).split(".").length).toBe(3);
     expect(JSON.parse(String(calls[2]!.init.body))).toEqual({
       repositories: ["name"],
-      permissions: { pull_requests: "write", contents: "read", checks: "read", issues: "read" },
+      permissions: { pull_requests: "write", contents: "read", checks: "read", issues: "read", actions: "read" },
     });
   });
 

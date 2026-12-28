@@ -41,13 +41,14 @@ export const APP_PERMISSION_ALLOWLIST: Readonly<Record<string, "read" | "write">
   metadata: "read",
   checks: "read",
   issues: "read",
+  actions: "read",
 };
 
 // What each token asks for (#146). "read" can change nothing and is for a process that reads pull
 // request text. "post" is for the process that posts the review.
 export const TOKEN_PROFILES = {
-  read: { contents: "read", pull_requests: "read", checks: "read", issues: "read" },
-  post: { contents: "read", pull_requests: "write", checks: "read", issues: "read" },
+  read: { contents: "read", pull_requests: "read", checks: "read", issues: "read", actions: "read" },
+  post: { contents: "read", pull_requests: "write", checks: "read", issues: "read", actions: "read" },
 } as const;
 
 export type TokenProfile = keyof typeof TOKEN_PROFILES;
