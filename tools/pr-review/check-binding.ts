@@ -1,6 +1,7 @@
 // Which check runs count for a required check (#146). Any workflow in a repository can report a check
 // under any name as the same app, so a name and an app prove nothing. A check run counts only when it
 // is a job of a workflow run that is this pull request's own CI, and a success only when that job ran.
+// Every result that counts has to be a success, and only a later success excuses a cancelled one.
 // The full rule and the reasons for it are in the design (docs/superpowers/specs/
 // 2026-11-11-portable-pr-review-design.md, `requiredChecks`). The live captures it rests on are in
 // acceptance/live-captures.md, C1 to C4.
@@ -68,4 +69,76 @@ function jobRan(job: JobRecord): boolean {
 // which pull request produced it. hub-config.ts refuses a policy made only of such checks.
 function codeScanningChecks(named: readonly CheckRun[]): BoundCheck[] {
   return named.map((check) => ({ check, job: null, run: null }));
+}
+
+// A bound run of the check's workflow that holds no result for the check: cancelled before its jobs
+// existed, still queued, or holding only a success that did not count. It never got to test, so it is
+// combined as a cancelled result. Left out, it would let an older pass stand beside it.
+export type RunWithoutResult = { check: null; job: null; run: WorkflowRunRecord };
+
+const FAILED_CONCLUSIONS: ReadonlySet<string | null> = new Set(["failure", "timed_out"]);
+
+// The check run and its job are listed at different moments, so they can disagree. A failure on either
+// one is a failure. A success or a cancel has to be on both, and anything else is "other".
+function outcomeOf({ check, job }: BoundCheck | RunWithoutResult): "success" | "failed" | "cancelled" | "other" {
+  if (check === null) return "cancelled";
+  const conclusions = (job === null ? [check] : [check, job]).map((record) => (record.status === "completed" ? record.conclusion : null));
+  if (conclusions.some((conclusion) => FAILED_CONCLUSIONS.has(conclusion))) return "failed";
+  if (conclusions.every((conclusion) => conclusion === "success")) return "success";
+  return conclusions.every((conclusion) => conclusion === "cancelled") ? "cancelled" : "other";
+}
+
+// Attempts order results inside one run and creation times order runs, since a re-run keeps its run's
+// creation time (C4). A time that does not parse is NaN, which is later than nothing and earlier than
+// nothing. Two results in the same attempt have no order, so neither excuses the other.
+function isLater(success: BoundCheck, cancelled: BoundCheck | RunWithoutResult): boolean {
+  if (success.run === null || cancelled.run === null) return false;
+  if (success.run.id === cancelled.run.id) return cancelled.job !== null && success.job.runAttempt > cancelled.job.runAttempt;
+  return Date.parse(success.run.createdAt) > Date.parse(cancelled.run.createdAt);
+}
+
+// One required check's results, combined strictly: each stands on its own, so two successes in the same
+// attempt pass and a failure beside a success fails. The one exception is a cancelled result with a
+// later success, which is what concurrency cancel-in-progress and a re-run to green leave behind. The
+// caller passes the runs without a result too, as bindRequiredChecks does.
+export function combineRequiredCheck(
+  bound: ReadonlyArray<BoundCheck | RunWithoutResult>,
+  required: RequiredCheck,
+): { state: "passed"; reason: null } | { state: "failed" | "incomplete"; reason: string } {
+  const because = (rule: string) => `required check "${required.name}" ${rule}`;
+  if (bound.length === 0) return { state: "incomplete", reason: because("has no result that counts on the head commit") };
+  const successes = bound.filter((result): result is BoundCheck => outcomeOf(result) === "success");
+  const rest = bound.filter((result) => outcomeOf(result) !== "success");
+  if (rest.some((result) => outcomeOf(result) === "failed")) {
+    return { state: "failed", reason: because("concluded a failing result on at least one of its runs") };
+  }
+  if (rest.some((result) => outcomeOf(result) !== "cancelled")) {
+    return { state: "incomplete", reason: because("has a run that is not a completed success") };
+  }
+  if (rest.some((cancelled) => !successes.some((success) => isLater(success, cancelled)))) {
+    return { state: "incomplete", reason: because("has a run that was cancelled or holds no result that counts, with no later success") };
+  }
+  return { state: "passed", reason: null };
+}
+
+// Every required check's reasons. A policy with no required checks gives none, so the caller refuses
+// that policy itself.
+export function bindRequiredChecks(ci: CiEvidence, policy: RepoPolicy): { failed: string[]; incomplete: string[] } {
+  const reasons = { failed: [] as string[], incomplete: [] as string[] };
+  for (const required of policy.requiredChecks) {
+    const bound = boundCheckRuns(ci, policy, required);
+    let missing: RunWithoutResult[] = [];
+    if (required.appSlug !== CODE_SCANNING_APP_SLUG) {
+      const { ids, reason } = boundRunIds(ci, checkWorkflowPath(policy, required));
+      if (reason !== null) {
+        reasons.incomplete.push(`required check "${required.name}" has no result that counts: ${reason}`);
+        continue;
+      }
+      const answered = new Set(bound.map((result) => result.run?.id));
+      missing = ci.runs.filter((run) => ids.has(run.id) && !answered.has(run.id)).map((run) => ({ check: null, job: null, run }));
+    }
+    const { state, reason } = combineRequiredCheck([...bound, ...missing], required);
+    if (state !== "passed") reasons[state].push(reason);
+  }
+  return reasons;
 }

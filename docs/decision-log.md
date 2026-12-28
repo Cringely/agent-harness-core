@@ -225,3 +225,12 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Cost: a stacked pull request that GitHub moved to the default branch cannot get `APPROVE`. The writer opens a new one from a new branch.
 - Rejected: the first event alone.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-27: a CI run with no result for a required check counts as canceled (#146)
+
+- Choice: when a run of a required check's own workflow holds no counted result for that check, the reviewer treats it as a canceled result. Only a success in a run created later excuses it. Otherwise the check is incomplete.
+- Why: a newer run canceled before its jobs existed, or one still queued, never got to test. Without this rule an older pass on the same commit would still count.
+- Rejected: letting such a run add nothing, which is what the design said until now. Its text is corrected.
+- Cost: a pull request whose newest run was canceled that early cannot get `APPROVE` until a later run passes.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, `requiredChecks`.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
