@@ -4,23 +4,59 @@
 // pull request to read from GitHub.
 //
 // CI's result is not something a local repository knows, so the caller states it with `checks`,
-// and syntheticCheckRuns() turns that statement into check runs with the policy's required names.
+// and syntheticCiEvidence() turns that statement into CI evidence for the policy's required checks.
 // The policy (#318) also names the workflow and the documents read at the base commit.
 
 import { collectSidePinProblems } from "./ci-pins";
 import { uncoveredDiffPaths, type ListedFile } from "./diff-coverage";
-import { extraWorkflowPaths, policyPathsProblem } from "./repo-policy";
+import { checkWorkflowPath, extraWorkflowPaths, policyPathsProblem } from "./repo-policy";
 import { readPolicyDocs, selectHeadFiles } from "./snapshot";
-import type { CheckRun, FileText, IssueText, PrSnapshot, PrSource, RepoPolicy, RequiredCheck } from "./types";
+import { CODE_SCANNING_APP_SLUG, type CiEvidence, type FileText, type IssueText, type PrSnapshot, type PrSource, type RepoPolicy } from "./types";
 
 export type SyntheticChecks = "passed" | "failed" | "incomplete";
 
-export function syntheticCheckRuns(state: SyntheticChecks, checks: readonly RequiredCheck[]): CheckRun[] {
-  return checks.map((check, i) => {
-    if (i === 0 && state === "failed") return { name: check.name, appSlug: check.appSlug, status: "completed", conclusion: "failure" };
-    if (i === 0 && state === "incomplete") return { name: check.name, appSlug: check.appSlug, status: "in_progress", conclusion: null };
-    return { name: check.name, appSlug: check.appSlug, status: "completed", conclusion: "success" };
+// One run of each workflow the policy names, with one job per required check, in the shape
+// check-binding.ts binds. A code-scanning check gets a check run and no job, as on GitHub. The first
+// check carries the state and every other one passes.
+export function syntheticCiEvidence(
+  state: SyntheticChecks,
+  policy: RepoPolicy,
+  ids: Pick<CiEvidence, "repoId" | "prNumber" | "headSha" | "headRef" | "defaultBranch">,
+): CiEvidence {
+  const paths = [policy.ciWorkflowPath, ...extraWorkflowPaths(policy)];
+  const checks = policy.requiredChecks.map((required, i) => {
+    const conclusion = i > 0 || state === "passed" ? "success" : state === "failed" ? "failure" : null;
+    const result = { id: i + 1, name: required.name, status: conclusion === null ? "in_progress" : "completed", conclusion };
+    return { required, result };
   });
+  return {
+    ...ids,
+    runs: paths.map((path, i) => ({
+      id: i + 1,
+      event: "pull_request",
+      path,
+      headSha: ids.headSha,
+      headBranch: ids.headRef,
+      headRepositoryId: ids.repoId,
+      createdAt: "2026-01-01T00:00:00Z",
+      runAttempt: 1,
+      status: "completed",
+      pullRequests: [{ number: ids.prNumber, baseRef: ids.defaultBranch }],
+    })),
+    jobs: checks
+      .filter(({ required }) => required.appSlug !== CODE_SCANNING_APP_SLUG)
+      .map(({ required, result }) => ({
+        ...result,
+        runId: paths.indexOf(checkWorkflowPath(policy, required)) + 1,
+        runAttempt: 1,
+        checkRunId: result.id,
+        runnerId: 1,
+        stepCount: 1,
+      })),
+    checkRuns: checks.map(({ required, result }) => ({ ...result, appSlug: required.appSlug })),
+    otherPullsOnHeadRef: 0,
+    baseRefChanged: false,
+  };
 }
 
 export interface LocalSourceOptions {
@@ -130,6 +166,10 @@ export class LocalGitSource implements PrSource {
       head: async (path) => gitOrNull(repoDir, ["show", `${headSha}:${path}`]),
     });
 
+    // There is no GitHub repository behind this source, so the revisions the caller named stand in
+    // for the branches, and nothing here is public: a snapshot from this source is never posted.
+    const place = { repoId: 0, headRef: this.options.head, defaultBranch: this.options.base };
+
     return {
       repo: "local",
       number: null,
@@ -149,16 +189,12 @@ export class LocalGitSource implements PrSource {
       linkedIssues: this.options.issues ?? [],
       harnessStandards: [...this.options.harnessStandards],
       ...policyDocs,
-      // There is no GitHub repository behind this source, so the revisions the caller named stand in
-      // for the branches, and nothing here is public: a snapshot from this source is never posted.
-      repoId: 0,
+      ...place,
       isPublic: false,
-      headRef: this.options.head,
-      defaultBranch: this.options.base,
       workflowText: readAtBase(this.options.policy.ciWorkflowPath),
       extraWorkflowTexts,
       ciPinProblems,
-      checkRuns: syntheticCheckRuns(this.options.checks, this.options.policy.requiredChecks),
+      ci: syntheticCiEvidence(this.options.checks, this.options.policy, { ...place, prNumber: 0, headSha }),
     };
   }
 }

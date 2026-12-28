@@ -14,9 +14,9 @@
 // allowance ("can be used without authentication or the aforementioned permissions if only public
 // resources are requested"), but the tool also reviews private repositories, where that allowance
 // does not apply. The check-runs listing there returns 403 "Resource not accessible by integration"
-// without checks: read (#314). So the App holds checks and issues, and every token requests both, at
-// read only (#146). GitHub answers a request for a permission the installation has not been granted
-// with a 422, and the run stops there.
+// without checks: read (#314). The workflow runs and jobs behind a check need actions. So the App holds
+// checks, issues and actions, and every token requests all three, at read only (#146). GitHub answers a
+// request for a permission the installation has not been granted with a 422, and the run stops there.
 //
 // Every fetch in this file carries either the App JWT or the request that mints the installation
 // token, so every one of them passes `redirect: "error"`: whether Bun strips the Authorization
@@ -41,13 +41,14 @@ export const APP_PERMISSION_ALLOWLIST: Readonly<Record<string, "read" | "write">
   metadata: "read",
   checks: "read",
   issues: "read",
+  actions: "read",
 };
 
 // What each token asks for (#146). "read" can change nothing and is for a process that reads pull
 // request text. "post" is for the process that posts the review.
 export const TOKEN_PROFILES = {
-  read: { contents: "read", pull_requests: "read", checks: "read", issues: "read" },
-  post: { contents: "read", pull_requests: "write", checks: "read", issues: "read" },
+  read: { contents: "read", pull_requests: "read", checks: "read", issues: "read", actions: "read" },
+  post: { contents: "read", pull_requests: "write", checks: "read", issues: "read", actions: "read" },
 } as const;
 
 export type TokenProfile = keyof typeof TOKEN_PROFILES;

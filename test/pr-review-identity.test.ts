@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { accountStateDir, findIdentityHits, loadIdentity, type IdentityDecl } from "../tools/pr-review/identity";
+import { accountStateDir, findIdentityHits, hubIdentity, loadIdentity, parseIdentityJson, type IdentityDecl } from "../tools/pr-review/identity";
 // Global constraints allow a test to import a render.ts export; I2/I3's tests run hostile text
 // through the real fenced() so the fix is checked against the field shape the renderer actually
 // emits, not a hand-built approximation of it.
@@ -232,6 +232,60 @@ describe("loadIdentity()", () => {
     const result = load(home(JSON.stringify({ names: [" Fixture Person "] })));
     expect(result.ok && result.decl.names).toEqual(["Fixture Person"]);
     if (result.ok) expect(findIdentityHits("by Fixture Person.", result.decl)).toEqual(["declared name #1"]);
+  });
+});
+
+// #146: the same rules for a declaration that arrives as text rather than as a file.
+describe("parseIdentityJson()", () => {
+  test("an absent names key refuses (#91), an explicit empty names list with an email passes", () => {
+    expect(parseIdentityJson('{"emails":["fixture@example.test"]}').ok).toBe(false);
+    expect(parseIdentityJson('{"names":[],"emails":["fixture@example.test"]}').ok).toBe(true);
+  });
+
+  test("returns the trimmed lists", () => {
+    expect(parseIdentityJson('{"names":[" Fixture Person "]}')).toEqual({ ok: true, names: ["Fixture Person"], emails: [] });
+  });
+
+  test.each([
+    ["nothing declared", '{"names":[],"emails":[]}'],
+    ["a blank name", '{"names":[" "],"emails":["fixture@example.test"]}'],
+    ["another key", '{"names":["Fixture Person"],"email":["fixture@example.test"]}'],
+    ["a repeated key", '{"names":["Fixture Person"],"names":[],"emails":["fixture@example.test"]}'],
+    ["text that is not JSON", "Fixture Person"],
+  ])("refuses %s, with a reason that quotes nothing", (_label, raw) => {
+    const result = parseIdentityJson(raw);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason.toLowerCase()).not.toContain("fixture");
+  });
+});
+
+describe("hubIdentity()", () => {
+  const options = (dir: string) => ({ home: dir, username: "fixtureuser", host: "fixturehost", env: {} });
+
+  test("adds the CLI account email, username and hostname even when the frame declares none", () => {
+    const state = JSON.stringify({ oauthAccount: { emailAddress: "account@example.test" } });
+    const r = hubIdentity({ names: ["Fixture Person"], emails: [] }, options(home(undefined, state)));
+    expect(r).toEqual({
+      ok: true,
+      declared: true,
+      accountEmail: true,
+      decl: { names: ["Fixture Person"], emails: ["account@example.test"], username: "fixtureuser", hostname: "fixturehost" },
+    });
+  });
+
+  test("the account email joins the declared ones and replaces none", () => {
+    const r = hubIdentity({ names: [], emails: ["other@example.test"] }, options(home(undefined, ACCOUNT_STATE)));
+    expect(r.ok && r.decl.emails).toEqual(["other@example.test", "fixture@example.test"]);
+  });
+
+  test("a declared email never stands in for the account's, and the identity file is not read", () => {
+    const dir = home(JSON.stringify({ names: ["File Person"] }));
+    const r = hubIdentity({ names: [], emails: ["other@example.test"] }, options(dir));
+    expect(r.ok && [r.accountEmail, r.decl.names, r.decl.emails]).toEqual([false, [], ["other@example.test"]]);
+  });
+
+  test("account state that is not JSON refuses", () => {
+    expect(hubIdentity({ names: ["Fixture Person"], emails: [] }, options(home(undefined, "{oauthAccount:"))).ok).toBe(false);
   });
 });
 

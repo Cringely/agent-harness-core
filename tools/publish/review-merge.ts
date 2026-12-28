@@ -264,7 +264,7 @@ async function runReviewer(ctx: ReviewMergeContext, reviewer: ReviewerConfig, cl
   const run = await ctx.runner.runPiped(
     { argv: reviewer.keyCommand, cwd: ctx.workDir, env: childEnv(ctx.env, reviewer.keyCommandEnv) },
     {
-      argv: [ctx.bunPath, "--cwd", ctx.workDir, cli, "review", "--pr", String(pr), "--repo", repo, "--key-stdin", "--post", "--json", "--expect-head", head, ...policy],
+      argv: [ctx.bunPath, "--cwd", ctx.workDir, cli, "review", "--pr", String(pr), "--repo", repo, "--key-stdin", "--post", "--json", "--expect-head", head, ...policy, "--terms", reviewer.termsFile],
       cwd: ctx.workDir,
       env: childEnv(ctx.env, { PR_REVIEW_APP_ID: reviewer.appId }),
       timeoutMs: REVIEWER_TIMEOUT_MS,

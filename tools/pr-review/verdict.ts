@@ -12,13 +12,14 @@
 // #318: which checks are required, and which workflow is read at the base commit, come from the
 // reviewed repository's own RepoPolicy (hub-config.ts), never from this repository's. #349 lets a
 // check read its own workflow, exempts the code-scanning app's check from having one, and lets a
-// repository add cannot-vouch paths.
+// repository add cannot-vouch paths. #146: which check runs count is check-binding.ts's decision.
 
+import { bindRequiredChecks } from "./check-binding";
 import {
   CODE_SCANNING_APP_SLUG,
   LOAD_BEARING_SET,
   SEVERITY_SET,
-  type CheckRun,
+  type CiEvidence,
   type PrSnapshot,
   type RepoPolicy,
   type ReviewEvent,
@@ -26,7 +27,15 @@ import {
   type Verification,
 } from "./types";
 
-const FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(["failure", "timed_out"]);
+// The fixed floor (#146): what no pull request may both change and be approved on its own CI. No policy
+// can take anything off it. .github/ holds the CI definitions and CODEOWNERS, .claude/ the settings and
+// hooks that bind the agents working in the repository.
+export const FIXED_FLOOR_PREFIXES: readonly string[] = [".github/", ".claude/"];
+// The secret scan reads these from the base commit, but a change to either still alters what the next
+// scan allows.
+export const FIXED_FLOOR_FILES: readonly string[] = [".gitleaks.toml", ".gitleaksignore"];
+// A policy's own additions to the floor. The first two are what the reviewer holds every later change to.
+const POLICY_PATH_LISTS = ["projectStandards", "livingDocs", "cannotVouchAdd"] as const;
 
 // Suites on a `run:` line only (#90). Counting a suite named only in a comment would report
 // coverage that does not exist. Every suite in this workflow currently sits on a `run:` line, so
@@ -129,24 +138,62 @@ export function workflowJobMatch(workflowText: string, name: string): JobMatch {
   return count === 1 ? "declared" : "ambiguous";
 }
 
-// #349: a path in cannotVouchAdd ending in "/" is a directory prefix. Any other item matches that
-// exact path and everything under it, since the loader cannot tell a slash-less directory from a
-// file and reading it as a file would silently withhold nothing for the directory's contents.
-// Compared case-insensitively, which can only withhold more.
+// Lowercase and then uppercase, because lowercasing alone keeps a long s apart from an s, and a volume that
+// folds case fully, as macOS can, does not.
+function foldCase(text: string): string {
+  return text.toLowerCase().toUpperCase();
+}
+
+// #349: an entry ending in "/" is a directory prefix. Any other matches that exact path and everything
+// under it, since the loader cannot tell a slash-less directory from a file and reading it as a file
+// would silently withhold nothing for the directory's contents. Compared without case, which can only
+// withhold more: on a Windows or macOS clone .CLAUDE/settings.json lands in .claude/.
 function cannotVouchMatches(path: string, entry: string): boolean {
-  const folded = path.toLowerCase();
-  const rule = entry.toLowerCase();
+  const folded = foldCase(path);
+  const rule = foldCase(entry);
   if (rule.endsWith("/")) return folded.startsWith(rule);
   return folded === rule || folded.startsWith(`${rule}/`);
 }
 
+// One of the policy's path lists, or null when it is not a list of paths, as only a hand-built policy
+// can be.
+function policyPaths(policy: RepoPolicy, field: (typeof POLICY_PATH_LISTS)[number]): readonly string[] | null {
+  const paths: unknown = policy?.[field];
+  return Array.isArray(paths) && paths.every((path) => typeof path === "string" && path.length > 0) ? paths : null;
+}
+
+// A path segment shaped like a Windows 8.3 short name. Where a volume has short names on, CLAUDE~1/x lands
+// in .claude/, and git checks it out without complaint. Any such segment counts, not only ones that look
+// like a floor name: once four names share a beginning, Windows hashes the next, and .claude is CL59A6~1.
+const SHORT_NAME_SEGMENT = /^[^.]{1,6}~\d+(\.[^.]{1,3})?$/;
+
+// The changed files whose change the pull request's own checks cannot vouch for, each in its own spelling.
+// A .gitattributes counts at any depth: a "-diff" or "binary" marking makes every later secret scan
+// print "Binary files differ" and read nothing.
+export function cannotVouchPaths(changedFiles: readonly string[], policy: RepoPolicy): string[] {
+  const floor = [
+    // Without the slash, so a link or a submodule put in the directory's place counts as well.
+    ...FIXED_FLOOR_PREFIXES.map((prefix) => prefix.slice(0, -1)),
+    ...FIXED_FLOOR_FILES,
+    ...POLICY_PATH_LISTS.flatMap((field) => policyPaths(policy, field) ?? []),
+  ];
+  return changedFiles.filter((path) => {
+    const segments = path.split("/");
+    if (cannotVouchMatches(segments.at(-1)!, ".gitattributes") || segments.some((segment) => SHORT_NAME_SEGMENT.test(segment))) return true;
+    return floor.some((entry) => cannotVouchMatches(path, entry));
+  });
+}
+
 export function computeVerification(input: {
-  checkRuns: readonly CheckRun[];
+  ci: CiEvidence;
   changedFiles: readonly string[];
   workflowText: string | null;
   extraWorkflowTexts?: Readonly<Record<string, string | null>>;
   changedFilesComplete: boolean;
   policy: RepoPolicy;
+  missingLivingDocs: readonly string[];
+  uncoveredDiffPaths: readonly string[];
+  ciPinProblems: readonly string[];
 }): Verification {
   const failed: string[] = [];
   const incomplete: string[] = [];
@@ -181,9 +228,6 @@ export function computeVerification(input: {
   }
   const absentExtra = new Set<string>();
 
-  // Every run sharing a required check's name and app counts (I5), not just the first one the API
-  // happens to return: a re-run or a reopened PR can leave more than one run on the same head SHA,
-  // and picking one arbitrarily lets a failing run hide behind a passing one, or the reverse.
   for (const required of requiredChecks) {
     if (required.appSlug === CODE_SCANNING_APP_SLUG) {
       // No workflow to match: verified by name and app on the head commit alone. One that names a
@@ -218,37 +262,26 @@ export function computeVerification(input: {
         }
       }
     }
-    const runs = input.checkRuns.filter((r) => r.name === required.name && r.appSlug === required.appSlug);
-    if (runs.length === 0) {
-      incomplete.push(`required check "${required.name}" has no run on the head commit`);
-      continue;
-    }
-    // A completed "cancelled" run is GitHub's record of a duplicate superseded by the same
-    // workflow on the same commit (concurrency cancel-in-progress, #148); it carries no signal
-    // about the code. It stops counting against the check only once a completed success exists
-    // among this check's own runs (name+app already narrowed `runs` above). A head with only a
-    // cancelled run, and no success anywhere for that check, still reads incomplete exactly as
-    // before. No ordering or timestamp is needed: a real failure among the runs already forces
-    // the failed branch ahead of the incomplete branch below, so "a success exists" is enough.
-    const anySucceeded = runs.some((run) => run.status === "completed" && run.conclusion === "success");
-    let anyFailed = false;
-    let anyIncomplete = false;
-    for (const run of runs) {
-      if (run.status === "completed" && run.conclusion === "success") continue;
-      if (run.status === "completed" && run.conclusion !== null && FAILED_CONCLUSIONS.has(run.conclusion)) {
-        anyFailed = true;
-      } else if (run.status === "completed" && run.conclusion === "cancelled" && anySucceeded) {
-        continue;
-      } else {
-        anyIncomplete = true;
-      }
-    }
-    if (anyFailed) {
-      failed.push(`required check "${required.name}" concluded a failing result on at least one of its runs`);
-    } else if (anyIncomplete) {
-      incomplete.push(`required check "${required.name}" has a run that is not a completed success`);
-    }
   }
+
+  // A policy with no required checks, or no policy at all, was refused above, and has nothing to bind.
+  if (requiredChecks.length > 0) {
+    const checks = bindRequiredChecks(input.ci, input.policy);
+    failed.push(...checks.failed);
+    incomplete.push(...checks.incomplete);
+  }
+
+  // bun does not type-check, so a list a source left out is a reason of its own and never reads as empty.
+  const listOr = (value: unknown, missing: string): unknown[] => {
+    if (Array.isArray(value)) return value;
+    incomplete.push(missing);
+    return [];
+  };
+  const pinProblems = listOr(input.ciPinProblems, "whether the CI workflows pin what they call was not checked");
+  failed.push(...pinProblems.map((problem) => `the CI pin check found a problem at the ${problem}`));
+  const missingDocs = listOr(input.missingLivingDocs, "whether the living documents exist at the base commit was not checked");
+  if (missingDocs.length > 0) incomplete.push(`a living document is missing or empty at the base commit, so the change was not checked against it: ${missingDocs.join(", ")}`);
+  const uncoveredPaths = listOr(input.uncoveredDiffPaths, "whether the diff shows every changed file was not checked");
 
   // Strict on purpose (I4): a non-boolean here (undefined, a stray string) must read as incomplete
   // rather than being coerced by truthiness, the same way computeEvent's reviewerOk check is strict.
@@ -256,43 +289,21 @@ export function computeVerification(input: {
     incomplete.push("the changed-file listing is incomplete, so files this review never saw could decide it");
   }
 
-  // .github/actions/ too (#318): a local composite action is pulled from the pull request's own head
-  // by `uses: ./...`. Not all of .github/, so a CODEOWNERS edit stays approvable.
-  const workflowEdits = input.changedFiles.filter((path) => path.startsWith(".github/workflows/") || path.startsWith(".github/actions/"));
-  if (workflowEdits.length > 0) {
-    incomplete.push(`the pull request edits CI definitions, so its own checks cannot vouch for it: ${workflowEdits.join(", ")}`);
-  }
-
-  // The secret scan reads .gitleaks.toml and .gitleaksignore from the base commit, but a change to
-  // either still alters what the next scan allows. The scan cannot vouch for a pull request that
-  // rewrites its own rules. A .gitattributes at any depth counts too: a "-diff" or "binary" marking
-  // makes every later scan print "Binary files differ" and read nothing.
-  const scannerEdits = input.changedFiles.filter(
-    (path) => path === ".gitleaks.toml" || path === ".gitleaksignore" || path.split("/").pop() === ".gitattributes",
-  );
-  if (scannerEdits.length > 0) {
-    incomplete.push(`the pull request edits the secret scan configuration, so its own scan cannot vouch for it: ${scannerEdits.join(", ")}`);
-  }
-
-  // #349: the reviewed repository's own additions to the paths above. They can only add, and a value
-  // that is not a list (a hand-built policy) withholds rather than being skipped.
-  const added: unknown = input.policy?.cannotVouchAdd;
-  if (added !== undefined) {
-    if (!Array.isArray(added) || !added.every((entry) => typeof entry === "string" && entry.length > 0)) {
-      incomplete.push("the repository's cannotVouchAdd list is malformed, so no edit can be cleared against it");
-    } else {
-      const policyEdits = input.changedFiles.filter((path) => added.some((entry: string) => cannotVouchMatches(path, entry)));
-      if (policyEdits.length > 0) {
-        incomplete.push(`the pull request edits what this repository's policy lists as paths its own checks cannot vouch for: ${policyEdits.join(", ")}`);
-      }
-    }
+  // A list that is not one (a hand-built policy) withholds rather than being skipped.
+  for (const field of POLICY_PATH_LISTS) {
+    if (policyPaths(input.policy, field) === null) incomplete.push(`the repository's ${field} list is malformed, so no edit can be cleared against it`);
   }
 
   for (const path of absentExtra) incomplete.push(`${path} is absent at the base commit`);
+  if (input.workflowText === null) incomplete.push(`${input.policy?.ciWorkflowPath ?? "the CI workflow"} is absent at the base commit`);
 
-  if (input.workflowText === null) {
-    incomplete.push(`${input.policy?.ciWorkflowPath ?? "the CI workflow"} is absent at the base commit`);
-  } else if (input.policy?.powershellSuiteCoverage !== false) {
+  // The reasons below name files the pull request's author named. They go last, since render.ts cuts a
+  // long list of reasons short.
+  const unvouched = cannotVouchPaths(input.changedFiles, input.policy);
+  if (unvouched.length > 0) incomplete.push(`the pull request edits paths its own checks cannot vouch for: ${unvouched.join(", ")}`);
+  if (uncoveredPaths.length > 0) incomplete.push(`the reviewed diff does not show a change to: ${uncoveredPaths.join(", ")}`);
+
+  if (input.workflowText !== null && input.policy?.powershellSuiteCoverage !== false) {
     // Skipped only on a literal false: running this check is the branch that
     // withholds approval, so a missing or non-boolean value must keep it, the reverse of I4's
     // strict-true reads above. SHARED_MODULE_SUITES and the sibling .Tests.ps1 convention describe
@@ -306,17 +317,19 @@ export function computeVerification(input: {
   return { state: "passed", reasons: [] };
 }
 
-// Tasks 8 and 11 both build a PrSnapshot and need its verification; this is the one place that
-// draws the computeVerification fields out of it (four, and extraWorkflowTexts since #349), so the two call sites cannot drift the way
-// the plan's own duplicates (named in types.ts) already had not. The policy comes from the caller,
-// never from the snapshot, which a PrSource fills in.
+// The one place that draws computeVerification's input out of a PrSnapshot, so its callers (pipeline.ts
+// and cli.ts) cannot drift apart. The policy comes from the caller, never from the snapshot, which a
+// PrSource fills in.
 export function verificationOf(snapshot: PrSnapshot, policy: RepoPolicy): Verification {
   return computeVerification({
-    checkRuns: snapshot.checkRuns,
+    ci: snapshot.ci,
     changedFiles: snapshot.changedFiles,
+    changedFilesComplete: snapshot.changedFilesComplete,
     workflowText: snapshot.workflowText,
     extraWorkflowTexts: snapshot.extraWorkflowTexts,
-    changedFilesComplete: snapshot.changedFilesComplete,
+    missingLivingDocs: snapshot.missingLivingDocs,
+    uncoveredDiffPaths: snapshot.uncoveredDiffPaths,
+    ciPinProblems: snapshot.ciPinProblems,
     policy,
   });
 }

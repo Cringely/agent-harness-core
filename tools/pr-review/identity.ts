@@ -91,67 +91,82 @@ export function accountStateDir(
   return { ok: true, dir: trimmed };
 }
 
-export function loadIdentity(
-  options: {
-    home?: string;
-    username?: string;
-    host?: string;
-    env?: Record<string, string | undefined>;
-    fs?: Partial<IdentityFsOps>;
-  } = {},
-): IdentityLoad {
-  const fs: IdentityFsOps = { ...REAL_FS, ...options.fs };
-  const path = join(options.home ?? homedir(), ".claude-account-identity.json");
-  const username = options.username ?? userInfo().username;
-  const host = options.host ?? hostname();
-
-  const dir = accountStateDir(options.home, options.env ?? process.env);
-  if (!dir.ok) return dir;
-  const account = readAccountEmail(dir.dir, fs);
-  if (!account.ok) return account;
-  const accountEmail = account.email !== null;
-  const accountEmails = account.email === null ? [] : [account.email];
-
-  if (!identityFileExists(path, fs)) {
-    return { ok: true, declared: false, accountEmail, decl: { names: [], emails: accountEmails, username, hostname: host } };
-  }
-  let raw: string;
+// What a declaration must look like, whether it comes from the identity file or from the hub. A reason
+// reads after the caller's own noun ("the identity file is not a JSON object").
+export function parseIdentityJson(raw: string): { ok: true; names: string[]; emails: string[] } | { ok: false; reason: string } {
   let parsed: unknown;
   try {
-    raw = fs.readFileSync(path, "utf8");
     parsed = JSON.parse(raw);
   } catch {
-    return { ok: false, reason: "the identity file exists but could not be read as JSON" };
+    return { ok: false, reason: "could not be read as JSON" };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { ok: false, reason: "the identity file is not a JSON object" };
+    return { ok: false, reason: "is not a JSON object" };
   }
   const record = parsed as Record<string, unknown>;
   if (hasExtraKey(record)) {
-    return { ok: false, reason: "the identity file has a key other than names and emails" };
+    return { ok: false, reason: "has a key other than names and emails" };
   }
   if (hasDuplicateKey(raw)) {
-    return { ok: false, reason: "the identity file repeats the names or emails key" };
+    return { ok: false, reason: "repeats the names or emails key" };
   }
   // An absent names key refuses (issue #91, operator ruling 2026-11-11); an explicit empty list
   // is the deliberate opt-out and passes. stringList alone cannot tell them apart.
   if (!("names" in record)) {
-    return { ok: false, reason: "the identity file has no names key; write an explicit empty list to opt out" };
+    return { ok: false, reason: "has no names key; write an explicit empty list to opt out" };
   }
   const names = stringList(record.names);
   const emails = stringList(record.emails);
   if (names === null || emails === null) {
-    return { ok: false, reason: "the identity file's names and emails must be arrays of non-empty strings" };
+    return { ok: false, reason: "must hold names and emails as arrays of non-empty strings" };
   }
   if (names.length === 0 && emails.length === 0) {
-    return { ok: false, reason: "the identity file declares no names and no emails" };
+    return { ok: false, reason: "declares no names and no emails" };
   }
+  return { ok: true, names, emails };
+}
+
+export interface IdentityOptions {
+  home?: string;
+  username?: string;
+  host?: string;
+  env?: Record<string, string | undefined>;
+  fs?: Partial<IdentityFsOps>;
+}
+
+// #146: the declaration the hub hands over, plus what only this machine knows: the claude CLI's account
+// email, the username and the hostname. It reads no identity file, and nothing declared is ever dropped.
+export function hubIdentity(declared: { names: string[]; emails: string[] }, options: IdentityOptions = {}): IdentityLoad {
+  const username = options.username ?? userInfo().username;
+  const host = options.host ?? hostname();
+  const dir = accountStateDir(options.home, options.env ?? process.env);
+  if (!dir.ok) return dir;
+  const account = readAccountEmail(dir.dir, { ...REAL_FS, ...options.fs });
+  if (!account.ok) return account;
+  const accountEmails = account.email === null ? [] : [account.email];
   return {
     ok: true,
     declared: true,
-    accountEmail,
-    decl: { names, emails: [...emails, ...accountEmails], username, hostname: host },
+    accountEmail: account.email !== null,
+    decl: { names: declared.names, emails: [...declared.emails, ...accountEmails], username, hostname: host },
   };
+}
+
+export function loadIdentity(options: IdentityOptions = {}): IdentityLoad {
+  const fs: IdentityFsOps = { ...REAL_FS, ...options.fs };
+  const path = join(options.home ?? homedir(), ".claude-account-identity.json");
+  if (!identityFileExists(path, fs)) {
+    const machine = hubIdentity({ names: [], emails: [] }, options);
+    return machine.ok ? { ...machine, declared: false } : machine;
+  }
+  let raw: string;
+  try {
+    raw = fs.readFileSync(path, "utf8");
+  } catch {
+    return { ok: false, reason: "the identity file exists but could not be read" };
+  }
+  const file = parseIdentityJson(raw);
+  return file.ok ? hubIdentity(file, options) : { ok: false, reason: `the identity file ${file.reason}` };
 }
 
 // lstat classifies without following a symlink: ENOENT means truly absent. Any other error
@@ -199,7 +214,7 @@ function escapeRegExp(text: string): string {
 // term to whatever sits on the far side of the line break. Order matters: whitespace maps to a
 // space first, invisible marks strip second (a BOM is Cf rather than Zs, so it is removed rather
 // than turned into a space), then runs of the resulting spaces collapse to one.
-function canon(text: string): string {
+export function canon(text: string): string {
   return text
     .normalize("NFKC")
     .replace(/[\p{Zs}\t\n\v\f\r\u0085\u2028\u2029]+/gu, " ")

@@ -217,6 +217,25 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Rejected: keeping rebase behind an ancestor check, because nothing uses it.
 - Drafted by: coordinator. Decided by: operator for the check on every merge, coordinator for the bypass checks on `CLEAN` and for removing rebase.
 
+## 2026-12-27: GitHub's own change of a base branch counts as a retarget (#146)
+
+- Choice: no CI run binds when the pull request has a `base_ref_changed` event or an `automatic_base_change_succeeded` one.
+- Why: the 2026-11-13 entry says a pull request whose base was ever changed binds no run, and the spec names only the first event. When a base branch is merged and deleted, GitHub moves the pull requests based on it to the merged one's base and documents a separate event for that. A run made against the old base would otherwise bind.
+- Unproven: which event such a move records was read in GitHub's documentation, not captured.
+- Cost: a stacked pull request that GitHub moved to the default branch cannot get `APPROVE`. The writer opens a new one from a new branch.
+- Rejected: the first event alone.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-27: a CI run with no result for a required check counts as canceled (#146)
+
+- Choice: when a run of a required check's own workflow holds no counted result for that check, the reviewer treats it as a canceled result. Only a success in a run created later excuses it. Otherwise the check is incomplete.
+- Why: a newer run canceled before its jobs existed, or one still queued, never got to test. Without this rule an older pass on the same commit would still count.
+- Rejected: letting such a run add nothing, which is what the design said until now. Its text is corrected.
+- Cost: a pull request whose newest run was canceled that early cannot get `APPROVE` until a later run passes.
+- Later (2026-12-28): a later success no longer excuses a run that is still queued. See "a CI run that has not completed withholds approval" below.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, `requiredChecks`.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
 ## 2026-12-28: which files the reviewer sends as harness standards (#146)
 
 - Choice: the harness standards are the spec's list: the guardrails template, the core `fix-quality.md`, and the account `bounded-review.md` and `security.md`, read from the reviewer's own checkout.
@@ -225,11 +244,61 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Configuration schema.
 - Drafted by: coordinator. Decided by: coordinator, following the approved spec.
 
+## 2026-12-28: a CI run that has not completed withholds approval (#146)
+
+- Choice: a required check passes only when every CI run of its workflow that counts for the pull request has completed. The reviewer reads this from the run's status.
+- Why: a re-run keeps its run's id. Until the new attempt's jobs are listed, the only result there is the older attempt's pass, which would have counted.
+- Rejected: comparing attempt numbers. A re-run of only the failed jobs may leave a passed check with no result in the new attempt, and no capture shows how GitHub lists that, so the rule could withhold approval from a good re-run for good.
+- Accepted: when a new attempt is canceled before its jobs exist, the run is completed and the older attempt's pass still counts. That pass is a real one, for the same commit and the same workflow.
+- Cost: approval waits for the whole workflow run, including jobs that no required check names.
+- Flips if: a capture shows how GitHub lists a passed check after a re-run of only the failed jobs. The attempt number could then close the accepted case.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, `requiredChecks`.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: pull request text that looks like the provenance line is marked, not refused (#146)
+
+- Choice: when a file name or the Docs verdict line holds a line that could be read as the review's provenance line, the reviewer posts the review and puts `quoted: ` in front of that line. Text the model wrote in that form still refuses the review, as the spec says.
+- Why: the author of a pull request writes its description and file names. Refusing on them would let an author stop a review with nothing posted to show it.
+- Rejected: posting such text unchanged. The deployer's reader would then find a second line in that form and refuse a review that was honest.
+- Accepted: an author can still try to get the model to quote such a line, which refuses the review. Nothing is posted, so the pull request gets no approval.
+- Later (2026-12-28): a finding's path and the observed instructions are marked too, because the prompt asks the model to repeat the pull request's text there. The refusal is left for its summary and for a finding's title and detail. Decided by: coordinator, as a logged reversible default the operator may overturn.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Approval enforcement.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: where the review command gets its public-repository term list (#146)
+
+- Choice: `review` takes an optional `--terms`, the personal-term file `premerge` already reads, and `review-merge` passes the one its config names. A public repository with no list is refused before the model runs. No flag or environment variable turns the check off.
+- Why: the spec's `publicScanRef` is read by the hub, which is not built yet. Without a source today, the check would refuse every review of this repository, which is public.
+- Rejected: reading the git config `harness.personalTermsFile`, because the command runs outside every checkout and would find no value. Making `--terms` required, because a private repository is not checked against it.
+- Commit ids: the file must also carry `staleIds`, an empty list when there are none, which `review` checks and `premerge` ignores. Reading a missing key as an empty list was rejected, because a misspelled key would turn the check off with nothing said. An id is matched on its first 7 characters, so the plan's whole-entry match is not used: it misses the short form reviews usually write.
+- Cost: any other script that runs `review` on a public repository must add `--terms`, and the operator must add `staleIds` to the file before the next review that passes it.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Coordinator calls.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: a path shaped like a Windows short name withholds approval (#146)
+
+- Choice: a pull request that changes any path with a segment shaped like a Windows 8.3 short name, such as `CLAUDE~1`, cannot get `APPROVE`.
+- Why: on a volume with short names on, git can check `CLAUDE~1/x` out into `.claude/`, so the change reaches a protected directory under another name.
+- Rejected: matching only names that look like a protected path. Once four names share a beginning, Windows may use a hashed short name, which does not show the directory it stands for.
+- Cost: a file really named like that is merged by hand.
+- Flips if: such file names turn out to be common in an enrolled repository.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, the fixed floor.
+- Drafted by: coordinator, from a review finding. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
 ## 2026-12-28: a diff that ends in a pure rename, a mode change or an empty file reads as cut (#146)
 
-- Choice: when the last section of a diff is one of those three, its file is listed as uncovered. A later step of #146 withholds approval on that list.
+- Choice: when the last section of a diff is one of those three, its file is listed as uncovered, which withholds approval.
 - Why: GitHub does not say where it stops writing a large diff. A binary file's section cut short looks exactly like one of the three, so the reviewer could approve a change it was never shown.
 - Rejected: accepting those cuts and naming them in the code, because an approval on an unseen change is what the check is for.
+- Accepted: one cut still passes, the one just before the note that a file's last line has no newline. What is left looks like any diff that ends in a changed line, and every changed line is shown.
 - Cost: the operator merges such a pull request by hand, one that only moves files included. One of 1,054 past commits ends that way.
 - Flips if: hand merges for moved files become common, or GitHub documents where it cuts a diff.
 - Drafted by: coordinator, from a review finding. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: a local action folder with both action.yml and action.yaml fails the pin scan (#146)
+
+- Choice: the CI pin scan reports a local action folder that holds both files at one commit, and does not read the second one.
+- Why: GitHub reads `action.yaml` only when there is no `action.yml`. When one side of a pull request deletes the first and the other edits the second, the merge runs a file the scan never read.
+- Rejected: scanning both files. It costs the same one extra request for each folder and more code, and no folder needs both.
+- Cost: a repository whose CI calls such a folder at the base commit fails every review until the operator merges its removal by hand.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.

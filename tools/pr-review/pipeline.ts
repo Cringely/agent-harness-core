@@ -2,7 +2,9 @@
 //   posting preconditions (when posting: an account email to scan for, a clean reviewer checkout)
 //   -> snapshot -> verification (code) -> model run (tool-less) -> validation (code)
 //   -> event (code, from severities and verification only) -> optional lowering to COMMENT
+//   -> refusal when the model's own prose reads like the body's provenance line (render.ts)
 //   -> rendered body -> identity scan (rendered body and every untruncated model-written string)
+//   -> for a public repository, the public-repository scan of the same text (public-scan.ts)
 //   -> head re-check -> post pinned to the reviewed head.
 // Nothing here reads a model-written string except to hand it to the renderer, which fences it, to
 // scan it for identifying strings, and to return the validated findings in the outcome.
@@ -12,13 +14,15 @@ import { validateReviewerOutput } from "./findings";
 import { findIdentityHits, type IdentityDecl } from "./identity";
 import { LocalGitSource } from "./local-source";
 import { buildPrompt } from "./prompt";
-import { renderReviewBody } from "./render";
+import { findPublicScanHits, type PublicScan } from "./public-scan";
+import { hasProvenanceForm, renderReviewBody } from "./render";
 import {
   MAX_DIFF_BYTES,
   RefusalError,
   type Finding,
   type PostedReview,
   type PrSource,
+  type RefusalCode,
   type RepoPolicy,
   type ReviewEvent,
   type ReviewPoster,
@@ -42,6 +46,9 @@ export interface ReviewDeps {
   toolDirty: boolean;
   // #318: the reviewed repository's own required checks and workflow path (hub-config.ts).
   policy: RepoPolicy;
+  // #146: what a review of a public repository is scanned for before it is posted. Null when the
+  // caller was given none, and then a public repository is refused.
+  publicScan: PublicScan | null;
 }
 
 export interface ReviewOptions {
@@ -57,6 +64,8 @@ export interface ReviewOptions {
 export interface ReviewOutcome {
   status: "posted" | "dry-run" | "refused";
   refusal: string | null;
+  // Set exactly when status is "refused".
+  refusalCode: RefusalCode | null;
   event: ReviewEvent;
   computedEvent: ReviewEvent;
   basis: string;
@@ -122,12 +131,20 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
 
   const verification = verificationOf(snapshot, deps.policy);
 
+  // #146: only a literal false says private (the strict-boolean rule above).
+  const isPublic = snapshot.isPublic !== false;
+  const publicScan = deps.publicScan ?? null;
+  const scanMissing = isPublic && publicScan === null;
+
   let output: ReviewerOutput | null = null;
   let reviewerFailure: string | null = null;
   let reviewerDiagnostic: string | null = null;
   let model = "none";
   let tools: string[] = [];
-  if (snapshot.diff === null) {
+  if (scanMissing) {
+    // Refused below. The model does not run for a review that cannot be posted.
+    reviewerFailure = "the repository is public and no term list was given, so no model review ran";
+  } else if (snapshot.diff === null) {
     reviewerFailure = "the pull request diff was unavailable, so no model review ran";
   } else if (Buffer.byteLength(snapshot.diff, "utf8") > MAX_DIFF_BYTES) {
     reviewerFailure = "the diff exceeds the review size cap, so no model review ran";
@@ -160,40 +177,24 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   const event: ReviewEvent = options.commentOnly === false ? computed.event : "COMMENT";
   const eventNote = event !== computed.event ? "this run was limited to COMMENT reviews (--comment-only, or the repository's comment-only mode)" : null;
 
-  const body = renderReviewBody({
-    event,
-    computedEvent: computed.event,
-    basis: computed.basis,
-    eventNote,
-    output,
-    reviewerFailure,
-    verification,
-    headSha: snapshot.headSha,
-    reviewerModel: model,
-    reviewerTools: tools,
-    toolRevision: deps.toolRevision,
-    toolDirty: deps.toolDirty,
-    changedFiles: snapshot.changedFiles,
-    // #217: read straight from the snapshot's own body text, never from anything the model wrote.
-    docsVerdictLine: findDocsVerdictLine(snapshot.body),
-  });
-
   const observedInstructionCount = output?.observed_instructions.length ?? 0;
 
   const outcome = (
     status: ReviewOutcome["status"],
-    refusal: string | null,
+    refused: { code: RefusalCode; reason: string } | null,
     posted: PostedReview | null,
     outBody: string,
     outFindings: Finding[],
     outDiagnostic: string | null,
+    outVerification: Verification = verification,
   ): ReviewOutcome => ({
     status,
-    refusal,
+    refusal: refused?.reason ?? null,
+    refusalCode: refused?.code ?? null,
     event,
     computedEvent: computed.event,
     basis: computed.basis,
-    verification,
+    verification: outVerification,
     severities,
     findings: outFindings,
     observedInstructionCount,
@@ -204,6 +205,23 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     body: outBody,
     posted,
   });
+
+  // A8.6/F1/T8-1: nothing carried into a refused outcome survives, model-written or not, so a
+  // refused run stays reportable (--json, a results file, a status message) without
+  // republishing what it caught. reviewerDiagnostic is blanked on every such refusal, not
+  // only when it was itself the hit, for the same reason body and findings are: any of them
+  // could be the one that leaked. The verification reasons go too, because they quote file names the
+  // pull request's author chose. Only hit-class labels, severities, counts, event names and the
+  // verification state remain.
+  const refuseBlanked = (code: RefusalCode, reason: string): ReviewOutcome =>
+    outcome("refused", { code, reason }, null, "", findings.map((finding) => ({ ...finding, path: "", title: "", detail: "" })), null, {
+      state: verification.state,
+      reasons: [],
+    });
+
+  if (scanMissing) {
+    return refuseBlanked("public-scan-unavailable", "the repository is public and no term list was given to check the review against; nothing was posted");
+  }
 
   // A8.4/T8-1: render.ts truncates every field to MAX_FIELD_CHARS, keeps only the first
   // MAX_RENDERED_FINDINGS findings, and can omit whole optional sections once the body nears its
@@ -219,26 +237,55 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     for (const finding of output.findings) modelStrings.push(finding.path, finding.title, finding.detail);
     for (const instruction of output.observed_instructions) modelStrings.push(instruction.path, instruction.excerpt);
   }
+  // #146: a deployer reads which head and base were reviewed from the body's last line, so no prose the
+  // model wrote may read like that line. Checked on the whole strings, before they are cut and rendered. A
+  // finding's path and the observed instructions repeat the pull request's own text, so render.ts marks them.
+  const prose = output === null ? [] : [output.summary, ...output.findings.flatMap((finding) => [finding.title, finding.detail])];
+  if (prose.some(hasProvenanceForm)) {
+    return refuseBlanked("provenance-form", "text the reviewer wrote reads like the review's provenance line; nothing was posted");
+  }
+
+  const body = renderReviewBody({
+    event,
+    computedEvent: computed.event,
+    basis: computed.basis,
+    eventNote,
+    output,
+    reviewerFailure,
+    verification,
+    headSha: snapshot.headSha,
+    baseSha: snapshot.baseSha,
+    reviewerModel: model,
+    reviewerTools: tools,
+    toolRevision: deps.toolRevision,
+    toolDirty: deps.toolDirty,
+    changedFiles: snapshot.changedFiles,
+    // #217: read straight from the snapshot's own body text, never from anything the model wrote.
+    docsVerdictLine: findDocsVerdictLine(snapshot.body),
+    docsVerdictEnabled: deps.policy.docsVerdictLine,
+  });
+
   if (reviewerDiagnostic !== null) modelStrings.push(reviewerDiagnostic);
   const hits = [...new Set([...findIdentityHits(body, deps.identity), ...modelStrings.flatMap((text) => findIdentityHits(text, deps.identity))])];
   if (hits.length > 0) {
-    // A8.6/F1/T8-1: nothing carried into a refused outcome survives, model-written or not, so a
-    // refused run stays reportable (--json, a results file, a status message) without
-    // republishing what it caught. reviewerDiagnostic is blanked on every identity refusal, not
-    // only when it was itself the hit, for the same reason body and findings are: any of them
-    // could be the one that leaked. Only hit-class labels, severities, counts and event names
-    // remain.
-    const blanked = findings.map((finding) => ({ ...finding, path: "", title: "", detail: "" }));
-    return outcome("refused", `the review body carries identifying strings (${hits.join(", ")}); nothing was posted`, null, "", blanked, null);
+    return refuseBlanked("identity-hit", `the review body carries identifying strings (${hits.join(", ")}); nothing was posted`);
+  }
+  if (isPublic && publicScan !== null) {
+    const publicHits = [...new Set([body, ...modelStrings].flatMap((text) => findPublicScanHits(text, publicScan)))];
+    if (publicHits.length > 0) {
+      return refuseBlanked("public-scan-hit", `the review carries text the public-repository scan refuses (${publicHits.join(", ")}); nothing was posted`);
+    }
   }
   if (deps.poster === null) return outcome("dry-run", null, null, body, findings, reviewerDiagnostic);
   if (snapshot.isOpen !== true && options.commentOnly !== true) {
-    return outcome("refused", "the pull request is not open; only a run limited to COMMENT reviews may post to it", null, body, findings, reviewerDiagnostic);
+    const reason = "the pull request is not open; only a run limited to COMMENT reviews may post to it";
+    return outcome("refused", { code: "not-open", reason }, null, body, findings, reviewerDiagnostic);
   }
   // With dismiss_stale_reviews_on_push an approval on an old commit would not count anyway, but a
   // REQUEST_CHANGES on an old commit would still block. Refusing keeps both honest.
   if ((await deps.poster.currentHeadSha()) !== snapshot.headSha) {
-    return outcome("refused", "the head commit moved while the review ran; nothing was posted, so run the review again", null, body, findings, reviewerDiagnostic);
+    const reason = "the head commit moved while the review ran; nothing was posted, so run the review again";
+    return outcome("refused", { code: "head-moved", reason }, null, body, findings, reviewerDiagnostic);
   }
   const posted = await deps.poster.postReview({ commitId: snapshot.headSha, event, body });
   return outcome("posted", null, posted, body, findings, reviewerDiagnostic);

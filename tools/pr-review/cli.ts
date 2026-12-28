@@ -3,11 +3,12 @@
 // anywhere: nothing under install/ copies tools/.
 //
 // The App's private key is read only from stdin, piped from 1Password (operator ruling, 2026-09-11):
-//   op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts review --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--post [--comment-only]] [--json] [--expect-head <sha40>]
+//   op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts review --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--terms <absolute path>] [--post [--comment-only]] [--json] [--expect-head <sha40>]
 //   op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts snapshot --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--expect-head <sha40>]
 // review without --post is a dry run. snapshot mints a token and reads the pull request, runs no model
 // and posts nothing, and prints what the reviewer would be given plus the computed verification.
-// --app-id may come from PR_REVIEW_APP_ID instead.
+// --app-id may come from PR_REVIEW_APP_ID instead. #146: --terms is the operator's personal-term list,
+// the file premerge reads. review refuses a public repository without it.
 //
 // #174: premerge runs the merge-hygiene checks (premerge.ts) through the gh CLI. It takes no key:
 //   bun <absolute path>/tools/pr-review/cli.ts premerge --pr <n> --closes <n[,n...]|none> --terms <absolute path> [--repo owner/name] [--identity "<name> <email>"] [--expect-head <sha40>]
@@ -42,6 +43,7 @@ import { resolvePolicy } from "./hub-config";
 import { findIdentityHits, loadIdentity, type IdentityDecl, type IdentityLoad } from "./identity";
 import { runReview, type ReviewOutcome } from "./pipeline";
 import { PremergeReadError, evaluatePremerge, formatPremerge, ghPremergeSource, loadTerms, type PremergeSource } from "./premerge";
+import { parsePublicScan, type PublicScan } from "./public-scan";
 import { ClaudeCliRunner } from "./runner";
 import { loadHarnessStandards } from "./standards";
 import { REPO_ROOT, toolState } from "./tool-state";
@@ -69,6 +71,9 @@ export type CliCommand =
       expectHead: string | null;
       // #146: the operator's hub config, an absolute path.
       configPath: string;
+      // #146: review's personal-term list, an absolute path. null when --terms was not given, and
+      // always for snapshot.
+      termsPath: string | null;
     }
   | {
       command: "premerge";
@@ -82,7 +87,7 @@ export type CliCommand =
     };
 
 const USAGE = [
-  'op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts review --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--post [--comment-only]] [--json] [--expect-head <sha40>]',
+  'op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts review --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--terms <absolute path>] [--post [--comment-only]] [--json] [--expect-head <sha40>]',
   'op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts snapshot --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--expect-head <sha40>]',
   'bun <absolute path>/tools/pr-review/cli.ts premerge --pr <n> --closes <n[,n...]|none> --terms <absolute path> [--repo owner/name] [--identity "<name> <email>"] [--expect-head <sha40>]',
 ].join("\n");
@@ -162,7 +167,7 @@ export function parseCliArgs(argv: readonly string[], env: Record<string, string
     "key-stdin": { type: "boolean" },
     "expect-head": { type: "string" },
     config: { type: "string" },
-    ...(command === "review" ? { post: { type: "boolean" }, "comment-only": { type: "boolean" }, json: { type: "boolean" } } : {}),
+    ...(command === "review" ? { post: { type: "boolean" }, "comment-only": { type: "boolean" }, json: { type: "boolean" }, terms: { type: "string" } } : {}),
   };
   let values: Record<string, string | boolean | undefined>;
   try {
@@ -201,6 +206,10 @@ export function parseCliArgs(argv: readonly string[], env: Record<string, string
     throw new UsageError(`${command} needs --config <absolute path> to the hub config`);
   }
 
+  if (values.terms !== undefined && (typeof values.terms !== "string" || !isAbsolute(values.terms))) {
+    throw new UsageError(`${command} needs --terms to be an <absolute path> to the personal-term list`);
+  }
+
   return {
     command,
     repo: values.repo,
@@ -211,6 +220,7 @@ export function parseCliArgs(argv: readonly string[], env: Record<string, string
     json: command === "snapshot" || values.json === true,
     expectHead,
     configPath: values.config,
+    termsPath: values.terms ?? null,
   };
 }
 
@@ -226,6 +236,7 @@ export function summarizeSnapshot(snapshot: PrSnapshot, policy: RepoPolicy): Rec
     isOpen: snapshot.isOpen,
     changedFiles: snapshot.changedFiles,
     changedFilesComplete: snapshot.changedFilesComplete,
+    uncoveredDiffPaths: snapshot.uncoveredDiffPaths,
     diffBytes: snapshot.diff === null ? null : Buffer.byteLength(snapshot.diff, "utf8"),
     headFiles: snapshot.headFiles.map((file) => file.path),
     omittedFiles: snapshot.omittedFiles,
@@ -243,9 +254,9 @@ export function summarizeSnapshot(snapshot: PrSnapshot, policy: RepoPolicy): Rec
     extraWorkflowsPresent: Object.fromEntries(
       Object.entries(snapshot.extraWorkflowTexts ?? {}).map(([path, text]) => [path, text !== null]),
     ),
-    checkRuns: snapshot.checkRuns,
-    // cv3: the one place that draws computeVerification's four fields out of a PrSnapshot, so this
-    // call site and pipeline.ts's cannot drift apart the way the plan's own duplicates already had.
+    ciPinProblems: snapshot.ciPinProblems,
+    // Not the rest of snapshot.ci, which carries the head branch name.
+    checkRuns: snapshot.ci.checkRuns,
     verification: verificationOf(snapshot, policy),
   };
 }
@@ -420,6 +431,19 @@ interface CliIo {
   buildPremergeSource?: (repo: string, pr: number) => PremergeSource;
 }
 
+// #146: --terms as the public-repository scan. parsePublicScan judges the terms again, because loadTerms
+// accepts an entry made only of characters this scan removes, and it alone judges what staleIds holds. A
+// missing staleIds refuses, because a misspelled key looks the same and the ids would go unchecked. An
+// empty list is how the operator says there are none.
+function loadPublicScan(path: string): PublicScan {
+  const file = loadTerms(path);
+  if (!file.ok) throw new RefusalError(file.reason);
+  if (file.staleIds === undefined) throw new RefusalError('the term file has no "staleIds" list, which a review needs even when it is empty');
+  const scan = parsePublicScan(JSON.stringify({ terms: file.terms, staleIds: file.staleIds }));
+  if (!scan.ok) throw new RefusalError(`the term file ${scan.reason}`);
+  return scan.value;
+}
+
 // #174: the term list is loaded before GitHub is read, so a missing or empty list costs no network
 // call. Every failure is exit 2 with a channel name and nothing read from the list or the pull
 // request.
@@ -489,10 +513,13 @@ export async function main(argv: string[], io: CliIo = REAL_IO): Promise<number>
 
   // Before the key is read, so a repository with no valid policy entry costs no key read, no
   // token and no network call. resolvePolicy throws only RefusalError for a refusal, and its
-  // messages carry no file path and no other repository from the file.
+  // messages carry no file path and no other repository from the file. An unusable --terms list
+  // stops here too, under the same rule for its messages.
   let policy: RepoPolicy;
+  let publicScan: PublicScan | null;
   try {
     policy = resolvePolicy(parsed.repo, parsed.configPath);
+    publicScan = parsed.termsPath === null ? null : loadPublicScan(parsed.termsPath);
   } catch (error) {
     if (error instanceof RefusalError) return reportRefusal(error.message, parsed.json);
     throw error;
@@ -561,6 +588,7 @@ export async function main(argv: string[], io: CliIo = REAL_IO): Promise<number>
         toolRevision: tool.revision,
         toolDirty: tool.dirty,
         policy,
+        publicScan,
       },
       // #146: the entry's mode limits the run as --comment-only does, whether or not the flag was
       // given. Only the literal "post" lifts it, so any other value takes the safer COMMENT branch.

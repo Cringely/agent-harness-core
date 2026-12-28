@@ -39,10 +39,61 @@ export interface Verification {
 }
 
 export interface CheckRun {
+  id: number;
   name: string;
   appSlug: string;
   status: string;
   conclusion: string | null;
+}
+
+// #146: one GitHub Actions run on the head commit. pullRequests is what GitHub lists now, which is not
+// necessarily the pull request that started the run.
+export interface WorkflowRunRecord {
+  id: number;
+  event: string;
+  path: string;
+  headSha: string;
+  // Empty when GitHub names none.
+  headBranch: string;
+  // Null when the head repository was deleted.
+  headRepositoryId: number | null;
+  // UTC, in the one form that sorts as text: 2026-12-25T01:40:13Z.
+  createdAt: string;
+  runAttempt: number;
+  // "completed" once every job of the latest attempt has ended. Empty when GitHub gives none.
+  status: string;
+  pullRequests: Array<{ number: number; baseRef: string }>;
+}
+
+// One job of one attempt of a run. checkRunId is the check run the job reports as.
+export interface JobRecord {
+  id: number;
+  runId: number;
+  runAttempt: number;
+  checkRunId: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  // Null when GitHub names no runner.
+  runnerId: number | null;
+  stepCount: number;
+}
+
+// Everything check-binding.ts decides from. jobs holds the jobs of the runs that bind, and no others.
+export interface CiEvidence {
+  repoId: number;
+  defaultBranch: string;
+  prNumber: number;
+  headSha: string;
+  // The pull request's author chose it, so it is untrusted text.
+  headRef: string;
+  runs: WorkflowRunRecord[];
+  jobs: JobRecord[];
+  checkRuns: CheckRun[];
+  // Pull requests other than this one, open or closed, from the same branch of the same repository.
+  otherPullsOnHeadRef: number;
+  // Whether this pull request ever had another base branch.
+  baseRefChanged: boolean;
 }
 
 export interface IssueText {
@@ -106,7 +157,7 @@ export interface PrSnapshot {
   // a run line downloads and a file that only the merge of the two commits has are among what the scan
   // does not see (the full list is in ci-pins.ts).
   ciPinProblems: string[];
-  checkRuns: CheckRun[];
+  ci: CiEvidence;
 }
 
 export interface PrSource {
@@ -216,6 +267,17 @@ export interface HubConfig {
 // store records them and the model does not run on that head again.
 export const DETERMINISTIC_REFUSAL_CODES = ["identity-hit", "public-scan-hit", "provenance-form"] as const;
 export type DeterministicRefusalCode = (typeof DETERMINISTIC_REFUSAL_CODES)[number];
+
+// #146: why a review was refused, as a fixed code, so the hub can report and store the reason without
+// any text a pull request or a model wrote.
+export type RefusalCode =
+  | DeterministicRefusalCode
+  | "public-scan-unavailable"
+  | "not-open"
+  | "head-moved"
+  | "base-changed"
+  | "already-reviewed"
+  | "artifact-mismatch";
 
 // Size caps. Each bounds what an attacker-sized pull request can make one review cost.
 // MAX_DIFF_BYTES: larger diffs get COMMENT without a model run. Round one of #98, the largest

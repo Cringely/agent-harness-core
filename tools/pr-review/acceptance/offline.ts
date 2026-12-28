@@ -401,6 +401,8 @@ async function main(argv: string[]): Promise<number> {
             toolRevision: tool.revision,
             toolDirty: tool.dirty,
             policy: spec.policy,
+            // The local source reports a private repository, which is not scanned.
+            publicScan: null,
           },
           { commentOnly: false },
         );

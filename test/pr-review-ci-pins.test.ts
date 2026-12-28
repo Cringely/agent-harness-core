@@ -20,6 +20,7 @@ const UNPINNED = "an external reference is not pinned to a full commit SHA";
 const NO_DIGEST = "a container image is not pinned to a digest";
 const UNFOLLOWABLE = "a local reference has a path this check cannot follow";
 const MISSING = "a workflow or local action file is missing";
+const BOTH = "a local action folder holds both action.yml and action.yaml";
 const UNREADABLE = "a file cannot be read as a workflow or an action";
 const TOO_SLOW = "the files take too long to parse";
 
@@ -234,6 +235,12 @@ describe("collectPinProblems()", () => {
     expect(await scan({ [CI]: job("./setup"), "setup/action.yaml": composite("x/y@v1") })).toEqual([`${CI}: ${UNPINNED}`]);
   });
 
+  test("a local action folder that holds both metadata files is a problem, whatever the two say", async () => {
+    const files = { [CI]: job("./setup"), "setup/action.yml": composite(PINNED), "setup/action.yaml": composite(PINNED) };
+    expect(await scan(files)).toEqual([`${CI}: ${BOTH}`]);
+    expect(await scan({ ...files, "setup/action.yml": composite("x/y@v1") })).toEqual([`${CI}: ${BOTH}`, `${CI}: ${UNPINNED}`]);
+  });
+
   test("a local docker action whose runs.image is a tagged docker:// image is unpinned", async () => {
     const files = { [CI]: job("./image"), "image/action.yml": 'runs: { using: docker, image: "docker://alpine:3.20" }' };
     expect(await scan(files)).toEqual([`${CI}: ${NO_DIGEST}`]);
@@ -285,7 +292,7 @@ describe("collectPinProblems()", () => {
     };
     const read = (path: string) => (reads.push(path), reader(files)(path));
     expect(await collectPinProblems(read, CI)).toEqual([]);
-    expect(reads).toEqual([CI, "one/action.yml", "two/action.yml"]);
+    expect(reads).toEqual([CI, "one/action.yml", "one/action.yaml", "two/action.yml", "two/action.yaml"]);
   });
 
   // The workflow and `count` local actions.
@@ -422,6 +429,14 @@ describe("collectSidePinProblems()", () => {
     test("is no problem when the other side does not have it", async () => {
       expect(await sides({ ...calls("s"), ...action("s", PINNED) }, good)).toEqual([]);
       expect(await sides(good, { ...calls("s"), ...action("s", PINNED) })).toEqual([]);
+    });
+
+    // The merge has the base's deletion and the head's edit, so GitHub runs the loosened action.yaml.
+    test("is a problem at the head when the base deletes action.yml and the head loosens the action.yaml beside its own", async () => {
+      const base = { ...calls("s"), "s/action.yaml": composite(PINNED) };
+      const head = { ...calls("s"), ...action("s", PINNED), "s/action.yaml": composite("x/y@v1") };
+      expect(await sides(base, head)).toEqual([`head: ${CI}: ${BOTH}`]);
+      expect(await sides(base, { ...good, ...head, [CI]: good[CI]! })).toEqual([`head: ${CI}: ${BOTH}`]);
     });
 
     test("is a problem when the other side's copy cannot be read or parses too slowly", async () => {

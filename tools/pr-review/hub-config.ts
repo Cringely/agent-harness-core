@@ -226,6 +226,11 @@ function parsedKeyCount(value: unknown): number {
   return 0;
 }
 
+// Whether raw repeats a key inside one object, of which parsed, its JSON.parse result, kept only the last.
+export function hasRepeatedKey(raw: string, parsed: unknown): boolean {
+  return rawKeyCount(raw) !== parsedKeyCount(parsed);
+}
+
 function parseWholeFile(raw: string): HubConfig {
   // An editor may save the file with a leading byte-order mark, which JSON.parse refuses.
   const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
@@ -235,7 +240,7 @@ function parseWholeFile(raw: string): HubConfig {
   } catch {
     throw new RefusalError("the file is not valid JSON");
   }
-  if (rawKeyCount(text) !== parsedKeyCount(parsed)) throw new RefusalError("the file repeats a key inside one object");
+  if (hasRepeatedKey(text, parsed)) throw new RefusalError("the file repeats a key inside one object");
   const top = objectAt(parsed, "(top level)", [
     "version",
     "harness",

@@ -8,6 +8,7 @@ import { atFloorCount, checksSummary, decideMerge, parseReviewOutput, type Branc
 import type { CheckRun } from "../tools/pr-review/types";
 import { computeVerification } from "../tools/pr-review/verdict";
 import { HEAD } from "./publish-fakes";
+import { ciWith } from "./pr-review-ci-fixtures";
 import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
 
 const GREEN: CheckEntry[] = [
@@ -27,7 +28,7 @@ const APPROVED: ReviewResult = {
 };
 // What the reviewer reports for a pull request that edits CI definitions: every required check ran
 // and succeeded, but CI cannot vouch for a change to itself.
-const CI_EDIT = { state: "incomplete", reasons: ["the pull request edits CI definitions, so its own checks cannot vouch for it: .github/workflows/test.yml"] };
+const CI_EDIT = { state: "incomplete", reasons: ["the pull request edits paths its own checks cannot vouch for: .github/workflows/test.yml"] };
 const COMMENTED: ReviewResult = { ...APPROVED, event: "COMMENT", verification: CI_EDIT };
 // The base branch's active rules when nothing but the code-owner review can be unmet: push-only
 // protections, a required check the head passed, and a review rule the App's approval meets.
@@ -168,9 +169,19 @@ describe("decideMerge(): a COMMENT always refuses", () => {
   const workflowOf = (checks: typeof EXAMPLE_POLICY.requiredChecks) =>
     ["jobs:", ...checks.flatMap((check, i) => [`  job-${i}:`, `    name: ${check.name}`])].join(NL);
   const WORKFLOW = workflowOf(EXAMPLE_POLICY.requiredChecks);
-  const GREEN_RUNS: CheckRun[] = EXAMPLE_POLICY.requiredChecks.map((check) => ({ name: check.name, appSlug: check.appSlug, status: "completed", conclusion: "success" }));
+  const GREEN_RUNS: CheckRun[] = EXAMPLE_POLICY.requiredChecks.map((check, i) => ({ id: i + 1, name: check.name, appSlug: check.appSlug, status: "completed", conclusion: "success" }));
   const verify = (overrides: Partial<Parameters<typeof computeVerification>[0]>) =>
-    computeVerification({ checkRuns: GREEN_RUNS, changedFiles: ["README.md"], workflowText: WORKFLOW, changedFilesComplete: true, policy: EXAMPLE_POLICY, ...overrides });
+    computeVerification({
+      ci: ciWith(GREEN_RUNS, EXAMPLE_POLICY),
+      changedFiles: ["src/a.ts"],
+      workflowText: WORKFLOW,
+      changedFilesComplete: true,
+      policy: EXAMPLE_POLICY,
+      missingLivingDocs: [],
+      uncoveredDiffPaths: [],
+      ciPinProblems: [],
+      ...overrides,
+    });
   const comment = (verification: { state: string; reasons: string[] }, mergeState: string) =>
     decide({ review: { ...APPROVED, event: "COMMENT", severities: [], verification }, mergeState, allowAdmin: true });
   const pending = GREEN_RUNS.map((run, i) => (i === 0 ? { ...run, status: "in_progress", conclusion: null } : run));
@@ -178,11 +189,14 @@ describe("decideMerge(): a COMMENT always refuses", () => {
     ["an edit to CI definitions", verify({ changedFiles: [".github/workflows/test.yml"] })],
     ["an edit to a CI action", verify({ changedFiles: [".github/actions/setup/action.yml"] })],
     ["an edit to the secret scan configuration", verify({ changedFiles: [".gitleaks.toml"] })],
+    ["an edit to a living document", verify({ changedFiles: ["README.md"] })],
+    ["a living document missing at the base commit", verify({ missingLivingDocs: ["README.md"] })],
+    ["a changed file the diff never showed", verify({ uncoveredDiffPaths: ["src/a.ts"] })],
     ["a .ps1 change whose suite CI does not run", verify({ changedFiles: ["install/Uncovered.ps1"] })],
     ["a changed-file listing too long to read whole", verify({ changedFilesComplete: false })],
-    ["a required check with no run on the head", verify({ checkRuns: GREEN_RUNS.slice(0, -1) })],
+    ["a required check with no run on the head", verify({ ci: ciWith(GREEN_RUNS.slice(0, -1), EXAMPLE_POLICY) })],
     ["a required check the workflow does not declare", verify({ workflowText: workflowOf(EXAMPLE_POLICY.requiredChecks.slice(1)) })],
-    ["a required check still pending", verify({ checkRuns: pending })],
+    ["a required check still pending", verify({ ci: ciWith(pending, EXAMPLE_POLICY) })],
     ["no workflow at the base commit", verify({ workflowText: null })],
     ["an incomplete verification that gives no reason", { state: "incomplete", reasons: [] }],
     ["a verification that passed, as from a comment-only run", { state: "passed", reasons: [] }],
@@ -206,7 +220,7 @@ describe("decideMerge(): a COMMENT always refuses", () => {
   }
 
   test("names no reason text in the refusal", () => {
-    const decision = comment(verify({ checkRuns: GREEN_RUNS.slice(0, -1) }), "BLOCKED");
+    const decision = comment(verify({ ci: ciWith(GREEN_RUNS.slice(0, -1), EXAMPLE_POLICY) }), "BLOCKED");
     expect(decision.action === "refuse" ? decision.reason : "").not.toContain("Gitleaks");
   });
 });
