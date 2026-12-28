@@ -32,7 +32,7 @@ The reviewer is `none` when no model ran or its session was rejected. A dry run 
 
 ## Setup, once
 
-The App needs exactly `pull_requests: write`, `contents: write`, `metadata: read`, `checks: read`, `issues: read` and `actions: read`. Contents is write because GitHub counts the App's `APPROVE` toward the default ruleset only when the App's installation holds `contents: write`, and it checks that live against the installation rather than the token that posted the review (measured 2026-09-14). Checks is read because listing a commit's check runs on a private repository answers 403 without it (#314). Issues is read for the linked issues a pull request names, and actions for the workflow runs and jobs behind a check. A public repository needs no grant for the check-run or issue reads. Every run reads the App's configured permissions before minting a token and refuses to continue if the App holds anything outside those six, holds a write where the list grants read, or lacks `pull_requests: write`. The installation must be set to selected repositories only: a run refuses before minting when the installation's `repository_selection` is anything but `selected`, so the App's push access never spreads to every repository on the account. Each token is requested under one of two profiles. `post` asks for `pull_requests: write`, and `read` asks for `pull_requests: read`. Both ask for `contents`, `checks`, `issues` and `actions` at read. Both commands use `post` today, because one process still reads the pull request and posts the review. A token is refused unless it comes back with exactly the permissions its profile asked for, each at the level asked for (GitHub may add `metadata: read`), and scoped to this one repository. Widening the App in the GitHub UI later stops the tool rather than lending it the new reach. The App can read issues but not write them, so the operator files any below-floor finding that qualifies as an issue under "What each event means".
+The App needs exactly `pull_requests: write`, `contents: write`, `metadata: read`, `checks: read`, `issues: read` and `actions: read`. Contents is write because GitHub counts the App's `APPROVE` toward the default ruleset only when the App's installation holds `contents: write`, and it checks that live against the installation rather than the token that posted the review (measured 2026-09-14). Checks is read because listing a commit's check runs on a private repository answers 403 without it (#314). Issues is read for the linked issues a pull request names, and actions for the workflow runs and jobs behind a check. A public repository needs no grant for the check-run or issue reads. Every run reads the App's configured permissions before minting a token and refuses to continue if the App holds anything outside those six, holds a write where the list grants read, or lacks `pull_requests: write`. The installation must be set to selected repositories only: a run refuses before minting when the installation's `repository_selection` is anything but `selected`, so the App's push access never spreads to every repository on the account. Each token is requested under one of two profiles. `post` asks for `pull_requests: write`, and `read` asks for `pull_requests: read`. Both ask for `contents`, `checks`, `issues` and `actions` at read. `review` and `snapshot` use `post` today, because one process still reads the pull request and posts the review. `read` is for the token `phase-a` is handed (see "Phase A"). A token is refused unless it comes back with exactly the permissions its profile asked for, each at the level asked for (GitHub may add `metadata: read`), and scoped to this one repository. Widening the App in the GitHub UI later stops the tool rather than lending it the new reach. The App can read issues but not write them, so the operator files any below-floor finding that qualifies as an issue under "What each event means".
 
 Every run fails while minting its token, with an HTTP 422 from GitHub and exit code 1, until the App holds `issues: read` and `actions: read` and the installation has accepted both. Add them to the App in the GitHub UI, then accept them on the installation. An App that already holds them is refused by versions of this tool from before the change that asked for them.
 
@@ -46,7 +46,7 @@ The `claude` CLI must be logged in. The CLI hands the reviewing model the logged
 
 ## Commands
 
-Three commands. `review` and `snapshot` take the key on stdin and mint an installation token. `premerge` takes no key (see "Premerge hygiene check" below).
+Four commands. `review` and `snapshot` take the key on stdin and mint an installation token. `premerge` takes no key (see "Premerge hygiene check" below). `phase-a` takes no key either, and the hub starts it, not a person (see "Phase A").
 
     op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts review --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--terms <absolute path>] [--post [--comment-only]] [--json] [--expect-head <sha40>]
     op read "<secret reference>" | bun <absolute path>/tools/pr-review/cli.ts snapshot --pr <n> --app-id <id> --key-stdin --repo owner/name --config <absolute path> [--expect-head <sha40>]
@@ -87,6 +87,43 @@ Output names each channel with `ok` or `FAIL` and a count, then `PREMERGE OK  #<
 
 Exit codes: 0 every channel passed, 2 blocked, 1 usage or runtime error.
 
+## Phase A
+
+    bun <absolute path>/tools/pr-review/cli.ts phase-a --repo owner/name --pr <n> --expect-head <sha40> --out <absolute path>
+
+A review is being split in two (#146), so that the process reading pull request text never holds a key or a token that can change anything. `phase-a` is the first half. It reads the pull request, runs the model and writes one file, the model-run artifact (`tools/pr-review/model-run.ts`). It sends GitHub nothing but reads. The second half, which will read that file and post, and the hub that will start both do not exist yet. Until they do, `review` is how a pull request gets reviewed, and it still does both halves in one process.
+
+**Input.** One JSON object on stdin, with exactly these keys (`tools/pr-review/child-input.ts`):
+
+- `token`, a GitHub installation token. It is kept in memory and sent to GitHub, and it reaches no argument, environment variable, file, output line or `claude` process.
+- `identity`, an object with `names` and `emails`. The account email, the username and the hostname are added, as for `review`.
+- `entry`, the repository's hub config entry, and `botUserId`, the App's bot user id.
+- `publicScan`, the public-repository term list, or `null`. Phase A checks its shape and does not use it.
+
+The command cannot tell what its token may do, because the text of a token does not say. Whoever mints it has to ask for the `read` profile, and `tools/pr-review/app-auth.ts` refuses a minted token that holds anything else.
+
+**Output.** One line on stdout, and the exit code:
+
+- `{"status":"artifact"}` with exit 0. The file is at `--out`.
+- `{"status":"refused","code":"<code>"}` with exit 2. No file was written.
+- Nothing, with exit 1, on a usage error or anything unexpected, such as a failed GitHub read. No file was written.
+
+The message behind a refusal or an error goes to stderr. It can hold text GitHub sent, so keep it out of public places. A message that holds any part of the token is withheld.
+
+**Refusals.** Each stops before the model runs, except an `--out` file that appears during the run. The codes, in the order they are checked:
+
+- `working-directory`: the same rule as for `review`.
+- `out-path`: `--out` exists already, or its directory is missing, is a link or sits inside a git checkout.
+- `child-input`: stdin is a console, stays open for 60 seconds, or holds anything but a valid input. More than 1,000,000 bytes or a repeated key refuses too.
+- `identity`: the identity check cannot be built (see "Refusals").
+- `tool-dirty`: the reviewer's checkout has uncommitted changes.
+- `cli-version`: the installed `claude` CLI is not the release pinned in `tools/pr-review/runner.ts`. `review` does not check this.
+- `project-standards`, `issue-forbidden` and `refused`: the pull request could not be read as described under "Refusals". The first two are a missing project standards file and a linked issue GitHub will not show. `refused` is any other, such as a fork.
+- `expect-head`: the pull request's head is not `--expect-head`.
+- `wrong-repo`: `entry` is for another repository than `--repo`.
+
+**A file with no review in it.** Past those checks the file is written even when it holds no review. It records a fixed reason in place of the model's answer when the diff is missing, is larger than the entry's `maxDiffBytes`, or does not show every changed file whole (see "Limits"), and then the model does not run. It does the same when the model's run fails, when the answer holds an identifying string, in a key or a value, and when the answer would take the file over 2,000,000 bytes. The answer is never shortened to fit.
+
 ## What each event means
 
 `APPROVE`: no finding at or above the floor, and the reviewed repository's required checks completed as successes on the head commit with nothing discounting them. Those are the `requiredChecks` of its entry in the hub config. For this repository they are the `bun test`, Windows Pester, Linux Pester and Gitleaks secret scan jobs in `.github/workflows/test.yml`, as `tools/pr-review/hub-config.example.json` lists them. Each required check must also match exactly one job in its workflow at the base commit, by the job's `name:` value, or by the job id when the job has no `name:` key. Its result counts only when it comes from this pull request's own CI run (see "Which check results count"). A code-scanning check has no workflow and is matched on its name and app alone (see "The hub config"). Merge through `tools/publish/cli.ts review-merge` (see `tools/publish/README.md`), which runs this review, then premerge, and merges the reviewed head. A plain merge happens only outside the paths `.github/CODEOWNERS` assigns. On an owned path the default ruleset also requires a code-owner review, which the App cannot supply, so the merge needs the administrator bypass. GitHub has reported such pull requests as `CLEAN` without that review (#373), so `review-merge` checks the paths itself and does not rely on the merge state. `review-merge --allow-admin` attempts it only when every other rule is shown met, and under this repository's current rulesets it refuses, so the merge is done by hand: by the operator, or by the coordinator under a project's `allowRawPrMerge` opt-in with the App's latest review APPROVE, a passing `premerge` on that head and the reason posted just before the merge (see CONTRIBUTING.md). The CI required ruleset also requires the Linux Pester job before any merge. An administrator bypass skips the default ruleset's review rule, its code quality rule and its Copilot review. It cannot skip the CI required ruleset: the required checks, CodeQL, non-fast-forward and deletion.
@@ -109,7 +146,7 @@ Whatever the event, the body lists findings below the floor under their own head
 
 A refusal exits 2 and posts nothing. The reasons, roughly in the order the tool checks them:
 
-- The working directory is inside the checkout the script lives in, compared after symlinks and junctions are resolved, or it contains a `bunfig.toml` or a file whose name starts with `.env`. This is checked before the key is read, and `premerge` checks it too.
+- The working directory is inside the checkout the script lives in, compared after symlinks and junctions are resolved, or it contains a `bunfig.toml` or a file whose name starts with `.env`. This is checked before the key is read, and `premerge` and `phase-a` check it too.
 - No policy covers the repository. That happens when the hub config is invalid anywhere, in this repository's entry or another's, or when it has no entry for the repository. This is also checked before the key is read. The message names neither the file's path nor any repository in it.
 - `--terms` names a list that is missing, unreadable, malformed or empty, holds a blank entry, or repeats a key, or that has no `staleIds` list or one holding anything but commit ids. This is checked before the key is read too, and the message names neither the path nor a term.
 - A console terminal on stdin, refused before anything is read so a key is never typed or echoed. Under Git Bash's mintty a native program sees stdin as a pipe even when the `op read |` was left off, so that case is caught differently: a missing pipe times out after 60 seconds instead of waiting forever. Empty stdin, or text that is not an RSA private key, refuses the same way.
@@ -217,7 +254,7 @@ Verification reads the reviewed repository's own required checks and CI workflow
 
 **What is only validated today.** Later tasks of #146 will read the remaining fields. For now a value here must be valid but changes nothing:
 
-- In an entry: `app`, `mergeGuard`, `maxDiffBytes` and `dailyModelRuns`. So a lowered `maxDiffBytes` does not lower the diff cap, `dailyModelRuns` caps nothing and `mergeGuard: "on"` guards nothing.
+- In an entry: `app`, `mergeGuard`, `maxDiffBytes` and `dailyModelRuns`. So a lowered `maxDiffBytes` does not lower the diff cap of `review`, though `phase-a` does hold to it, `dailyModelRuns` caps nothing and `mergeGuard: "on"` guards nothing.
 - At the top level: `harness`, `pollSeconds`, `apps`, `modelCredentialRef`, `identityRef`, `publicScanRef` and `guardReadAccount`. The App ID and key still arrive through `--app-id` and stdin.
 
 Every key is required at every level. The one exception is `workflowPath` on a check (#349). How three of the check and path keys work:

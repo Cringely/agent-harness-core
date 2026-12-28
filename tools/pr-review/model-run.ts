@@ -10,7 +10,7 @@
 //
 // Every refusal is fixed text that quotes nothing from the file and never names its path.
 //
-// Not wired yet: nothing writes or reads an artifact until the two phases land (#146).
+// phase-a.ts writes one. Nothing reads one until the posting phase lands (#146).
 
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { hasExactKeys, isPlainObject } from "./findings";

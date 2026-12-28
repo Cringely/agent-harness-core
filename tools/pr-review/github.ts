@@ -427,13 +427,13 @@ export class GitHubClient implements PrSource, ReviewPoster {
     for (const number of linkedIssueNumbers(pull.body ?? "")) {
       const response = await this.request("GET", `/repos/${repo}/issues/${number}`, "application/vnd.github+json");
       if (response.status === 404) continue;
-      if (response.status === 403) throw new RefusalError(LINKED_ISSUE_UNREADABLE);
+      if (response.status === 403) throw new RefusalError(LINKED_ISSUE_UNREADABLE, "issue-forbidden");
       if (!response.ok) throw new Error(await describeFailure("GET", `/repos/${repo}/issues/${number}`, response));
       const issue = (await response.json()) as { title?: string; body?: string | null; pull_request?: unknown };
       if (issue.pull_request !== undefined) continue;
       const commentsPath = `/repos/${repo}/issues/${number}/comments?per_page=${PER_PAGE}`;
       const commentsResponse = await this.request("GET", commentsPath, "application/vnd.github+json");
-      if (commentsResponse.status === 403 || commentsResponse.status === 404) throw new RefusalError(LINKED_ISSUE_UNREADABLE);
+      if (commentsResponse.status === 403 || commentsResponse.status === 404) throw new RefusalError(LINKED_ISSUE_UNREADABLE, "issue-forbidden");
       if (!commentsResponse.ok) throw new Error(await describeFailure("GET", commentsPath, commentsResponse));
       const comments = (await commentsResponse.json()) as Array<{ author_association?: string; created_at?: string; body?: string | null }>;
       const ownerComments = comments

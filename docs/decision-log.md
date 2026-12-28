@@ -284,3 +284,13 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Flips if: such file names turn out to be common in an enrolled repository.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, the fixed floor.
 - Drafted by: coordinator, from a review finding. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: a failed GitHub read in phase A is an error, not a refusal (#146)
+
+- Choice: when phase A hits anything it did not expect, a GitHub read that fails included, it prints no status line and exits 1. A refusal, with its code and exit 2, is only for a rule the tool applied on purpose. Nothing is written or posted in either case.
+- Why: the hub reads any exit but 0 and 2 as a failed phase. An outage reported as a refusal would look like a decision about the pull request.
+- Rejected: following the word in the spec's table, which lists a snapshot API error as a refusal. What the table requires, that no review happens, holds either way, and `review` already exits 1 for the same failure.
+- Exception: a 403 on a linked issue stays a refusal with its own code, `issue-forbidden`.
+- Flips if: the hub needs to tell an outage apart from a defect. It would then get a code of its own.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Failure modes that must fail closed.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.

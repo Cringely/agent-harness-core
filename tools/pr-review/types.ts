@@ -295,8 +295,12 @@ export const MAX_HEAD_FILE_FETCHES = 50;
 
 // Thrown for every refusal (a review that will not run, will not post, will not merge). The CLI
 // entry point catches this by type and maps it to exit code 2, distinct from an uncaught defect.
+// #146: code is fixed text for a caller that must not repeat the message, such as a phase's status line.
 export class RefusalError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly code: string = "refused",
+  ) {
     super(message);
     this.name = "RefusalError";
   }
