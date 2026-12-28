@@ -201,6 +201,15 @@ describe("parsePhaseB()", () => {
     }
   });
 
+  test("takes the error of a review posted under another account, with exit code 1 only", () => {
+    const wrong = { status: "error", code: "wrong-bot-user-id" };
+    expect(parsePhaseB(ended(1, wrong), HEAD)).toEqual(wrong as any);
+    for (const exitCode of [0, 2, null]) expect(parsePhaseB(ended(exitCode, wrong), HEAD)).toBeNull();
+    for (const other of [{ ...wrong, code: "zebra" }, { ...wrong, status: "posted" }, { ...wrong, title: "x" }, report()]) {
+      expect(parsePhaseB(ended(1, other), HEAD)).toBeNull();
+    }
+  });
+
   const { other: _dropped, ...fewerCounts } = COUNTS;
   test.each<[string, number | null, unknown]>([
     ["no output", 0, ""],

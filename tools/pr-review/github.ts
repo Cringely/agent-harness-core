@@ -29,6 +29,7 @@ import {
   MAX_HEAD_FILE_FETCHES,
   RefusalError,
   SHA_RE,
+  WrongBotUserError,
   parseRepo,
   type CheckRun,
   type CiEvidence,
@@ -648,7 +649,7 @@ export class GitHubClient extends GitHubRequests implements PrSource, ReviewPost
     // post another. The answer to the first post is the first place that shows. An error and not a refusal,
     // because the review is there.
     if (data.user?.id !== input.botUserId) {
-      throw new Error(
+      throw new WrongBotUserError(
         "the review was posted, but by another account than the configured botUserId, so the bot user id in the hub config is wrong. Correct it and look at the pull request before running again",
       );
     }

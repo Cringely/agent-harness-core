@@ -9,7 +9,7 @@
 import { hasExactKeys, isPlainObject } from "./findings";
 import { hasRepeatedKey } from "./hub-config";
 import type { PhaseBReport } from "./phase-b";
-import { PHASE_REFUSAL_CODES, SEVERITY_SET, type PhaseRefusalCode, type ReviewEvent, type Severity } from "./types";
+import { PHASE_REFUSAL_CODES, SEVERITY_SET, WRONG_BOT_USER, type PhaseRefusalCode, type ReviewEvent, type Severity } from "./types";
 
 export interface CandidateFacts {
   state: string;
@@ -86,7 +86,14 @@ export function parsePhaseA({ exitCode, stdout }: ChildEnd): { status: "artifact
   return line?.status === "refused" && isPhaseCode(line.code) ? { status: "refused", code: line.code } : null;
 }
 
-export function parsePhaseB({ exitCode, stdout }: ChildEnd, expectHead: string): (PhaseBReport & { code: PhaseRefusalCode | null }) | null {
+export function parsePhaseB(
+  { exitCode, stdout }: ChildEnd,
+  expectHead: string,
+): (PhaseBReport & { code: PhaseRefusalCode | null }) | { status: "error"; code: typeof WRONG_BOT_USER } | null {
+  if (exitCode === 1) {
+    const error = onlyObject(stdout, ["status", "code"]);
+    return error?.status === "error" && error.code === WRONG_BOT_USER ? { status: "error", code: WRONG_BOT_USER } : null;
+  }
   const line = onlyObject(stdout, ["status", "code", "event", "computedEvent", "counts", "reviewId", "headSha"]);
   if (line === null) return null;
   const { status, code, event, computedEvent, counts, reviewId } = line;

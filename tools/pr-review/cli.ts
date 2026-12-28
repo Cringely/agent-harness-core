@@ -24,7 +24,9 @@
 // can post inside the JSON on stdin, and it runs no model:
 //   bun <absolute path>/tools/pr-review/cli.ts phase-b --repo owner/name --pr <n> --expect-head <sha40> --artifact <absolute path>
 // It prints one PhaseBReport (phase-b.ts) as JSON and exits 0 when it posted, 2 when it refused. On
-// anything it did not expect it prints no report and exits 1, and then it may have posted.
+// anything it did not expect it prints no report and exits 1, and then it may have posted. When it did, and
+// the configured botUserId is not the account GitHub names, it prints {"status":"error","code":"wrong-bot-user-id"}
+// and exits 1.
 //
 // #146: the reviewed repository's policy (its required checks, CI workflow path and mode) comes from
 // --config, the operator-only hub config outside every checkout (hub-config.ts). No repository has
@@ -64,7 +66,7 @@ import { parsePublicScan, type PublicScan } from "./public-scan";
 import { ClaudeCliRunner, checkClaudeVersion } from "./runner";
 import { loadHarnessStandards } from "./standards";
 import { REPO_ROOT, toolState } from "./tool-state";
-import { RefusalError, SHA_RE, parseRepo, type FileText, type PrSnapshot, type PrSource, type RepoPolicy, type ReviewPoster, type ReviewerRunner } from "./types";
+import { RefusalError, SHA_RE, WRONG_BOT_USER, WrongBotUserError, parseRepo, type FileText, type PrSnapshot, type PrSource, type RepoPolicy, type ReviewPoster, type ReviewerRunner } from "./types";
 import { verificationOf } from "./verdict";
 
 // The repository this tool comes from: premerge's --repo default, and the origin tools/publish holds
@@ -577,7 +579,8 @@ interface PhaseEnd {
 // parses it. The message of a refusal or an error goes to stderr, which the hub keeps in a private log: it
 // can hold text GitHub sent. No stack is printed, and a message that holds eight or more characters in a
 // row of the token is withheld. An unexpected error ends with exit 1 and no line, which the hub reads as a
-// failed phase, never as a refusal. checkFile runs before stdin is read, so a wrong path costs no token.
+// failed phase, never as a refusal. A WrongBotUserError alone has a line as well. checkFile runs before
+// stdin is read, so a wrong path costs no token.
 async function runPhase<Checked>(
   target: { repo: string; pr: number },
   io: CliIo,
@@ -611,6 +614,7 @@ async function runPhase<Checked>(
     return 2;
   } catch (error) {
     if (!(error instanceof RefusalError)) {
+      if (error instanceof WrongBotUserError) console.log(JSON.stringify({ status: "error", code: WRONG_BOT_USER }));
       note("error", error instanceof Error ? error.message : String(error));
       return 1;
     }

@@ -386,3 +386,12 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Unproven: the 410 itself. It is GitHub's documented answer, and no live capture exists. A repository with its issues turned off may answer 410 as well, and its issues would then be skipped too. Only an administrator of the repository can delete an issue or turn them off.
 - Flips if: an enrolled repository needs reviews to stop while its issues are turned off.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: a wrong bot user id ends the pass (#146)
+
+- Choice: when GitHub credits a posted review to another account than `botUserId`, `phase-b` prints the code `wrong-bot-user-id` with its exit 1, and a `pass` stops there. The plan has one code, `phase-b-failed`, for every failure of `phase-b`.
+- Why: with a wrong id the hub does not see the App's own reviews. A pass that went on posted on every ready pull request, and a later one could approve a head the first had rejected.
+- Rejected: stopping the pass on every `phase-b-failed`. One pull request whose post always fails would then hold back the ones after it on every pass until the cap.
+- Cost: every run started before the id is corrected still posts one more review.
+- Flips if: an unattended hub starts passes by itself. It would then have to check the id before the first post.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.

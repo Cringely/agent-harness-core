@@ -466,6 +466,24 @@ describe("pass and pr", () => {
     expect(await pass()).toEqual({ code: 1, err: "", lines: [lineOf({ pr: 1, head: shaOf(1), status: "error", code: "phase-a-failed" }), postedLine(2)] });
   });
 
+  // The hub finds none of its own reviews then, so going on would post on every pull request once more.
+  test("a review posted under another account than botUserId ends the pass, and the line says so", async () => {
+    const { pass } = hub({
+      repos: { [REPO]: [{ number: 1 }, { number: 2 }], [OTHER_REPO]: [{ number: 3 }] },
+      reply: ({ phase }) => (phase === "phase-b" ? { exitCode: 1, stdout: '{"status":"error","code":"wrong-bot-user-id"}\n' } : undefined),
+    });
+    expect(await pass()).toEqual({ code: 1, err: "", lines: [lineOf({ pr: 1, head: shaOf(1), status: "error", code: "wrong-bot-user-id" })] });
+    expect(log.filter((step) => step.startsWith("start"))).toEqual(["start a1", "start b1"]);
+  });
+
+  test("any other failure of phase B leaves the next pull request its turn", async () => {
+    const { pass } = hub({
+      repos: { [REPO]: [{ number: 1 }, { number: 2 }] },
+      reply: ({ phase, pr }) => (phase === "phase-b" && pr === 1 ? { exitCode: 1, stdout: "" } : undefined),
+    });
+    expect(await pass()).toEqual({ code: 1, err: "", lines: [lineOf({ pr: 1, head: shaOf(1), status: "error", code: "phase-b-failed" }), postedLine(2)] });
+  });
+
   test("an error outweighs a refusal in the exit code, whichever came last", async () => {
     for (const failing of [1, 2]) {
       const { pass } = hub({

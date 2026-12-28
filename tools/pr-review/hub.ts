@@ -38,7 +38,7 @@ import { parsePublicScan, type PublicScan } from "./public-scan";
 import { RUN_TIMEOUT_MS, checkClaudeVersion, killProcessTree } from "./runner";
 import { loadHarnessStandards } from "./standards";
 import { REPO_ROOT, toolState } from "./tool-state";
-import { RefusalError, SHA_RE, parseRepo, type FileText, type HubConfig, type PhaseRefusalCode, type RepoPolicy } from "./types";
+import { RefusalError, SHA_RE, WRONG_BOT_USER, parseRepo, type FileText, type HubConfig, type PhaseRefusalCode, type RepoPolicy } from "./types";
 
 const APP_ID_RE = /^[0-9]{1,12}$/;
 
@@ -265,6 +265,7 @@ async function runPhases(hub: Hub, policy: RepoPolicy, pr: number, head: string)
   // the model wrote, and this process holds the key, so it does not read it.
   const b = parsePhaseB(await run("phase-b", await mint(hub, policy, "post")), head);
   if (b === null) return unposted(target, "error", "phase-b-failed");
+  if (b.status === "error") return unposted(target, "error", b.code);
   if (b.code !== null) return refused(b.code);
   return { ...target, status: "posted", code: null, event: b.event, counts: b.counts, reviewId: b.reviewId };
 }
@@ -301,7 +302,8 @@ async function reviewPull(hub: Hub, policy: RepoPolicy, pr: number, expectHead: 
   }
 }
 
-// The config's repositories in order, and each one's pull requests one after another.
+// The config's repositories in order, and each one's pull requests one after another. WRONG_BOT_USER ends
+// the pass, because the hub then cannot see its own reviews and would post on every pull request again.
 async function* passLines(hub: Hub): AsyncGenerator<HubLine> {
   for (const policy of hub.config.repos) {
     let pulls: number[];
@@ -317,7 +319,7 @@ async function* passLines(hub: Hub): AsyncGenerator<HubLine> {
     for (const pr of pulls) {
       const line = await reviewPull(hub, policy, pr, null);
       yield line;
-      if (line.code === "installation") return;
+      if (line.code === "installation" || line.code === WRONG_BOT_USER) return;
     }
   }
 }

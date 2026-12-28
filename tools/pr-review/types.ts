@@ -333,6 +333,12 @@ export class RefusalError extends Error {
   }
 }
 
+// A review went up, and GitHub names another author than the configured botUserId. Not a refusal, because
+// the review is there. It has a code of its own, which phase B prints, because with a wrong id every later
+// post is a second review too, and the hub has to stop on it.
+export const WRONG_BOT_USER = "wrong-bot-user-id";
+export class WrongBotUserError extends Error {}
+
 // The four items below are hoisted here because the plan defined each one twice, identically, in
 // files this task does not own (findings.ts/render.ts for the two Sets below; verdict.ts/render.ts
 // for LOAD_BEARING_SET; render.ts/github.ts for SHA_RE; app-auth.ts/github.ts for the owner/name

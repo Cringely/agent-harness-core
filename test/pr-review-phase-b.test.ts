@@ -536,7 +536,7 @@ describe("the phase-b command", () => {
   test("a post made under another account than the configured bot is an error that says it was posted", async () => {
     const github = privateRepo();
     expect(await start(io(github, { stdin: stdinOf({ botUserId: BOT_USER_ID + 1 }) }))).toBe(1);
-    expect([stdout, github.posts().length, stderr.length]).toEqual([[], 1, 1]);
+    expect([stdout, github.posts().length, stderr.length]).toEqual([['{"status":"error","code":"wrong-bot-user-id"}'], 1, 1]);
     expect(stderr[0]).toStartWith("error: the review was posted, but by another account than the configured botUserId");
   });
 

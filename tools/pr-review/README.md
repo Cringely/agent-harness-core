@@ -141,7 +141,7 @@ The title, the description and the linked issues come from that second read too,
 - `counts`, the number of findings at each severity, all zero on the same refusals.
 - `reviewId`, the posted review or `null`, and `headSha`.
 
-A usage error or anything unexpected, such as a failed GitHub read, prints no line and exits 1. The post is sent once and never tried again. When its answer is lost, that is such an exit 1 with a review that may exist, and the next run finds it and refuses with `already-reviewed`. A `botUserId` that is not the account GitHub posted the review under is such an exit 1 too, and there the next run would post a second review (see "One review per head"). The message behind a refusal or an error goes to stderr, under the same rules as for `phase-a`.
+A usage error or anything unexpected, such as a failed GitHub read, prints no line and exits 1. The post is sent once and never tried again. When its answer is lost, that is such an exit 1 with a review that may exist, and the next run finds it and refuses with `already-reviewed`. A `botUserId` that is not the account GitHub posted the review under is an exit 1 too, with the line `{"status":"error","code":"wrong-bot-user-id"}`, and there the next run would post a second review (see "One review per head"). The message behind a refusal or an error goes to stderr, under the same rules as for `phase-a`.
 
 **Refusals.** `working-directory`, `child-input`, `identity`, `tool-dirty`, `project-standards`, `issue-forbidden`, `wrong-repo` and `refused` mean what they do for `phase-a`. The rest, roughly in the order they are checked:
 
@@ -197,7 +197,8 @@ For a tool that merges, exit code 0 is not enough. It has to run `pr` with `--ex
 - `installation`, error: no token could be minted for another reason. GitHub did not answer, the installation is not limited to selected repositories, the App holds a permission it should not, or the installation has not accepted one the token asks for (see "Setup, once"). The pass stops there and reviews no later repository.
 - `unreadable`, error, on a line without a pull request: the repository's pull requests could not be listed. The pass goes on with the next one.
 - `phase-a-failed`, error: `phase-a` hit something unexpected, ran longer than 30 minutes, or printed too much. Nothing was posted.
-- `phase-b-failed`, error: the same for `phase-b`, with a limit of 10 minutes. A review may have been posted, so look at the pull request. The next run finds that review and skips the head.
+- `phase-b-failed`, error: the same for `phase-b`, with a limit of 10 minutes. A review may have been posted, so look at the pull request. The next run finds that review and skips the head, unless its author is not the account `botUserId` names. Compare the two before you run again.
+- `wrong-bot-user-id`, error: the review was posted, under another account than `botUserId` names. The hub cannot see its own reviews then, so the pass stops there and posts nothing more. Correct the id before the next run, which would otherwise review a head again and post a second review on it (see "One review per head").
 
 **The run directory.** Each review gets a directory of its own under `runs` in the state directory, named by its start time in UTC. It holds the model's answer (`model-run.json`), what each phase wrote to stderr (`phase-a.log`, `phase-b.log`) and the two empty directories the phases ran in. Look in the logs for the message behind a failed or refused phase. The hub never deletes any of it. It holds what the model wrote about repositories that may be private, and the logs can hold text GitHub sent, so keep it out of public places and delete old ones by hand. Nothing reads them again.
 
