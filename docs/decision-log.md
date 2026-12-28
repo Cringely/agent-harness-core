@@ -314,3 +314,21 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Flips if: that cost shows up often before the hub replaces `review`.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Topology and Failure modes that must fail closed.
 - Drafted by: the agent that built it. Decided by: that agent, following the approved plan, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: a diff that ends in a pure rename, a mode change or an empty file reads as cut (#146)
+
+- Choice: when the last section of a diff is one of those three, its file is listed as uncovered, which withholds approval.
+- Why: GitHub does not say where it stops writing a large diff. A binary file's section cut short looks exactly like one of the three, so the reviewer could approve a change it was never shown.
+- Rejected: accepting those cuts and naming them in the code, because an approval on an unseen change is what the check is for.
+- Accepted: one cut still passes, the one just before the note that a file's last line has no newline. What is left looks like any diff that ends in a changed line, and every changed line is shown.
+- Cost: the operator merges such a pull request by hand, one that only moves files included. One of 1,054 past commits ends that way.
+- Flips if: hand merges for moved files become common, or GitHub documents where it cuts a diff.
+- Drafted by: coordinator, from a review finding. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: a local action folder with both action.yml and action.yaml fails the pin scan (#146)
+
+- Choice: the CI pin scan reports a local action folder that holds both files at one commit, and does not read the second one.
+- Why: GitHub reads `action.yaml` only when there is no `action.yml`. When one side of a pull request deletes the first and the other edits the second, the merge runs a file the scan never read.
+- Rejected: scanning both files. It costs the same one extra request for each folder and more code, and no folder needs both.
+- Cost: a repository whose CI calls such a folder at the base commit fails every review until the operator merges its removal by hand.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.

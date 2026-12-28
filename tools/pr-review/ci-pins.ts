@@ -9,9 +9,22 @@
 // Not covered: a Dockerfile's base image, what a `run` line downloads, what a container's `options`
 // add to the docker command, what a pinned external action or workflow itself refers to, and a local
 // path that a second checkout step put in the workspace, where the repository's own file is read
-// instead. A duplicated key is not looked for either. Bun keeps the last one and does not say so, but
-// the runner's own reader refuses the file: read in its source for action files (actions/runner main,
-// 2026-12-28), not run, and assumed the same for workflow files.
+// instead.
+//
+// Nor is a file git merges from edits on both sides. Under .github/ the pull request's edit withholds
+// approval (verdict.ts). Elsewhere the file belongs to a local action, and an author who edits one can
+// already put any command in it.
+//
+// A duplicated key is not looked for either. Bun keeps the last one and does not say so.
+// - In a workflow file it cannot come from the pull request under review and be approved. Every workflow
+//   scanned here, a check's own and a local reusable one included, is a file directly under
+//   .github/workflows/ (workflowPathProblem), so the edit withholds approval.
+// - In an action file elsewhere the runner's own reader refuses it, read in its source (actions/runner
+//   main, 2026-12-28) and not run.
+// Two cases are left, and nobody here has read or tested what GitHub does with either. One is a workflow
+// file that already has one at the base commit, put there by a hand merge or before the repository was
+// enrolled. The reference Bun drops then goes unreported on every review. The other is a workflow file
+// that is a link to a file outside .github/, where an edit to that file does not withhold approval.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,7 +34,8 @@ import { extraWorkflowPaths, repoPathProblem, workflowPathProblem } from "./repo
 import type { RepoPolicy } from "./types";
 
 // Per scan. Without a cap, a head commit whose local actions call each other decides how many GitHub
-// requests one review makes. A real workflow calls a handful, and more than this is a problem, not a pass.
+// requests one review makes. A local action folder is one file here and two requests, one for each name
+// its metadata can have. A real workflow calls a handful, and more than this is a problem, not a pass.
 const MAX_FILES = 20;
 // Over all the files of one scan. It limits the memory a parse can take and what the child prints. It
 // does not limit the time: a merge key that lists one wide mapping over and over took Bun 1.3.14
@@ -216,8 +230,13 @@ async function follow(scan: Scan, from: Iterable<string>): Promise<void> {
     if (scan.reached.size === scan.maxFiles) return stop(`there are more than ${scan.maxFiles} files to scan`);
     scan.reached.add(path);
     let text = await scan.read(path);
-    // GitHub reads action.yaml when there is no action.yml.
-    if (text === null && workflowPathProblem(path) !== null) text = await scan.read(path.replace(/\.yml$/, ".yaml"));
+    // GitHub reads action.yaml when there is no action.yml. Beside one it is still a problem, since it
+    // runs in the merge once the other side deletes the action.yml.
+    if (workflowPathProblem(path) !== null) {
+      const other = await scan.read(path.replace(/\.yml$/, ".yaml"));
+      if (text !== null && other !== null) note("a local action folder holds both action.yml and action.yaml");
+      text ??= other;
+    }
     if (text === null) {
       scan.absent.add(path);
       if (scan.named.has(path)) noteMissing();
@@ -262,8 +281,7 @@ export async function collectPinProblems(
 // it: the base's workflow can call an action the head's does not, and run the head's copy of it. So a
 // file either side reaches is then read on the other side too, until neither reaches a new one. A copy
 // that is not there is no problem, since the merge may not have it either. Still not covered is a file
-// that only the merge has: one git joined from edits on both sides, or an action.yaml that runs because
-// one side deleted the action.yml this scan read on the other.
+// that only the merge has, joined by git from edits on both sides (see the header).
 export async function collectSidePinProblems(
   policy: RepoPolicy,
   sides: Record<"base" | "head", Read>,

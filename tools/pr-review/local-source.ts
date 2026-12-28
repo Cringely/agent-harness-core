@@ -1,7 +1,7 @@
 // A PrSource over two commits in a local repository, with no GitHub access. It exists for the
 // offline acceptance runs in tools/pr-review/acceptance/offline.ts, where the diff under review is
-// a historical one (round one of #98) or a fixture built on top of it, neither of which can be
-// opened as a pull request against master today.
+// a historical one (round one of #98) or a fixture built in a temporary clone, neither of which is a
+// pull request to read from GitHub.
 //
 // CI's result is not something a local repository knows, so the caller states it with `checks`,
 // and syntheticCiEvidence() turns that statement into CI evidence for the policy's required checks.
@@ -93,9 +93,9 @@ const FORMAT = ["--no-color", "--no-ext-diff", "--no-textconv", "--find-renames"
 
 // The files git lists as changed, both names of a rename included. A binary file has no counts there
 // and gets 0 and 0, as in GitHub's listing.
-function numstat(repoDir: string, from: string, to: string): ListedFile[] {
+function numstat(repoDir: string, from: string, to: string): Omit<ListedFile, "removed">[] {
   const fields = git(repoDir, [...DIFF, ...FORMAT, "--numstat", "-z", from, to]).split("\0");
-  const files: ListedFile[] = [];
+  const files: Omit<ListedFile, "removed">[] = [];
   // The last field is the empty one after the last NUL.
   for (let i = 0; i < fields.length - 1; i++) {
     const [added, deleted, ...rest] = fields[i]!.split("\t");
@@ -109,8 +109,11 @@ function numstat(repoDir: string, from: string, to: string): ListedFile[] {
 }
 
 function changedFileListing(repoDir: string, baseSha: string, headSha: string): ListedFile[] {
-  const listing = numstat(repoDir, baseSha, headSha);
-  const typeChanged = git(repoDir, [...DIFF, ...FORMAT, "--name-only", "-z", "--diff-filter=T", baseSha, headSha]).split("\0").filter(Boolean);
+  const withStatus = (status: string) =>
+    git(repoDir, [...DIFF, ...FORMAT, "--name-only", "-z", `--diff-filter=${status}`, baseSha, headSha]).split("\0").filter(Boolean);
+  const removed = withStatus("D");
+  const listing = numstat(repoDir, baseSha, headSha).map((file) => ({ ...file, removed: removed.includes(file.names[0]!) }));
+  const typeChanged = withStatus("T");
   if (typeChanged.length === 0) return listing;
   // For a type change the diff deletes the old file and creates the new one, where the listing compares
   // the two and leaves out a line they share. So its counts are taken against a tree with no files. Whole
@@ -121,8 +124,8 @@ function changedFileListing(repoDir: string, baseSha: string, headSha: string): 
   return listing.map((file) => {
     const name = file.names[0]!;
     if (!typeChanged.includes(name)) return file;
-    const inTree = (files: ListedFile[]) => files.find(({ names }) => names[0] === name);
-    return { names: file.names, added: inTree(creations)?.added, deleted: inTree(deletions)?.deleted };
+    const inTree = (files: Omit<ListedFile, "removed">[]) => files.find(({ names }) => names[0] === name);
+    return { ...file, added: inTree(creations)?.added, deleted: inTree(deletions)?.deleted };
   });
 }
 
