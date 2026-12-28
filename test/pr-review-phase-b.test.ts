@@ -461,6 +461,13 @@ describe("the phase-b command", () => {
     }
   });
 
+  test.each(["post", "comment-only"])("a pull request that is not open gets no review in %s mode", async (mode) => {
+    const github = privateRepo();
+    github.pull.state = "closed";
+    expect(await start(io(github, { stdin: stdinOf({ entry: entry({ mode }) }) }))).toBe(2);
+    expect([report().status, report().code, github.posts()]).toEqual(["refused", "not-open", []]);
+  });
+
   test("a second run on a reviewed head posts nothing", async () => {
     const github = privateRepo();
     expect(await start(io(github))).toBe(0);

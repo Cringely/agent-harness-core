@@ -146,7 +146,7 @@ A usage error or anything unexpected, such as a failed GitHub read, prints no li
 - `artifact-invalid`: the file is missing, is not a regular file, or does not hold exactly what `phase-a` writes.
 - `artifact-mismatch`: the file is for another repository, pull request, head or tool revision than the ones asked for. Nothing has been read from GitHub at this point.
 - `head-moved` and `base-changed`: the pull request is no longer at the commits the model reviewed, or left them just before posting. That is checked before and again after the listing of reviews behind `already-reviewed` is read, so only the post itself follows it.
-- `public-scan-unavailable`, `provenance-form`, `identity-hit`, `public-scan-hit` and `not-open`: see "Refusals". `not-open` also covers a pull request closed or merged while the run was going, in `comment-only` mode too. A rerun on the same head would end in `provenance-form`, `identity-hit` or `public-scan-hit` again, so the hub will record those three and not run the model on that head again.
+- `public-scan-unavailable`, `provenance-form`, `identity-hit`, `public-scan-hit` and `not-open`: see "Refusals". `not-open` is for any pull request that is closed or merged, before the run or during it, in `comment-only` mode too. A rerun on the same head would end in `provenance-form`, `identity-hit` or `public-scan-hit` again, so the hub will record those three and not run the model on that head again.
 - `visibility-changed`: the repository was made public or private while the run was going, or GitHub did not say which it is.
 - `already-reviewed`: the App already has a review on this head (see "One review per head").
 
@@ -195,7 +195,7 @@ A refusal exits 2 and posts nothing. The reasons, roughly in the order the tool 
 - The repository is public and no `--terms` list was given. The model does not run. Only a clear answer from GitHub that the repository is private skips this check and the next one.
 - The repository is public and the review carries a listed term (see "The public-repository scan" below). This applies to dry runs too, and the same fields are blanked.
 - The model's summary, or a finding's title or detail, holds a line that could be read as the provenance line (see "What it is"). This applies to dry runs too, and the same fields are blanked. The prompt tells the model not to write one, but a pull request whose text still gets it to ends here, with nothing posted and so no approval.
-- A posting run against a pull request that is not open, unless the run is `--comment-only` or the repository's `mode` is `comment-only`.
+- A posting run against a pull request that is not open, unless it is a `review` run with `--comment-only`. A repository's `comment-only` mode does not lift this by itself, and `phase-b` has no such exception.
 - A posting run when the App already has a review on the head commit (see "One review per head").
 - `--expect-head` was given and the fetched head does not match it. `snapshot` prints nothing, and `review` never reaches the model.
 

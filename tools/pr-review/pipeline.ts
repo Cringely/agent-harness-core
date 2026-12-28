@@ -285,8 +285,9 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     }
   }
   if (deps.poster === null) return outcome("dry-run", null, null, body, findings, reviewerDiagnostic);
-  if (snapshot.isOpen !== true && options.commentOnly !== true && deps.policy.mode !== "comment-only") {
-    const reason = "the pull request is not open; only a run limited to COMMENT reviews may post to it";
+  // The exception is the review command's --comment-only flag alone. The policy's mode does not open it.
+  if (snapshot.isOpen !== true && options.commentOnly !== true) {
+    const reason = "the pull request is not open; only a review run with --comment-only may post to it";
     return outcome("refused", { code: "not-open", reason }, null, body, findings, reviewerDiagnostic);
   }
   // With dismiss_stale_reviews_on_push an approval on an old commit would not count anyway, but a

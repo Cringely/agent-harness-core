@@ -315,6 +315,16 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Topology and Failure modes that must fail closed.
 - Drafted by: the agent that built it. Decided by: that agent, following the approved plan, as a logged reversible default the coordinator or operator may overturn.
 
+## 2026-12-28: phase B refuses a pull request that is not open, in comment-only mode too (#146)
+
+- Choice: `phase-b` refuses with `not-open` whatever the repository's mode. `review` keeps its exception for a run with the `--comment-only` flag until that command is retired. The mode alone no longer opens it there.
+- Why: the spec's failure table refuses there with no exception, and the hub reviews a pull request to get it merged.
+- Rejected: dropping the exception from `review` as well. It is one condition, and a person can still use it to have a merged pull request reviewed afterwards.
+- Cost: `review` on a closed pull request of a `comment-only` repository needs the flag, where the mode used to be enough.
+- Flips if: the hub is asked to review merged pull requests.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Failure modes that must fail closed.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn. That `review` now needs the flag was the choice of the agent that built it, on the same terms.
+
 ## 2026-12-28: a diff that ends in a pure rename, a mode change or an empty file reads as cut (#146)
 
 - Choice: when the last section of a diff is one of those three, its file is listed as uncovered, which withholds approval.

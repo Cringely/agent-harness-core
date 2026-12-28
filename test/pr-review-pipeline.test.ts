@@ -340,10 +340,12 @@ describe("runReview(): the policy's mode", () => {
     }
   });
 
-  test("a comment-only entry may comment on a pull request that is not open, and an unknown mode may not", async () => {
+  // Only the review command's own flag lets a COMMENT onto one.
+  test.each([["comment-only"], ["post"], [undefined]])("the mode %p does not let a review onto a pull request that is not open", async (mode) => {
+    const poster = new FakePoster();
     const source = { snapshot: async () => snapshot({ isOpen: false }) };
-    expect((await runReview(deps({ source, ...limited("comment-only") }), OPTIONS)).status).toBe("posted");
-    expect((await runReview(deps({ source, ...limited(undefined) }), OPTIONS)).refusalCode).toBe("not-open");
+    expect((await runReview(deps({ source, poster, ...limited(mode) }), OPTIONS)).refusalCode).toBe("not-open");
+    expect(poster.posts).toEqual([]);
   });
 });
 
