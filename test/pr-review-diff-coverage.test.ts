@@ -1,7 +1,8 @@
 // Tests for tools/pr-review/diff-coverage.ts. What matters: a changed file the diff never showed is
 // always reported, whatever names the pull request's author gave the files it did show, and so is a
-// file whose section was cut short. The strings below are git's own output for those names. test/pr-review-local-source.test.ts runs the same names
-// through a real git.
+// file whose section was cut short or shows other line counts than the listing gives. The strings
+// below are git's own output. test/pr-review-local-source.test.ts runs the same names through a real
+// git.
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -15,19 +16,22 @@ const modified = (path: string) => `diff --git a/${path} b/${path}\n${BODY}`;
 const renamed = (header: string, from: string, to: string) =>
   lines(`diff --git ${header}`, "similarity index 100%", `rename from ${from}`, `rename to ${to}`);
 
+// One entry of the changed-file listing.
+const listed = (added: unknown, deleted: unknown, ...names: string[]) => ({ names, added, deleted });
+
 const DIFF_AB = modified("a.ts") + modified("b.ts");
 const RENAME_DIFF = renamed("a/old.md b/new.md", "old.md", "new.md");
 
 describe("uncoveredDiffPaths()", () => {
-  test("every changed path with a header is covered", () => expect(uncoveredDiffPaths(DIFF_AB, ["a.ts", "b.ts"])).toEqual([]));
-  test("a changed path with no header is uncovered", () => expect(uncoveredDiffPaths(DIFF_AB, ["a.ts", "c.ts"])).toEqual(["c.ts"]));
-  test("a renamed file's previous path is covered by its rename header", () => expect(uncoveredDiffPaths(RENAME_DIFF, ["new.md", "old.md"])).toEqual([]));
+  test("every changed path with a header is covered", () => expect(uncoveredDiffPaths(DIFF_AB, [listed(1, 1, "a.ts"), listed(1, 1, "b.ts")])).toEqual([]));
+  test("a changed path with no header is uncovered", () => expect(uncoveredDiffPaths(DIFF_AB, [listed(1, 1, "a.ts"), listed(1, 1, "c.ts")])).toEqual(["c.ts"]));
+  test("a renamed file's previous path is covered by its rename header", () => expect(uncoveredDiffPaths(RENAME_DIFF, [listed(0, 0, "new.md", "old.md")])).toEqual([]));
   test("a quoted path with a space and an escaped quote is covered", () => {
     const diff = lines(String.raw`diff --git "a/x y\"z.md" "b/x y\"z.md"`, "old mode 100644", "new mode 100755");
-    expect(uncoveredDiffPaths(diff, ['x y"z.md'])).toEqual([]);
+    expect(uncoveredDiffPaths(diff, [listed(0, 0, 'x y"z.md')])).toEqual([]);
   });
-  test("a null diff leaves every changed file uncovered", () => expect(uncoveredDiffPaths(null, ["a.ts"])).toEqual(["a.ts"]));
-  test("an empty diff leaves every changed file uncovered", () => expect(uncoveredDiffPaths("", ["a.ts"])).toEqual(["a.ts"]));
+  test("a null diff leaves every changed file uncovered", () => expect(uncoveredDiffPaths(null, [listed(1, 1, "a.ts")])).toEqual(["a.ts"]));
+  test("an empty diff leaves every changed file uncovered", () => expect(uncoveredDiffPaths("", [listed(1, 1, "a.ts")])).toEqual(["a.ts"]));
 
   // C5: the compare diff carried all 305 files where the comparison's JSON stopped at 300.
   describe("the 305-file capture", () => {
@@ -36,20 +40,90 @@ describe("uncoveredDiffPaths()", () => {
       compare_diff: string;
       compare_json_files_length: number;
     };
+    // The capture kept the names only. Its diff adds each file with one line.
+    const listing = capture.changed_files.map((name) => listed(1, 0, name));
 
     test("the 305-file capture's shape is handled as C5 recorded it", () => {
       expect(capture.changed_files.length).toBe(305);
-      expect(uncoveredDiffPaths(capture.compare_diff, capture.changed_files)).toEqual([]);
+      expect(uncoveredDiffPaths(capture.compare_diff, listing)).toEqual([]);
     });
 
     test("the same diff cut to the 300 files the JSON lists leaves the other five uncovered", () => {
       const cut = capture.compare_diff.slice(0, capture.compare_diff.indexOf("diff --git a/many/f301.txt "));
-      expect(uncoveredDiffPaths(cut, capture.changed_files)).toEqual(capture.changed_files.slice(capture.compare_json_files_length));
+      expect(uncoveredDiffPaths(cut, listing)).toEqual(capture.changed_files.slice(capture.compare_json_files_length));
     });
   });
 });
 
-const paths = (diff: string) => [...diffHeaderPaths(diff)].sort();
+describe("a file is covered only by the line counts its listing gives", () => {
+  const MODE = lines("diff --git a/x b/x", "old mode 100644", "new mode 100755");
+  const INDEX = lines("index 1111111..2222222", "--- a/x", "+++ b/x");
+  const HUNK1 = lines("@@ -1,2 +1,2 @@", " same", "-old", "+new");
+  const HUNK2 = lines("@@ -9 +9,2 @@ f()", "-old", "+new", "+more");
+  const isCovered = (diff: string, added: unknown, deleted: unknown) => uncoveredDiffPaths(diff, [listed(added, deleted, "x")]).length === 0;
+
+  // Every place this diff can be cut, the ends of its hunks and the one before its index line included.
+  test("a diff cut anywhere leaves its last file uncovered", () => {
+    const start = modified("z.ts").length;
+    const diff = modified("z.ts") + MODE + INDEX + HUNK1 + HUNK2;
+    const covering = Array.from({ length: diff.length - start }, (_, i) => start + i + 1).filter((end) => isCovered(diff.slice(0, end), 3, 2));
+    expect(covering).toEqual([diff.length]);
+  });
+
+  test("the added and the deleted count each have to match, and in that order", () => {
+    const diff = MODE + INDEX + HUNK1 + HUNK2;
+    expect(isCovered(diff, 3, 2)).toBe(true);
+    for (const [added, deleted] of [[2, 2], [4, 2], [3, 1], [3, 3], [2, 3], [0, 0]]) expect(isCovered(diff, added, deleted)).toBe(false);
+  });
+
+  test("a rename's one pair of counts holds for both of its names", () => {
+    const diff = lines("diff --git a/y b/x", "similarity index 90%", "rename from y", "rename to x") + INDEX + HUNK1;
+    expect(uncoveredDiffPaths(diff, [listed(1, 1, "x", "y")])).toEqual([]);
+    expect(uncoveredDiffPaths(diff, [listed(3, 2, "x", "y")])).toEqual(["x", "y"]);
+  });
+
+  test("a type change is counted over its two sections, so one alone does not cover it", () => {
+    const deletion = lines("diff --git a/x b/x", "deleted file mode 100644", "index 1111111..0000000", "--- a/x", "+++ /dev/null", "@@ -1,2 +0,0 @@", "-a", "-b");
+    const creation = lines("diff --git a/x b/x", "new file mode 120000", "index 0000000..2222222", "--- /dev/null", "+++ b/x", "@@ -0,0 +1 @@", "+c");
+    expect(isCovered(deletion + creation, 1, 2)).toBe(true);
+    expect(isCovered(creation + deletion, 1, 2)).toBe(true);
+    expect(isCovered(deletion, 1, 2)).toBe(false);
+    expect(isCovered(creation, 1, 2)).toBe(false);
+  });
+
+  test.each([[undefined], [null], [-1], [0.5], [Number.NaN], ["0"]])("a count of %p covers nothing, not even a section with no lines", (count) => {
+    expect(isCovered(MODE, 0, 0)).toBe(true);
+    expect(isCovered(MODE, count, 0)).toBe(false);
+    expect(isCovered(MODE, 0, count)).toBe(false);
+  });
+
+  // GitHub lists a binary file with 0 and 0 too, so a count of 0 cannot say that nothing is missing.
+  const X = "diff --git a/x b/x";
+  const CHANGED = "index 1111111..2222222";
+  test.each([
+    ["the header alone", X],
+    ["a new file with no index line", X, "new file mode 100644"],
+    ["an index line with nothing after it", X, `${CHANGED} 100644`],
+    ["the same after a mode change", X, "old mode 100644", "new mode 100755", CHANGED],
+    ["an edited rename with no index line", "diff --git a/y b/x", "similarity index 90%", "rename from y", "rename to x"],
+    ["the same after a mode change", "diff --git a/y b/x", "old mode 100644", "new mode 100755", "similarity index 90%", "rename from y", "rename to x"],
+  ])("a file listed with no lines is uncovered when its section does not say why: %s", (_label, ...section) => {
+    expect(isCovered(lines(...section) + modified("z.ts"), 0, 0)).toBe(false);
+  });
+
+  test.each([
+    ["a mode change", X, "old mode 100644", "new mode 100755"],
+    ["a pure rename", "diff --git a/y b/x", "similarity index 100%", "rename from y", "rename to x"],
+    ["a new empty file", X, "new file mode 100644", "index 0000000..e69de29"],
+    ["a deleted empty file", X, "deleted file mode 100644", "index e69de29..0000000"],
+    ["a binary file", X, `${CHANGED} 100644`, "Binary files a/x and b/x differ"],
+  ])("a file listed with no lines is covered when its section says why: %s", (_label, ...section) => {
+    expect(isCovered(lines(...section) + modified("z.ts"), 0, 0)).toBe(true);
+    expect(isCovered(lines(...section) + modified("z.ts"), 1, 0)).toBe(false);
+  });
+});
+
+const paths = (diff: string) => [...diffHeaderPaths(diff).keys()].sort();
 
 describe("diffHeaderPaths()", () => {
 
@@ -113,7 +187,7 @@ describe("diffHeaderPaths()", () => {
   // git copies from a file the change also edits, and that edit has a header of its own.
   test("a copy covers its destination, not its source", () => {
     const diff = lines("diff --git a/src.ts b/dst.ts", "similarity index 100%", "copy from src.ts", "copy to dst.ts");
-    expect(uncoveredDiffPaths(diff, ["dst.ts", "src.ts"])).toEqual(["src.ts"]);
+    expect(uncoveredDiffPaths(diff, [listed(0, 0, "dst.ts", "src.ts")])).toEqual(["src.ts"]);
   });
 
   test("a leading byte-order mark stays part of the name", () => {
@@ -126,7 +200,7 @@ describe("diffHeaderPaths()", () => {
   test("a name that is not UTF-8 is never covered", () => {
     const lost = String.fromCharCode(0xfffd);
     const quoted = lines(String.raw`diff --git "a/\377.ts" "b/\377.ts"`) + BODY;
-    expect(uncoveredDiffPaths(quoted + modified(`${lost}.ts`), [`${lost}.ts`])).toEqual([`${lost}.ts`]);
+    expect(uncoveredDiffPaths(quoted + modified(`${lost}.ts`), [listed(1, 1, `${lost}.ts`)])).toEqual([`${lost}.ts`]);
   });
 
   test.each([
@@ -140,7 +214,8 @@ describe("diffHeaderPaths()", () => {
   });
 });
 
-// Every case is the file's section and then a whole one for z.ts, so only the counts can tell.
+// Every case is the file's section and then a whole one for z.ts, so only the section's own lines can
+// tell.
 describe("a section is covered only when it is whole", () => {
   const TOP = ["diff --git a/x b/x", "index 1111111..2222222 100644", "--- a/x", "+++ b/x"];
   const inMiddle = (...section: string[]) => paths(lines(...section) + modified("z.ts"));
@@ -208,17 +283,5 @@ describe("a section is covered only when it is whole", () => {
     expect(paths(deletion + creation)).toEqual(["x"]);
     expect(paths(deletion + creation.replace("+b\n", ""))).toEqual([]);
     expect(paths(deletion.replace("-a\n", "") + creation)).toEqual([]);
-  });
-
-  // Every place this diff can be cut. The ones that still read as whole are what the file's opening
-  // comment names: before a content change was announced, and where one hunk ends.
-  test("a diff cut anywhere else leaves its last file uncovered", () => {
-    const mode = lines("diff --git a/x b/x", "old mode 100644", "new mode 100755");
-    const first = lines("index 1111111..2222222", "--- a/x", "+++ b/x", "@@ -1,2 +1,2 @@", " same", "-old", "+new");
-    const second = lines("@@ -9 +9 @@ f()", "-old", "+new");
-    const diff = modified("z.ts") + mode + first + second;
-    const start = modified("z.ts").length;
-    const covered = Array.from({ length: diff.length - start }, (_, i) => start + i + 1).filter((end) => diffHeaderPaths(diff.slice(0, end)).has("x"));
-    expect(covered).toEqual([mode, mode + first, mode + first + second].map((part) => start + part.length));
   });
 });

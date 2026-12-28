@@ -22,7 +22,7 @@ const HARNESS = [{ path: "core/claude/rules/fix-quality.md", content: "HARNESS T
 const POLICY: RepoPolicy = { ...EXAMPLE_POLICY, repo: "owner/name" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-type FileEntry = { filename: string; previous_filename?: string; status?: string };
+type FileEntry = { filename: string; previous_filename?: string; status?: string; additions?: number; deletions?: number };
 
 const PAGE1: FileEntry[] = [
   ...Array.from({ length: 99 }, (_, i) => ({ filename: `src/f${i}.ts`, status: "modified" })),
@@ -203,18 +203,28 @@ describe("GitHubClient.snapshot()", () => {
     expect((await client(fakeGitHub({ pull })).snapshot()).changedFilesComplete).toBe(false);
   });
 
+  const compareDiffText =
+    "diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1,2 @@\n-old\n+new\n+more\n" +
+    "diff --git a/docs/old.md b/docs/new.md\nsimilarity index 100%\nrename from docs/old.md\nrename to docs/new.md\n";
+
   test("names the changed files the compare diff has no header for, a rename's previous name included", async () => {
     const pages = [[
-      { filename: "src/a.ts", status: "modified" },
-      { filename: "docs/new.md", previous_filename: "docs/old.md", status: "renamed" },
-      { filename: "src/left-out.ts", status: "modified" },
-      { filename: "docs/left-out-new.md", previous_filename: "docs/left-out-old.md", status: "renamed" },
+      { filename: "src/a.ts", status: "modified", additions: 2, deletions: 1 },
+      { filename: "docs/new.md", previous_filename: "docs/old.md", status: "renamed", additions: 0, deletions: 0 },
+      { filename: "src/left-out.ts", status: "modified", additions: 1, deletions: 1 },
+      { filename: "docs/left-out-new.md", previous_filename: "docs/left-out-old.md", status: "renamed", additions: 0, deletions: 0 },
     ]];
-    const compareDiffText =
-      "diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n" +
-      "diff --git a/docs/old.md b/docs/new.md\nsimilarity index 100%\nrename from docs/old.md\nrename to docs/new.md\n";
     const snap = await client(fakeGitHub({ pages, compareDiffText, pull: pullWith({ changed_files: 4 }) })).snapshot();
     expect(snap.uncoveredDiffPaths).toEqual(["src/left-out.ts", "docs/left-out-new.md", "docs/left-out-old.md"]);
+  });
+
+  test("names the changed files whose listed line counts are not the compare diff's, or are missing", async () => {
+    const pages = [[
+      { filename: "src/a.ts", status: "modified", additions: 3, deletions: 1 },
+      { filename: "docs/new.md", previous_filename: "docs/old.md", status: "renamed" },
+    ]];
+    const snap = await client(fakeGitHub({ pages, compareDiffText, pull: pullWith({ changed_files: 2 }) })).snapshot();
+    expect(snap.uncoveredDiffPaths).toEqual(["src/a.ts", "docs/new.md", "docs/old.md"]);
   });
 
   test("a compare diff GitHub would not give leaves every changed file uncovered", async () => {

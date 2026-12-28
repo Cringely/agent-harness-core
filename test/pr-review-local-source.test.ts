@@ -87,8 +87,8 @@ describe("LocalGitSource.snapshot()", () => {
   });
 
   // Two commits built through the index alone, because Windows cannot create most of these files.
-  // One entry per kind of change: an edit, a mode change, a deletion, a rename, a submodule and new
-  // files whose names git quotes or whose names imitate a header.
+  // One entry per kind of change: an edit, a mode change, a deletion, a rename, an edited copy of
+  // the renamed file, a submodule and new files whose names git quotes or whose names imitate a header.
   function makeOddlyNamedChange() {
     const { dir, base } = makeRepo();
     const run = (stdin: string | Buffer, ...args: string[]) => {
@@ -102,7 +102,8 @@ describe("LocalGitSource.snapshot()", () => {
       return run("", "commit-tree", run("", "write-tree"), "-p", parent, "-m", "m");
     };
     const NONE = "0".repeat(40);
-    const long = blob(Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n"));
+    const longText = Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n");
+    const long = blob(longText);
     const from = commit(base, [
       ["100644", blob("one\n\nsame\n"), "foo b/bar"],
       ["100644", blob("run"), "run me.sh"],
@@ -116,13 +117,14 @@ describe("LocalGitSource.snapshot()", () => {
       ["0", NONE, 'quo"te'],
       ["0", NONE, "foo"],
       ["100644", long, "bar b/foo b/bar"],
+      ["100644", blob(`${longText}\nmore`), "foo again"],
       ["160000", base, "sub module"],
       ...added.map((path, i): [string, string, string] => ["100644", blob(i === 0 ? "" : path), path]),
     ]);
     // One more commit adding a file whose name is the single byte 0xFF, which is not UTF-8.
     run(Buffer.concat([Buffer.from(`100644 ${blob("x")}\t`), Buffer.of(0xff, 0)]), "update-index", "-z", "--index-info");
     const toUnreadableName = run("", "commit-tree", run("", "write-tree"), "-p", to, "-m", "m");
-    return { dir, from, to, toUnreadableName, changed: ["foo b/bar", "run me.sh", 'quo"te', "foo", "bar b/foo b/bar", "sub module", ...added].sort() };
+    return { dir, from, to, toUnreadableName, changed: ["foo b/bar", "run me.sh", 'quo"te', "foo", "bar b/foo b/bar", "foo again", "sub module", ...added].sort() };
   }
 
   test("the diff covers every changed file, whatever its name", async () => {
@@ -137,11 +139,15 @@ describe("LocalGitSource.snapshot()", () => {
     const { dir, from, to, changed } = makeOddlyNamedChange();
     // Git writes the sections and the names in one order.
     const sections = `${git(dir, "diff", "--no-renames", from, to)}\n`.split(/^(?=diff --git )/m);
-    const names = git(dir, "diff", "--no-renames", "--name-only", "-z", from, to).split("\0").filter(Boolean);
+    const listing = git(dir, "diff", "--no-renames", "--numstat", "-z", from, to).split("\0").filter(Boolean).map((entry) => {
+      const [added, deleted, ...name] = entry.split("\t");
+      return { names: [name.join("\t")], added: Number(added), deleted: Number(deleted) };
+    });
+    const names = listing.flatMap((file) => file.names);
     expect([...names].sort()).toEqual(changed);
     expect(sections.length).toBe(names.length);
     for (const [i, name] of names.entries()) {
-      expect(uncoveredDiffPaths(sections.filter((_, j) => j !== i).join(""), names)).toEqual([name]);
+      expect(uncoveredDiffPaths(sections.filter((_, j) => j !== i).join(""), listing)).toEqual([name]);
     }
   });
 
@@ -162,7 +168,12 @@ describe("LocalGitSource.snapshot()", () => {
       "filled.txt": ["", "a\n"],
       "empty-deleted.txt": ["", null],
       "to-link.txt": ["a\n", null],
+      "to-link-with-a-line-kept.txt": ["a\nb", null],
+      "to-link.bin": [Buffer.from([0, 1]), null],
+      "before.txt": [`${Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n")}\n`, null],
+      "after.txt": [null, `${Array.from({ length: 20 }, (_, i) => `line ${i === 9 ? "nine" : i}`).join("\n")}\nmore`],
     };
+    const LINKS: Record<string, string> = { "to-link.txt": "a\n", "to-link-with-a-line-kept.txt": "b", "to-link.bin": "b" };
     const commit = (side: 0 | 1) => {
       for (const [path, pair] of Object.entries(contents)) {
         const content = pair[side];
@@ -170,8 +181,13 @@ describe("LocalGitSource.snapshot()", () => {
         else write(dir, path, content);
       }
       git(dir, "add", "-A");
-      // A link through the index, because Windows needs a privilege to create one.
-      if (side === 1) git(dir, "update-index", "--add", "--cacheinfo", `120000,${git(dir, "rev-parse", "HEAD:to-link.txt")},to-link.txt`);
+      // Links through the index, because Windows needs a privilege to create one.
+      if (side === 1) {
+        for (const [path, target] of Object.entries(LINKS)) {
+          write(dir, ".git/link-target", target);
+          git(dir, "update-index", "--add", "--cacheinfo", `120000,${git(dir, "hash-object", "-w", "--no-filters", ".git/link-target")},${path}`);
+        }
+      }
       git(dir, "commit", "-q", "-m", "m");
     };
     commit(0);
@@ -179,6 +195,34 @@ describe("LocalGitSource.snapshot()", () => {
     const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot();
     expect([...snap.changedFiles].sort()).toEqual(Object.keys(contents).sort());
     expect(snap.diff!.split("diff --git a/to-link.txt b/to-link.txt\n").length).toBe(3);
+    expect(snap.diff).toContain("rename from before.txt\n");
+    expect(snap.uncoveredDiffPaths).toEqual([]);
+  });
+
+  // On Windows git reads a backslash in a path argument as a slash.
+  test("a type change is counted whatever the file's name", async () => {
+    const { dir } = makeRepo();
+    git(dir, "config", "core.protectNTFS", "false");
+    for (const [mode, content] of [["100644", "a\nb"], ["120000", "b"]] as const) {
+      write(dir, ".git/content", content);
+      git(dir, "update-index", "--add", "--cacheinfo", `${mode},${git(dir, "hash-object", "-w", "--no-filters", ".git/content")},a\\link`);
+      git(dir, "commit", "-q", "-m", "m");
+    }
+    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot();
+    expect(snap.changedFiles).toEqual(["a\\link"]);
+    expect(snap.uncoveredDiffPaths).toEqual([]);
+  });
+
+  // Git for Windows sets a text conversion for .doc, .pdf and .rtf files itself.
+  test("a text conversion the operator has set up does not replace the content", async () => {
+    const { dir } = makeRepo();
+    git(dir, "config", "diff.fixture.textconv", "echo converted");
+    write(dir, ".git/info/attributes", "*.ts diff=fixture\n*.bin diff=fixture\n");
+    write(dir, "src/a.ts", "export const a = 3;\n");
+    write(dir, "blob.bin", Buffer.from([0x00, 0x03]));
+    git(dir, "commit", "-q", "-a", "-m", "m");
+    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot();
+    expect(snap.diff).toContain("+export const a = 3;\n");
     expect(snap.uncoveredDiffPaths).toEqual([]);
   });
 
