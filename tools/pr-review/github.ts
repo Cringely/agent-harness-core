@@ -1,4 +1,5 @@
-// The live PrSource and ReviewPoster, over the GitHub REST API with the App's installation token.
+// The live PrSource and ReviewPoster, over the GitHub REST API with the App's installation token, and the
+// hub's CandidateReader over the same requests.
 // One token is minted on first use and serves the whole run; it lives in this object and nowhere else.
 //
 // Refused outright, before any review: a pull request from a fork (its author has no write access
@@ -18,7 +19,8 @@
 // posting, is what catches a push landing after this function returns.
 
 import { GITHUB_API, githubHeaders } from "./app-auth";
-import { boundRunIds } from "./check-binding";
+import type { CandidateFacts } from "./candidates";
+import { bindRequiredChecks, boundRunIds } from "./check-binding";
 import { collectSidePinProblems } from "./ci-pins";
 import { uncoveredDiffPaths, type ListedFile } from "./diff-coverage";
 import { extraWorkflowPaths, policyPathsProblem } from "./repo-policy";
@@ -281,15 +283,128 @@ export async function fetchCiEvidence(
   return ci;
 }
 
+// #146: told by the bot's user id and account type, never its login, which can be changed. A dismissed
+// review counts. If it did not, anyone who can dismiss one could have the same commit reviewed again
+// until a run approved it. A failed read, or a listing that cannot be read whole, is an error.
+async function appReviewExists(get: GetJson, args: { repo: string; pr: number; botUserId: number; headSha: string }): Promise<boolean> {
+  const { repo, pr, botUserId, headSha } = args;
+  // No account has such an id, so every review would read as someone else's.
+  if (!Number.isSafeInteger(botUserId) || botUserId < 1) throw new Error("the App's bot user id must be a positive whole number");
+  const reviews = await plainListing(get, `/repos/${repo}/pulls/${pr}/reviews`, "review", (value) => {
+    const review = objectOf(value, "a review");
+    const user = nullOr(review.user, "a review's author", objectOf);
+    const author = user === null ? null : { id: positiveOf(user.id, "a review's author"), type: textOf(user.type, "a review's author") };
+    return {
+      id: positiveOf(review.id, "a review's id"),
+      byApp: author !== null && author.id === botUserId && author.type === "Bot",
+      commitId: nullOr(review.commit_id, "a review's commit", textOf),
+    };
+  });
+  return reviews.some((review) => review.byApp && review.commitId === headSha);
+}
+
 const LINKED_ISSUE_UNREADABLE =
   "a linked issue or its comments could not be read, so the review would not see what the change has to do; nothing was posted";
 
 const contentsPath = (repo: string, path: string, ref: string) =>
   `/repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${ref}`;
 
-export class GitHubClient implements PrSource, ReviewPoster {
+// Requests with one installation token, minted on first use.
+class GitHubRequests {
   private token: InstallationToken | null = null;
-  private readonly fetchImpl: typeof fetch;
+
+  constructor(
+    private readonly minter: TokenMinter,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  protected async request(method: "GET" | "POST", path: string, accept: string, body?: unknown): Promise<Response> {
+    if (this.token === null) this.token = await this.minter.mint();
+    const headers = { ...githubHeaders(`Bearer ${this.token.token}`), Accept: accept };
+    return this.fetchImpl(`${GITHUB_API}${path}`, {
+      method,
+      headers: body === undefined ? headers : { ...headers, "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      // A10.6, extended here: every request carries the installation token, so it fails closed on
+      // any redirect (same reasoning as app-auth.ts's JWT- and token-bearing calls) rather than
+      // risking the Authorization header on a redirect target this tool never chose.
+      redirect: "error",
+    });
+  }
+
+  protected async json<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+    const response = await this.request(method, path, "application/vnd.github+json", body);
+    if (!response.ok) throw new Error(await describeFailure(method, path, response));
+    return (await response.json()) as T;
+  }
+}
+
+// What the hub reads to choose what to review (#146). Of the text an author wrote it uses only the names of
+// branches, and it hands on none of those but the base's. Anything it cannot read is an error, never a
+// fact, so a failed read ends as a pull request not reviewed.
+export class CandidateReader extends GitHubRequests {
+  private readonly repo: string;
+
+  // The minter's token only has to read. The hub mints it with the read profile.
+  constructor(options: { repo: string; minter: TokenMinter; fetchImpl?: typeof fetch }) {
+    super(options.minter, options.fetchImpl);
+    if (parseRepo(options.repo) === null) throw new Error("the repository must be given as owner/name");
+    this.repo = options.repo;
+  }
+
+  private readonly get: GetJson = (path) => this.json("GET", path);
+
+  private async repository() {
+    return repositoryFacts(await this.json("GET", `/repos/${this.repo}`));
+  }
+
+  async defaultBranch(): Promise<string> {
+    return (await this.repository()).defaultBranch;
+  }
+
+  // The open pull requests into that branch, oldest first, so that a daily cap leaves out the newest. The
+  // base is compared here and not with GitHub's own filter, which answers a branch name it does not
+  // understand with an empty list and no error.
+  async listOpenPulls(defaultBranch: string): Promise<number[]> {
+    const pulls = await plainListing(this.get, `/repos/${this.repo}/pulls?state=open&sort=created&direction=asc`, "open pull request", (value) => {
+      const pull = objectOf(value, "a pull request");
+      const base = objectOf(pull.base, "a pull request's base");
+      return { id: positiveOf(pull.id, "a pull request's id"), number: positiveOf(pull.number, "a pull request's number"), baseRef: textOf(base.ref, "a pull request's base") };
+    });
+    return pulls.filter((pull) => pull.baseRef === defaultBranch).map((pull) => pull.number).sort((a, b) => a - b);
+  }
+
+  // CI is bound and combined by the functions phase B's verification uses, so what counts as passed here is
+  // what counts there. CI and the reviews are left unread for a pull request decideCandidate() skips before
+  // it looks at them: a fork's CI cannot be bound, and asking would turn its skip into a failed read.
+  async facts(pr: number, policy: RepoPolicy, botUserId: number): Promise<Omit<CandidateFacts, "recordedRefusal" | "capReached">> {
+    const { repo } = this;
+    const { repoId, defaultBranch } = await this.repository();
+    const pull = objectOf(await this.get(`/repos/${repo}/pulls/${pr}`), "a pull request");
+    const head = objectOf(pull.head, "a pull request's head");
+    const headRepo = nullOr(head.repo, "a pull request's head repository", objectOf);
+    const headSha = textOf(head.sha, "a pull request's head commit");
+    if (!SHA_RE.test(headSha)) throw unreadable("a pull request's head commit");
+    if (typeof pull.draft !== "boolean") throw unreadable("a pull request's draft state");
+    const known = {
+      state: textOf(pull.state, "a pull request's state"),
+      draft: pull.draft,
+      baseRef: textOf(objectOf(pull.base, "a pull request's base").ref, "a pull request's base"),
+      defaultBranch,
+      headRepoId: headRepo === null ? null : positiveOf(headRepo.id, "a pull request's head repository"),
+      repoId,
+      headSha,
+    };
+    if (known.state !== "open" || known.draft || known.baseRef !== defaultBranch || known.headRepoId !== repoId) {
+      return { ...known, ci: { failed: [], incomplete: ["CI was not read"] }, appReviewedHead: false };
+    }
+    const headRef = textOf(head.ref, "a pull request's head branch");
+    const evidence = await fetchCiEvidence(this.get, { repo, pr, headSha, headRef, repoId, defaultBranch, policy });
+    return { ...known, ci: bindRequiredChecks(evidence, policy), appReviewedHead: await appReviewExists(this.get, { repo, pr, botUserId, headSha }) };
+  }
+}
+
+export class GitHubClient extends GitHubRequests implements PrSource, ReviewPoster {
   // R11-2: the base this review was pinned to at snapshot time. currentHeadSha() re-checks these
   // alongside the head SHA, immediately before posting: minutes can pass between the model run and
   // the post, and retargeting a pull request to another base needs no new commit, so a head-only
@@ -312,31 +427,11 @@ export class GitHubClient implements PrSource, ReviewPoster {
       fetchImpl?: typeof fetch;
     },
   ) {
+    super(options.minter, options.fetchImpl);
     if (parseRepo(options.repo) === null) throw new Error("the repository must be given as owner/name");
     if (!Number.isInteger(options.pr) || options.pr < 1) throw new Error("the pull request number must be a positive integer");
     const pathProblem = policyPathsProblem(options.policy);
     if (pathProblem !== null) throw new Error(`in the policy, ${pathProblem}`);
-    this.fetchImpl = options.fetchImpl ?? fetch;
-  }
-
-  private async request(method: "GET" | "POST", path: string, accept: string, body?: unknown): Promise<Response> {
-    if (this.token === null) this.token = await this.options.minter.mint();
-    const headers = { ...githubHeaders(`Bearer ${this.token.token}`), Accept: accept };
-    return this.fetchImpl(`${GITHUB_API}${path}`, {
-      method,
-      headers: body === undefined ? headers : { ...headers, "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      // A10.6, extended here: every request carries the installation token, so it fails closed on
-      // any redirect (same reasoning as app-auth.ts's JWT- and token-bearing calls) rather than
-      // risking the Authorization header on a redirect target this tool never chose.
-      redirect: "error",
-    });
-  }
-
-  private async json<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-    const response = await this.request(method, path, "application/vnd.github+json", body);
-    if (!response.ok) throw new Error(await describeFailure(method, path, response));
-    return (await response.json()) as T;
   }
 
   private async rawOrNull(path: string): Promise<string | null> {
@@ -512,24 +607,8 @@ export class GitHubClient implements PrSource, ReviewPoster {
     return pull.head?.sha ?? "";
   }
 
-  // #146: told by the bot's user id and account type, never its login, which can be changed. A dismissed
-  // review counts. If it did not, anyone who can dismiss one could have the same commit reviewed again
-  // until a run approved it. A failed read, or a listing that cannot be read whole, is an error.
   async appReviewExistsOnHead(botUserId: number, headSha: string): Promise<boolean> {
-    // No account has such an id, so every review would read as someone else's.
-    if (!Number.isSafeInteger(botUserId) || botUserId < 1) throw new Error("the App's bot user id must be a positive whole number");
-    const path = `/repos/${this.options.repo}/pulls/${this.options.pr}/reviews`;
-    const reviews = await plainListing((page) => this.json<unknown>("GET", page), path, "review", (value) => {
-      const review = objectOf(value, "a review");
-      const user = nullOr(review.user, "a review's author", objectOf);
-      const author = user === null ? null : { id: positiveOf(user.id, "a review's author"), type: textOf(user.type, "a review's author") };
-      return {
-        id: positiveOf(review.id, "a review's id"),
-        byApp: author !== null && author.id === botUserId && author.type === "Bot",
-        commitId: nullOr(review.commit_id, "a review's commit", textOf),
-      };
-    });
-    return reviews.some((review) => review.byApp && review.commitId === headSha);
+    return appReviewExists((path) => this.json("GET", path), { repo: this.options.repo, pr: this.options.pr, botUserId, headSha });
   }
 
   // Sent once and never again, whatever comes back. GitHub may have kept a review whose answer was lost,

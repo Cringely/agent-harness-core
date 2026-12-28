@@ -79,7 +79,7 @@ export const RUN_TIMEOUT_MS = 20 * 60 * 1000;
 export const MAX_ATTEMPTS = 3;
 
 // The claude release the reviewer is meant to run (#146). The phase-a command enforces it, and so does
-// preflight() in hub.ts, which the hub's review commands will run before they mint a token. review does
+// preflight() in hub.ts, which the hub's pass and pr commands run before they mint a token. review does
 // not. A new release can change what a flag means, or make --bare the default for -p, which skips the
 // stored login. Before raising this, check that claudeArgs() still passes no --bare and that the login
 // still works.
@@ -108,15 +108,36 @@ function sameCwd(a: string, b: string): boolean {
   return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
+// The processes a process started, theirs included, parents first. POSIX only. One whose own parent has
+// already exited is not found. An empty list when ps is missing, as in some small container images.
+function descendantsOf(pid: number): number[] {
+  const children = new Map<number, number[]>();
+  try {
+    const listed = Bun.spawnSync(["ps", "-A", "-o", "pid=,ppid="], { env: allowlistedEnv(process.env), stdout: "pipe", stderr: "ignore" });
+    for (const line of listed.stdout.toString().split("\n")) {
+      const [child, parent] = line.trim().split(/\s+/).map(Number);
+      if (child && parent) children.set(parent, [...(children.get(parent) ?? []), child]);
+    }
+  } catch {
+    return [];
+  }
+  const found = [...(children.get(pid) ?? [])];
+  // The list grows while it is walked, until no process on it has children.
+  for (const next of found) found.push(...(children.get(next) ?? []));
+  return found;
+}
+
 // I4: best-effort process-tree cleanup on a timed-out run. On POSIX, run() spawns the child
 // detached, so it leads its own process group; a negative pid signals the whole group, and the
 // group id stays valid as long as any member is alive, even after the leader itself has already
-// exited, which is exactly what a descendant holding a pipe open produces. On win32, taskkill's /T
+// exited, which is exactly what a descendant holding a pipe open produces. The hub (hub.ts) ends a phase
+// this way too, and the claude process that phase started leads a group of its own, so the descendants
+// are listed first and each one's group is signaled as well (#146). On win32, taskkill's /T
 // walks the process tree by the target's recorded parent link, but only for a PID still alive: a
 // process that has already exited by the time the deadline fires leaves any descendant it spawned
 // unreachable by this call. Either way, the deadline race in run() is what actually bounds the
 // wait; this call only decides whether the descendant is still running afterward.
-function killProcessTree(pid: number): void {
+export function killProcessTree(pid: number): void {
   if (process.platform === "win32") {
     try {
       Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { env: allowlistedEnv(process.env), stdout: "ignore", stderr: "ignore" });
@@ -124,10 +145,12 @@ function killProcessTree(pid: number): void {
       // taskkill missing or unreachable; nothing more to try.
     }
   } else {
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
-      // ESRCH: the group already has no living members.
+    for (const target of [pid, ...descendantsOf(pid)].flatMap((id) => [-id, id])) {
+      try {
+        process.kill(target, "SIGKILL");
+      } catch {
+        // ESRCH: no such process, or a group with no living members.
+      }
     }
   }
 }

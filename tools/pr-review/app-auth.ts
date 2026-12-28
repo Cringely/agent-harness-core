@@ -153,6 +153,11 @@ export function checkTokenPermissions(granted: unknown, profile: TokenProfile): 
 
 const APP_ID = /^[A-Za-z0-9.]+$/;
 
+// GitHub answered 404 for the repository's installation: the App is not installed on that repository.
+// Its own class because the hub (hub.ts) goes on to the next repository after this one, and stops on any
+// other failure to mint.
+export class NotInstalledError extends Error {}
+
 export class AppTokenMinter implements TokenMinter {
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
@@ -223,7 +228,10 @@ export class AppTokenMinter implements TokenMinter {
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "error",
     });
-    if (!response.ok) throw new Error(`GitHub ${method} ${path} returned ${response.status}`);
+    if (!response.ok) {
+      const Failure = response.status === 404 && path.endsWith("/installation") ? NotInstalledError : Error;
+      throw new Failure(`GitHub ${method} ${path} returned ${response.status}`);
+    }
     return (await response.json()) as Record<string, unknown>;
   }
 }

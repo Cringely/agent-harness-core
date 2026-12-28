@@ -275,15 +275,36 @@ export type DeterministicRefusalCode = (typeof DETERMINISTIC_REFUSAL_CODES)[numb
 
 // #146: why a review was refused, as a fixed code, so the hub can report and store the reason without
 // any text a pull request or a model wrote.
-export type RefusalCode =
-  | DeterministicRefusalCode
-  | "public-scan-unavailable"
-  | "not-open"
-  | "head-moved"
-  | "base-changed"
-  | "visibility-changed"
-  | "already-reviewed"
-  | "artifact-mismatch";
+export const REFUSAL_CODES = [
+  ...DETERMINISTIC_REFUSAL_CODES,
+  "public-scan-unavailable",
+  "not-open",
+  "head-moved",
+  "base-changed",
+  "visibility-changed",
+  "already-reviewed",
+  "artifact-mismatch",
+] as const;
+export type RefusalCode = (typeof REFUSAL_CODES)[number];
+
+// #146: every code a phase can print, those of a thrown RefusalError included. The hub passes on no code
+// that is not in it, so a code added to a phase and not here makes that refusal read as a failed phase.
+export const PHASE_REFUSAL_CODES = [
+  ...REFUSAL_CODES,
+  "refused",
+  "working-directory",
+  "out-path",
+  "child-input",
+  "identity",
+  "tool-dirty",
+  "cli-version",
+  "project-standards",
+  "issue-forbidden",
+  "expect-head",
+  "wrong-repo",
+  "artifact-invalid",
+] as const;
+export type PhaseRefusalCode = (typeof PHASE_REFUSAL_CODES)[number];
 
 // Size caps. Each bounds what an attacker-sized pull request can make one review cost.
 // MAX_DIFF_BYTES: larger diffs get COMMENT without a model run. Round one of #98, the largest

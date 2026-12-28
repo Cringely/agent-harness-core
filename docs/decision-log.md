@@ -354,3 +354,25 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Flips if: the stage 2 container installs the CLI by exact version and checksum, as the design says.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`.
 - Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: what a hub pass does when something cannot be read (#146)
+
+- Choice: the pass follows the spec's failure table, which separates cases the stage 1 plan joins. An App or installation that cannot be read, or an installation not limited to selected repositories, stops the pass with an error. A repository that is not in the installation is reported as refused, and the others continue. A pull request whose draft state, checks, bindings or reviews cannot be read is skipped with the code `unreadable`, and the next pass tries it again.
+- Added, because the table does not name them: any other failure to mint a token stops the pass too, a permission the installation has not accepted included. A repository whose pull requests cannot be listed is an error, and the others continue.
+- Rejected: the plan's single rule, which stops the pass for a repository that is only missing from the installation. One entry added to the config too early would then stop the reviews of every other repository.
+- The output line's `pr` is `null` on a line about a repository, where the plan has a number. A made-up number could be taken for a pull request.
+- `event`, `counts` and `reviewId` are filled in only when a review was posted. A refused `phase-b` reports the event it would have posted, and an `APPROVE` on a refused line could be read as an approval.
+- Cost: a pass whose only trouble is an unreadable pull request exits 0. The line says `unreadable`.
+- Unproven: that GitHub answers 404 for a repository outside the installation. Its documentation lists that answer, and no live capture exists. Any other answer stops the pass.
+- Flips if: an unattended hub needs its exit code alone to show an unread pull request.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Failure modes that must fail closed.
+- Drafted by: the agent that built it. Decided by: coordinator for the three cases of the table, the agent for the rest, as logged reversible defaults the operator may overturn.
+
+## 2026-12-28: the hub keeps its run directories (#146)
+
+- Choice: each review leaves a directory in the state directory with the model's answer and the stderr of both phases. The hub never deletes one. The operator does.
+- Why: the log is the only place that holds the message behind a failed phase, because the hub's own output holds fixed codes alone.
+- Rejected: deleting the directory after a posted review. It would remove the one record of what the model answered when a posted review looks wrong.
+- Cost: model output about private repositories stays on the operator's disk until it is deleted by hand. The state directory is outside every checkout.
+- Flips if: the stage 2 container runs unattended. It would then need a limit on their age.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
