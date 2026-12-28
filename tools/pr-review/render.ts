@@ -34,19 +34,28 @@ export const PROVENANCE_LINE_RE =
 // front. Wider than the line itself, so a near copy is caught too.
 export const PROVENANCE_FORM_RE = /^[^A-Za-z0-9\n]*provenance\s*:/im;
 const MARKDOWN_MARKS = /[*_`~\\]/g;
+
+// Drops every tag, a tag inside another tag included, in one pass over the text. Replacing by pattern
+// takes a pass for each level of nesting, which is quadratic on a hostile line.
 // A tag holding the word stays. Cutting a long line can remove its closing bracket, and the word would
 // then show in the body after this had passed the whole line.
-const TAG_WITHOUT_THE_WORD = /<(?![^<>]*provenance)[^<>]*>/gi;
+function withoutTags(text: string): string {
+  const kept: string[] = [];
+  let opens: number[] = [];
+  for (const char of text) {
+    if (char === "<") opens.push(kept.length);
+    kept.push(char);
+    if (char !== ">" || opens.length === 0) continue;
+    const open = opens.pop()!;
+    if (/provenance/i.test(kept.slice(open).join(""))) opens = [];
+    else kept.length = open;
+  }
+  return kept.join("");
+}
 
 // Checked as written too, because folding can hide the form: it turns a circled number into a digit.
 function lineHasProvenanceForm(line: string): boolean {
-  let plain = canon(line).replace(MARKDOWN_MARKS, "");
-  // Repeated until nothing changes: removing a tag that sits inside another joins the outer one's halves
-  // into a new tag, so one pass leaves it in front of the word.
-  for (let previous = ""; plain !== previous; ) {
-    previous = plain;
-    plain = plain.replace(TAG_WITHOUT_THE_WORD, "");
-  }
+  const plain = withoutTags(canon(line).replace(MARKDOWN_MARKS, ""));
   return PROVENANCE_FORM_RE.test(line) || PROVENANCE_FORM_RE.test(plain);
 }
 
