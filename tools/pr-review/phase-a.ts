@@ -4,7 +4,7 @@
 // is given has one method, snapshot(). See child-input.ts for where the token's permissions are fixed.
 //
 // The checks below run in a fixed order. The first four refuse, and nothing is written. Past them,
-// when the model must not run or its answer cannot be handed over, the file is written with a fixed
+// when the model must not run or its answer cannot be handed over, the file is written with a
 // reason in place of the answer, and phase B posts that as a review that approves nothing.
 
 import { closeSync, lstatSync, openSync, rmSync, writeFileSync } from "node:fs";

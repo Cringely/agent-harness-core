@@ -291,7 +291,8 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Why: the hub reads any exit but 0 and 2 as a failed phase. An outage reported as a refusal would look like a decision about the pull request.
 - Rejected: following the word in the spec's table, which lists a snapshot API error as a refusal. What the table requires, that no review happens, holds either way, and `review` already exits 1 for the same failure.
 - Exception: a 403 on a linked issue stays a refusal with its own code, `issue-forbidden`.
-- Exception: a 406 on the compare diff is GitHub saying it will not render that diff, not a failed read. It still ends in a file, or a `COMMENT` from `review`, that says no model review ran. `review` used to treat every failed read of the diff that way, and now exits 1 on the others.
+- Exception: a 406 on the compare diff is taken as GitHub saying it will not render that diff, not as a failed read. It still ends in a file, or a `COMMENT` from `review`, that says no model review ran. `review` used to treat every failed read of the diff that way, and now exits 1 on the others.
+- Unproven: that the compare endpoint answers 406 at all. The captured 406 came from the pull request's own diff endpoint, and the compare diff was complete in that same capture (`tools/pr-review/acceptance/live-captures.md`, C5). A compare read of a diff GitHub refuses to render would settle it. Any other status there ends in exit 1 with nothing posted.
 - Flips if: the hub needs to tell an outage apart from a defect. It would then get a code of its own.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Failure modes that must fail closed.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
@@ -308,6 +309,7 @@ One entry per consequential choice, written when the choice is made. Roles only,
 ## 2026-12-28: a head commit gets one review from the App (#146)
 
 - Choice: a posting run refuses with `already-reviewed` when the App has any review on the head commit. A `COMMENT` counts, and so does a dismissed review. It applies to `phase-b` and, until it is retired, to `review --post`.
+- Scope: the check reads the reviews of the pull request under review. The same commit in a second pull request gets a review of its own there.
 - Why: the design reviews a head once, and an approval after `comment-only` mode needs a fresh push. A run after a post whose answer was lost must not add a second review. If a dismissed review did not count, anyone who can dismiss one could repeat the model on the same commit until it approved.
 - Rejected: leaving `review` out until it is retired. The stage 1 plan puts the check in the pipeline both use, and an exception would leave the second review possible on the only path in use today.
 - Cost: `review-merge` runs `review --post`, so a run that stops after the review was posted cannot be repeated on that head. It needs a new commit or a merge by hand.

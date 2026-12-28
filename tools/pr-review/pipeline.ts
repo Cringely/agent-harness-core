@@ -6,7 +6,9 @@
 //   -> refusal when the model's own prose reads like the body's provenance line (render.ts)
 //   -> rendered body -> identity scan (rendered body and every untruncated model-written string)
 //   -> for a public repository, the public-repository scan of the same text (public-scan.ts)
-//   -> head re-check -> refusal when the App already reviewed this head -> post pinned to it.
+//   -> when posting: refusal when the pull request was not open -> check of the pull request (head, base,
+//      visibility and whether it is still open) -> refusal when the App already reviewed this head
+//   -> the same check once more, because listing the reviews takes time -> post pinned to the head.
 // Nothing here reads a model-written string except to hand it to the renderer, which fences it, to
 // scan it for identifying strings, and to return the validated findings in the outcome. The reason of
 // a failed run is held to the same scans, because in phase B it comes from a file (model-run.ts).
@@ -291,8 +293,8 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     const reason = "the pull request is not open; only a review run with --comment-only may post to it";
     return outcome("refused", { code: "not-open", reason }, null, body, findings, reviewerDiagnostic);
   }
-  // With dismiss_stale_reviews_on_push an approval on an old commit would not count anyway, but a
-  // REQUEST_CHANGES on an old commit would still block. Refusing keeps both honest.
+  // Whether GitHub would count an approval posted on a commit that is no longer the head was never tested,
+  // and a REQUEST_CHANGES there could still block. Refusing avoids both.
   const { poster } = deps;
   const headMoved = async (): Promise<ReviewOutcome | null> => {
     if ((await poster.currentHeadSha()) === snapshot.headSha) return null;

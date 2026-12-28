@@ -108,7 +108,7 @@ The command cannot tell what its token may do, because the text of a token does 
 - `{"status":"refused","code":"<code>"}` with exit 2. No file was written.
 - Nothing, with exit 1, on a usage error or anything unexpected, such as a failed GitHub read. No file was written.
 
-The message behind a refusal or an error goes to stderr. It can hold text GitHub sent, so keep it out of public places. A message that holds any part of the token is withheld.
+The message behind a refusal or an error goes to stderr. It can hold text GitHub sent, so keep it out of public places. A message that holds eight or more characters in a row of the token is withheld.
 
 **Refusals.** Each stops before the model runs, except an `--out` file that appears during the run. The codes, in the order they are checked:
 
@@ -122,7 +122,7 @@ The message behind a refusal or an error goes to stderr. It can hold text GitHub
 - `expect-head`: the pull request's head is not `--expect-head`.
 - `wrong-repo`: `entry` is for another repository than `--repo`.
 
-**A file with no review in it.** Past those checks the file is written even when it holds no review. It records a fixed reason in place of the model's answer when GitHub will not render the diff (a 406), or the diff is larger than the entry's `maxDiffBytes`, or does not show every changed file whole (see "Limits"), and then the model does not run. It does the same when the model's run fails, when the answer holds an identifying string, in a key or a value, and when the answer would take the file over 2,000,000 bytes. The answer is never shortened to fit.
+**A file with no review in it.** Past those checks the file is written even when it holds no review. It records a reason in place of the model's answer when GitHub will not render the diff (a 406), or the diff is larger than the entry's `maxDiffBytes`, or does not show every changed file whole (see "Limits"), and then the model does not run. It does the same when the answer holds an identifying string, in a key or a value, and when the answer would take the file over 2,000,000 bytes. In all of these the reason is a fixed sentence. When the model's run fails, it is the message of that failure, cut to 500 characters, and `phase-b` treats it as untrusted text. The answer is never shortened to fit.
 
 ## Phase B
 
@@ -130,13 +130,15 @@ The message behind a refusal or an error goes to stderr. It can hold text GitHub
 
 `phase-b` is the half that posts. Its token can write, so it runs no model and never starts `claude`. It takes the findings from the file `phase-a` wrote and trusts nothing else in it. It reads the pull request again itself, and the diff, the CI results, the base commit and the repository's visibility all come from that second read. The event is computed as for `review`, and the same checks run before anything is posted (see "Refusals"). The recorded reason of a failed model run gets those checks too, because phase B cannot tell who wrote it.
 
+The title, the description and the linked issues come from that second read too, and the model saw them as they were in `phase-a`. An edit in between is not noticed: the model never read it, and the Docs verdict section may quote a line that was not there when the model ran.
+
 **Input.** The same JSON object on stdin as for `phase-a`. Its token needs the `post` profile, and the same rules keep it out of everything but the requests to GitHub. A public repository needs a `publicScan`. The `mode` in `entry` decides whether anything but a `COMMENT` can be posted, and no flag changes that.
 
 **Output.** One line of JSON on stdout, and the exit code: 0 when a review was posted, 2 when it was refused. The line always has these keys and no others, and holds no text from the file, the model or GitHub:
 
 - `status`, `posted` or `refused`, and `code`, the reason for a refusal or `null`.
-- `event` and `computedEvent`. The two differ in `comment-only` mode. On a refusal nothing was posted, and they are what would have been, or `COMMENT` when the run stopped before it worked one out.
-- `counts`, the number of findings at each severity, all zero when the run stopped that early.
+- `event` and `computedEvent`. The two differ in `comment-only` mode. On a refusal nothing was posted, and they are what would have been. A run that stopped before it worked one out shows `COMMENT`. So does one stopped by its last look at the pull request just before posting (`base-changed`, `visibility-changed`, or `not-open` for one that closed during the run), although it had worked one out.
+- `counts`, the number of findings at each severity, all zero on the same refusals.
 - `reviewId`, the posted review or `null`, and `headSha`.
 
 A usage error or anything unexpected, such as a failed GitHub read, prints no line and exits 1. The post is sent once and never tried again. When its answer is lost, that is such an exit 1 with a review that may exist, and the next run finds it and refuses with `already-reviewed`. A `botUserId` that is not the account GitHub posted the review under is such an exit 1 too, and there the next run would post a second review (see "One review per head"). The message behind a refusal or an error goes to stderr, under the same rules as for `phase-a`.
@@ -158,7 +160,7 @@ A usage error or anything unexpected, such as a failed GitHub read, prints no li
 
 `COMMENT`: the tool could not vouch either way, and the body's basis line and verification section say why. CI may still be running, a re-run included, or a required check may have no result that counts on the head commit. A required check may match no job, or more than one, in its workflow at the base commit, or that workflow may be absent there or not read as a workflow with jobs. CI cannot vouch when the pull request edits a path on the floor (see "Limits"), changes a `.ps1` file whose suite CI does not run, or has a changed-file listing the tool could not read whole. A living document may be missing at the base commit, or the diff may not show one of the changed files. The reviewer run may have failed, been rejected, produced output that did not validate, or been skipped because GitHub would not render the diff (a 406) or the diff was over the size cap. Any other failed read of the diff posts nothing and exits 1. A `--comment-only` run always posts `COMMENT`, and so does any run for a repository whose entry sets `mode` to `comment-only`. Resolve the reason, push, and review again (see "One review per head"). `review-merge` never merges a `COMMENT`, whatever its reasons, the ones CI cannot vouch for by design included. Merging such a pull request is an operator override, done by hand with a bypass-rationale comment (see CONTRIBUTING.md).
 
-**One review per head (#146).** A posting run refuses when the App already has a review on the head commit, so two runs, or a run after a post whose answer was lost, do not leave two. Any review counts:
+**One review per head (#146).** A posting run refuses when the App already has a review on the head commit, so two runs, or a run after a post whose answer was lost, do not leave two. Only the reviews of the pull request under review are checked. The same commit in a second pull request gets a review of its own there. Any review counts:
 
 - A `COMMENT` counts, the one after a failed model run and the ones of a `comment-only` repository included. So a head reviewed while CI was still running, or before the entry was switched to `post`, gets no `APPROVE` until a new commit is pushed.
 - A dismissed review counts. Otherwise anyone who can dismiss one could have the same commit reviewed over and over until a run approved it.

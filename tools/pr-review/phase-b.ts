@@ -41,7 +41,7 @@ export interface PhaseBReport {
   status: "posted" | "refused";
   // A RefusalCode, or the code of a thrown RefusalError. Null when a review was posted.
   code: string | null;
-  // What was posted. On a refusal, what would have been.
+  // What was posted. On a refusal, what would have been, or COMMENT when the refusal was thrown.
   event: ReviewEvent;
   computedEvent: ReviewEvent;
   counts: Record<Severity, number>;
@@ -68,8 +68,10 @@ export function phaseBReport(outcome: ReviewOutcome): PhaseBReport {
   };
 }
 
-// The same shape for a refusal that was thrown, before any event was computed. COMMENT is the event of a
-// review that judged nothing, and the head is the one the caller asked for.
+// The same shape for a refusal that was thrown. Nearly all come before an event is computed. The ones from
+// the last look at the pull request (base-changed, visibility-changed, not-open) come after, and the event
+// and counts are not carried over. COMMENT is the event of a review that judged nothing, and the head is the
+// one the caller asked for.
 export function thrownRefusalReport(code: string, expectHead: string): PhaseBReport {
   return { status: "refused", code, event: "COMMENT", computedEvent: "COMMENT", counts: countsOf([]), reviewId: null, headSha: expectHead };
 }

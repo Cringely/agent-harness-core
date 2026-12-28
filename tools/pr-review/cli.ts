@@ -571,9 +571,9 @@ interface PhaseEnd {
 
 // #146: what the two phases share. stdout carries the phase's one line and nothing else, because the hub
 // parses it. The message of a refusal or an error goes to stderr, which the hub keeps in a private log: it
-// can hold text GitHub sent. No stack is printed, and a message that holds any part of the token is
-// withheld. An unexpected error ends with exit 1 and no line, which the hub reads as a failed phase, never
-// as a refusal. checkFile runs before stdin is read, so a wrong path costs no token.
+// can hold text GitHub sent. No stack is printed, and a message that holds eight or more characters in a
+// row of the token is withheld. An unexpected error ends with exit 1 and no line, which the hub reads as a
+// failed phase, never as a refusal. checkFile runs before stdin is read, so a wrong path costs no token.
 async function runPhase<Checked>(
   target: { repo: string; pr: number },
   io: CliIo,
