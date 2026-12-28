@@ -216,9 +216,24 @@ describe("neutralize()", () => {
     ["a null", 0x00],
     ["a blank Braille pattern", 0x2800],
   ])("%s before or inside a marker does not hide it, and is kept", (_label, code) => {
-    for (const line of [`${char(code)}=== x`, ` ${char(code)} BEGIN x`, `E${char(code)}ND x`, `-${char(code)}-- x`, `BEGIN${char(code)}x`]) {
+    for (const line of [`${char(code)}=== x`, ` ${char(code)} BEGIN x`, `E${char(code)}ND x`, `-${char(code)}-- x`, `BEGIN${char(code)}x`, `E${char(code)}ND${char(code)}x`]) {
       expect(neutralize(line)).toBe(`| ${line}`);
     }
+  });
+
+  // These files have no size cap, and the match runs before the model timeout starts. Quadratic
+  // matching takes seconds on a run this long, linear matching a few milliseconds.
+  test.each([
+    ["at the start of a line", "", "x"],
+    ["inside a run of equals signs", "=", "x"],
+    ["inside a marker word", "E", "x"],
+    ["in front of a marker", "", "=== x"],
+  ])("a long invisible run %s does not stall the match", (_label, before, after) => {
+    const line = `${before}${char(0x200b).repeat(150_000)}${after}`;
+    const started = performance.now();
+    const result = neutralize(line);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(result === (after === "x" ? line : `| ${line}`)).toBe(true);
   });
 
   test.each([

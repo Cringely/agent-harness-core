@@ -24,8 +24,10 @@ const LINE_BREAK = /(\r\n|[\n\v\f\r\x1C-\x1E\x85\u2028\u2029])/;
 // Characters that show nothing. UNSAFE_CHARS (types.ts) is not used: it leaves out soft hyphens,
 // variation selectors and tag characters, and any of those in front of a marker would hide it.
 const UNSEEN = "\\p{C}\\p{Default_Ignorable_Code_Point}\\u2800";
-const seen = (word: string) => [...word].join(`[${UNSEEN}]*`);
-const MARKER_LINE = new RegExp(`^[\\s${UNSEEN}]*(?:${seen("===")}|${seen("---")}|(?:${seen("BEGIN")}|${seen("END")})[\\s${UNSEEN}])`, "iu");
+// Each run below is matched lazily. Bun's compiled matcher retries a greedy run of these characters in
+// quadratic time, so one long line of them in a file nobody has size-checked would stall the review.
+const seen = (word: string) => [...word].join(`[${UNSEEN}]*?`);
+const MARKER_LINE = new RegExp(`^[\\s${UNSEEN}]*?(?:${seen("===")}|${seen("---")}|(?:${seen("BEGIN")}|${seen("END")})[\\s${UNSEEN}])`, "iu");
 
 // Puts a bar and a space in front of every line that reads like one of this prompt's own marker or
 // section lines, and changes nothing else. Letter case and unseen characters do not hide a marker.
