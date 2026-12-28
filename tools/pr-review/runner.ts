@@ -63,6 +63,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, parse } from "node:path";
+import { allowlistedEnv } from "./child-env";
 import { FINDINGS_JSON_SCHEMA } from "./findings";
 import type { PromptPair, ReviewerRunner, RunnerResult } from "./types";
 
@@ -76,6 +77,11 @@ export const RUN_TIMEOUT_MS = 20 * 60 * 1000;
 // a relaunch is one CLI start. Three covers one round of newly seen built-ins with a launch to spare.
 // A session still loading built-ins after that is refused rather than chased.
 export const MAX_ATTEMPTS = 3;
+
+// The claude release the reviewer is meant to run, checked by checkClaudeVersion(). A new release can
+// change what a flag means, or make --bare the default for -p, which skips the stored login. Before raising
+// this, check that claudeArgs() still passes no --bare and that the login still works.
+export const CLAUDE_CLI_VERSION = "2.1.358";
 
 // The root of the filesystem holding the temp directory: the drive root on Windows, "/" elsewhere.
 // A6.3: os.tmpdir() returns TMPDIR/TMP/TEMP verbatim, unresolved. A relative value (e.g. a test, or
@@ -111,7 +117,7 @@ function sameCwd(a: string, b: string): boolean {
 function killProcessTree(pid: number): void {
   if (process.platform === "win32") {
     try {
-      Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
+      Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { env: allowlistedEnv(process.env), stdout: "ignore", stderr: "ignore" });
     } catch {
       // taskkill missing or unreachable; nothing more to try.
     }
@@ -407,10 +413,13 @@ export class ClaudeCliRunner implements ReviewerRunner {
           try {
             proc = Bun.spawn([...this.command, ...claudeArgs(systemPromptFile, learned)], {
               cwd,
-              // I5: without this, the child gets Bun's own startup environment, not this process's
-              // live process.env. identity.ts reads process.env at run time; passing it explicitly
-              // here is what keeps the reviewer process and the identity scan reading the same source.
-              env: process.env,
+              // The child reads pull request text, so it gets only the listed variables and never a
+              // token from the operator's session (#146). Computed on every launch, relaunches too.
+              // I5: without env, the child gets Bun's own startup environment, not this process's
+              // live process.env. identity.ts reads CLAUDE_CONFIG_DIR, HOME and USERPROFILE from the
+              // live process.env to find the account state, and all three are on the allowlist, so
+              // the reviewer process and the identity scan still read the same source.
+              env: allowlistedEnv(process.env),
               stdin: "pipe",
               stdout: "pipe",
               stderr: "pipe",
@@ -456,4 +465,44 @@ export class ClaudeCliRunner implements ReviewerRunner {
       rmSync(promptDir, { recursive: true, force: true });
     }
   }
+}
+
+// The number that starts the CLI's version line. A longer version such as a prerelease is null, so
+// it never passes as the release whose number it starts with.
+export function parseClaudeVersion(stdout: string): string | null {
+  return /^\d+\.\d+\.\d+(?=\s|$)/.exec(stdout)?.[0] ?? null;
+}
+
+// Started like every other child: the allowlisted environment and a fresh empty directory, so no
+// file in the caller's directory can configure it.
+function runClaudeVersion(): { exitCode: number; stdout: string } {
+  const claude = Bun.which("claude");
+  if (!claude) return { exitCode: 1, stdout: "" };
+  const cwd = mkdtempSync(join(tmpdir(), "pr-review-version-"));
+  try {
+    const { exitCode, stdout } = Bun.spawnSync([claude, "--version"], {
+      cwd,
+      env: allowlistedEnv(process.env),
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 30_000,
+    });
+    return { exitCode, stdout: stdout.toString() };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+// Null when the installed CLI is the pinned release, otherwise what to tell the operator. Neither
+// message quotes the CLI's output or an error, which can carry a path.
+export function checkClaudeVersion(run: () => { exitCode: number; stdout: string } = runClaudeVersion): string | null {
+  let outcome: { exitCode: number; stdout: string };
+  try {
+    outcome = run();
+  } catch {
+    return "claude --version could not be run";
+  }
+  if (outcome.exitCode !== 0) return "claude --version could not be run";
+  if (parseClaudeVersion(outcome.stdout) !== CLAUDE_CLI_VERSION) return `the claude CLI is not the pinned version ${CLAUDE_CLI_VERSION}`;
+  return null;
 }
