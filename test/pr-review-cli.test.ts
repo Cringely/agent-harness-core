@@ -23,8 +23,10 @@ import {
   stripControlChars,
   summarizeSnapshot,
 } from "../tools/pr-review/cli";
+import { resolvePolicy } from "../tools/pr-review/hub-config";
 import { syntheticCheckRuns } from "../tools/pr-review/local-source";
 import type { ReviewOutcome } from "../tools/pr-review/pipeline";
+import { loadHarnessStandards } from "../tools/pr-review/standards";
 import { REPO_ROOT } from "../tools/pr-review/tool-state";
 import { RefusalError, type PrSnapshot, type PrSource, type ReviewPoster, type ReviewerRunner } from "../tools/pr-review/types";
 import { EXAMPLE_POLICY, configWith, entry } from "./pr-review-policy-fixture";
@@ -168,8 +170,14 @@ describe("summarizeSnapshot()", () => {
       headFiles: [{ path: "patterns/INDEX.md", content: "CONTENT-TEXT" }],
       omittedFiles: [],
       linkedIssues: [{ number: 127, title: "ISSUE-TITLE", body: "ISSUE-BODY" }],
-      trustedContext: [{ path: "CONTRIBUTING.md", content: "TRUSTED-TEXT" }],
+      harnessStandards: [{ path: "core/claude/rules/fix-quality.md", content: "HARNESS-TEXT" }],
+      projectStandards: [{ path: "CONTRIBUTING.md", content: "PROJECT-TEXT" }],
       livingDocs: [{ path: "README.md", content: "LIVING-DOC-TEXT" }],
+      missingLivingDocs: ["docs/absent.md"],
+      repoId: 1,
+      isPublic: false,
+      headRef: "HEAD-REF-TEXT",
+      defaultBranch: "master",
       workflowText: ["jobs:", ...EXAMPLE_POLICY.requiredChecks.flatMap((c, i) => [`  job-${i}:`, `    name: ${c.name}`])].join("\n"),
       checkRuns: syntheticCheckRuns("passed", EXAMPLE_POLICY.requiredChecks),
     };
@@ -181,9 +189,14 @@ describe("summarizeSnapshot()", () => {
     expect(Object.keys(summary)).not.toContain("policyRepo");
     expect(summary.linkedIssues).toEqual([127]);
     expect(summary.changedFilesComplete).toBe(true);
+    expect(summary).not.toHaveProperty("trustedContext");
+    expect(summary.harnessStandards).toEqual(["core/claude/rules/fix-quality.md"]);
+    expect(summary.projectStandards).toEqual(["CONTRIBUTING.md"]);
     expect(summary.livingDocs).toEqual(["README.md"]);
+    expect(summary.missingLivingDocs).toEqual(["docs/absent.md"]);
+    expect([summary.repoId, summary.isPublic, summary.defaultBranch]).toEqual([1, false, "master"]);
     const text = JSON.stringify(summary);
-    for (const mark of ["TITLE-TEXT", "BODY-TEXT", "DIFF-TEXT", "COMMIT-TEXT", "CONTENT-TEXT", "ISSUE-BODY", "TRUSTED-TEXT", "LIVING-DOC-TEXT"]) {
+    for (const mark of ["TITLE-TEXT", "BODY-TEXT", "DIFF-TEXT", "COMMIT-TEXT", "CONTENT-TEXT", "ISSUE-BODY", "HARNESS-TEXT", "PROJECT-TEXT", "LIVING-DOC-TEXT", "HEAD-REF-TEXT"]) {
       expect(text).not.toContain(mark);
     }
   });
@@ -685,8 +698,14 @@ function fixtureSnapshot(headSha: string): PrSnapshot {
     headFiles: [],
     omittedFiles: [],
     linkedIssues: [],
-    trustedContext: [],
+    harnessStandards: [],
+    projectStandards: [],
     livingDocs: [],
+    missingLivingDocs: [],
+    repoId: 1,
+    isPublic: false,
+    headRef: "feat/x",
+    defaultBranch: "master",
     workflowText: "jobs:\n",
     checkRuns: syntheticCheckRuns("passed", EXAMPLE_POLICY.requiredChecks),
   };
@@ -945,14 +964,14 @@ describe("main(): the repository policy (#146)", () => {
     expect(calls.buildSource).toEqual([]);
   });
 
-  test("a listed repository proceeds, and the client is built with that entry's workflow paths", async () => {
+  test("a listed repository proceeds, and the client is built with that entry and this checkout's harness standards", async () => {
     const { io, calls } = spyIo();
     const result = await capture(["snapshot", ...base, "--repo", "owner/example", "--config", listed], io);
     expect(result.code).toBe(0);
     expect(calls.buildSource.length).toBe(1);
     expect(calls.buildSource[0]![0]).toBe("owner/example");
-    expect(calls.buildSource[0]![4]).toBe(".github/workflows/ci.yml");
-    expect(calls.buildSource[0]![5]).toEqual([".github/workflows/docs.yml"]);
+    expect(calls.buildSource[0]![4]).toEqual(resolvePolicy("owner/example", listed));
+    expect(calls.buildSource[0]![5]).toEqual(loadHarnessStandards());
     // Verification in the summary is computed under the entry's checks, not this repository's.
     const summary = JSON.parse(result.out);
     expect(summary.verification.reasons.join(" ")).toContain('"build"');

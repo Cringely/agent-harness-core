@@ -1,5 +1,5 @@
 // Tests for tools/pr-review/local-source.ts and snapshot.ts against a real temporary git
-// repository. The property that matters most: trusted context is read at the BASE commit, so a
+// repository. The property that matters most: project standards are read at the BASE commit, so a
 // change that edits CONTRIBUTING.md is reviewed against the version it is trying to replace.
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -8,9 +8,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { LocalGitSource, syntheticCheckRuns } from "../tools/pr-review/local-source";
 import { linkedIssueNumbers, selectHeadFiles } from "../tools/pr-review/snapshot";
-import { MAX_HEAD_FILE_BYTES, type RepoPolicy } from "../tools/pr-review/types";
+import { MAX_HEAD_FILE_BYTES, RefusalError, type RepoPolicy } from "../tools/pr-review/types";
 import { computeVerification } from "../tools/pr-review/verdict";
 import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
+
+const HARNESS = [{ path: "core/claude/rules/fix-quality.md", content: "HARNESS TEXT" }];
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -63,7 +65,7 @@ describe("LocalGitSource.snapshot()", () => {
   test("assembles the diff, files, commits and base-commit context", async () => {
     const { dir, base, head } = makeRepo();
     const issues = [{ number: 98, title: "issue", body: "issue body" }];
-    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY, issues, title: "T", body: "B" }).snapshot();
+    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS, issues, title: "T", body: "B" }).snapshot();
 
     expect(snap.baseSha).toBe(base);
     expect(snap.headSha).toBe(head);
@@ -83,17 +85,38 @@ describe("LocalGitSource.snapshot()", () => {
     expect(snap.changedFilesComplete).toBe(true);
   });
 
-  test("trusted context is the base commit's copy, even when the change edits it", async () => {
+  test("project standards are the base commit's copy, even when the change edits it", async () => {
     const { dir } = makeRepo();
-    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY }).snapshot();
-    expect(snap.trustedContext).toEqual([{ path: "CONTRIBUTING.md", content: "BASE CONTRIBUTING\n" }]);
+    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot();
+    expect(snap.projectStandards).toEqual([{ path: "CONTRIBUTING.md", content: "BASE CONTRIBUTING\n" }]);
     expect(snap.headFiles.find((f) => f.path === "CONTRIBUTING.md")?.content).toBe("HEAD CONTRIBUTING\n");
   });
 
-  // #217: same base-commit mechanism as trusted context above.
+  test("a project standards file absent at the base commit refuses", async () => {
+    const { dir } = makeRepo();
+    const policy = { ...EXAMPLE_POLICY, projectStandards: ["CONTRIBUTING.md", "docs/absent.md"] };
+    const attempt = new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy, harnessStandards: HARNESS }).snapshot();
+    await expect(attempt).rejects.toBeInstanceOf(RefusalError);
+  });
+
+  test("harness standards are the caller's", async () => {
+    const { dir } = makeRepo();
+    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot();
+    expect(snap.harnessStandards).toEqual(HARNESS);
+  });
+
+  test("a living document absent at the base commit is listed as missing", async () => {
+    const { dir } = makeRepo();
+    const policy = { ...EXAMPLE_POLICY, livingDocs: ["docs/absent.md", "README.md"] };
+    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy, harnessStandards: HARNESS }).snapshot();
+    expect(snap.missingLivingDocs).toEqual(["docs/absent.md"]);
+    expect(snap.livingDocs).toEqual([{ path: "README.md", content: "BASE README\n" }]);
+  });
+
+  // #217: same base-commit mechanism as project standards above.
   test("living documents are the base commit's copy", async () => {
     const { dir } = makeRepo();
-    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY }).snapshot();
+    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot();
     expect(snap.livingDocs).toEqual([
       { path: "README.md", content: "BASE README\n" },
       { path: "tools/pr-review/README.md", content: "BASE PR-REVIEW README\n" },
@@ -102,7 +125,7 @@ describe("LocalGitSource.snapshot()", () => {
 
   test("an unknown revision rejects rather than reviewing something else", async () => {
     const { dir } = makeRepo();
-    await expect(new LocalGitSource({ repoDir: dir, base: "no-such-rev", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY }).snapshot()).rejects.toThrow();
+    await expect(new LocalGitSource({ repoDir: dir, base: "no-such-rev", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot()).rejects.toThrow();
   });
 
   // #318: the workflow and the synthetic check names both come from the policy handed in.
@@ -115,7 +138,7 @@ describe("LocalGitSource.snapshot()", () => {
       requiredChecks: [{ name: "ci", appSlug: "github-actions" }],
       powershellSuiteCoverage: false,
     };
-    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy }).snapshot();
+    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy, harnessStandards: HARNESS }).snapshot();
     expect(snap.workflowText).toBe("OTHER WORKFLOW\n");
     expect(snap.checkRuns).toEqual([{ name: "ci", appSlug: "github-actions", status: "completed", conclusion: "success" }]);
     expect(snap.extraWorkflowTexts).toEqual({});
@@ -139,22 +162,24 @@ describe("LocalGitSource.snapshot()", () => {
       ],
       powershellSuiteCoverage: false,
     };
-    const snap = await new LocalGitSource({ repoDir: dir, base, head: "HEAD", checks: "passed", policy }).snapshot();
+    const snap = await new LocalGitSource({ repoDir: dir, base, head: "HEAD", checks: "passed", policy, harnessStandards: HARNESS }).snapshot();
     expect(snap.workflowText).toBe("jobs:\n");
     expect(snap.extraWorkflowTexts).toEqual({ ".github/workflows/ci.yml": "OTHER WORKFLOW\n", ".github/workflows/head-only.yml": null });
   });
 
   test("refuses to construct with a per-check workflow path outside .github/workflows", () => {
     const policy = { ...EXAMPLE_POLICY, requiredChecks: [{ name: "a", appSlug: "github-actions", workflowPath: "../x.yml" }] } as unknown as RepoPolicy;
-    expect(() => new LocalGitSource({ repoDir: ".", base: "HEAD~1", head: "HEAD", checks: "passed", policy })).toThrow();
+    expect(() => new LocalGitSource({ repoDir: ".", base: "HEAD~1", head: "HEAD", checks: "passed", policy, harnessStandards: HARNESS })).toThrow();
   });
 
   test.each([
     ["no policy", undefined],
     ["a dot-dot workflow path", { ...EXAMPLE_POLICY, ciWorkflowPath: ".github/workflows/../../x.yml" }],
     ["a non-string workflow path", { ...EXAMPLE_POLICY, ciWorkflowPath: 7 }],
+    ["a dot-dot living document path", { ...EXAMPLE_POLICY, livingDocs: ["../x.md"] }],
+    ["a dot-dot project standards path", { ...EXAMPLE_POLICY, projectStandards: ["../x.md"] }],
   ])("refuses to construct with %s", (_label, policy) => {
-    expect(() => new LocalGitSource({ repoDir: ".", base: "HEAD~1", head: "HEAD", checks: "passed", policy: policy as unknown as RepoPolicy })).toThrow();
+    expect(() => new LocalGitSource({ repoDir: ".", base: "HEAD~1", head: "HEAD", checks: "passed", policy: policy as unknown as RepoPolicy, harnessStandards: HARNESS })).toThrow();
   });
 });
 

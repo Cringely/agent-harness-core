@@ -1,7 +1,7 @@
 // The field rules for one repository's review policy (#318, #349): which check names, app slugs and
 // repository paths are acceptable. hub-config.ts applies them to the operator's file, and the two
-// pull request sources apply the workflow-path rule again to the policy they are handed. Each rule
-// is a plain function returning null, or a reason that never quotes the value.
+// pull request sources apply the path rules again to the policy they are handed. Each rule is a
+// plain function returning null, or a reason that never quotes the value.
 
 import { CODE_SCANNING_APP_SLUG, type RepoPolicy } from "./types";
 
@@ -36,11 +36,10 @@ export function hasUnsafeChar(text: string): boolean {
   return false;
 }
 
-// The one workflow-path rule, used by hub-config.ts, GitHubClient's
-// constructor and LocalGitSource's. A dot-dot segment survives encodeURIComponent and URL
-// normalisation would resolve it to another API endpoint fetched with the installation token. A
-// directory path returns a JSON listing the raw fetch would read as file text. Returns null when the
-// value is acceptable, otherwise the reason.
+// The one workflow-path rule, used by hub-config.ts and policyPathsProblem below. A dot-dot segment
+// survives encodeURIComponent and URL normalisation would resolve it to another API endpoint fetched
+// with the installation token. A directory path returns a JSON listing the raw fetch would read as
+// file text. Returns null when the value is acceptable, otherwise the reason.
 export function workflowPathProblem(value: unknown): string | null {
   if (typeof value !== "string") return "must be a string";
   if (value.length === 0) return "must not be empty";
@@ -92,6 +91,24 @@ export function repoPathProblem(value: unknown, options: { dirPrefix: boolean })
   const body = value.endsWith("/") ? value.slice(0, -1) : value;
   if (body.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) {
     return "must not contain an empty, . or .. segment";
+  }
+  return null;
+}
+
+// Every policy path a pull request source reads at the base commit, checked again in each source's
+// constructor. The loader has checked them already. They are checked twice because GitHubClient puts
+// them into a contents-API URL fetched with the installation token.
+export function policyPathsProblem(policy: RepoPolicy): string | null {
+  const checkPaths = policy.requiredChecks.map((check) => check.workflowPath).filter((path) => path !== undefined);
+  for (const path of [policy.ciWorkflowPath, ...checkPaths]) {
+    const problem = workflowPathProblem(path);
+    if (problem !== null) return `a workflow path ${problem}`;
+  }
+  for (const field of ["livingDocs", "projectStandards"] as const) {
+    for (const path of policy[field]) {
+      const problem = repoPathProblem(path, { dirPrefix: false });
+      if (problem !== null) return `a ${field} path ${problem}`;
+    }
   }
   return null;
 }

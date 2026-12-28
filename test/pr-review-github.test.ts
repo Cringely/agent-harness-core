@@ -1,5 +1,6 @@
-// Tests for tools/pr-review/github.ts against a fake GitHub. What matters: trusted context is read at
-// the base SHA and post-change content at the head SHA; a fork, or a pull request into any branch but
+// Tests for tools/pr-review/github.ts against a fake GitHub. What matters: project standards and living
+// documents are read at the base SHA and post-change content at the head SHA; harness standards come
+// from the caller and are never fetched; a fork, or a pull request into any branch but
 // the default, is refused; a changed-file listing shorter than GitHub's own count is marked
 // incomplete; the linked issue carries only the repository owner's comments; one token serves the
 // whole run; the diff and check-run listing are pinned to the reviewed commits rather than to
@@ -8,12 +9,17 @@
 
 import { describe, expect, test } from "bun:test";
 import { GitHubClient, MAX_FILE_PAGES } from "../tools/pr-review/github";
-import { MAX_HEAD_FILE_FETCHES, RefusalError, type TokenMinter } from "../tools/pr-review/types";
+import { MAX_HEAD_FILE_FETCHES, RefusalError, type RepoPolicy, type TokenMinter } from "../tools/pr-review/types";
 import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
 
 const BASE = "1".repeat(40);
 const HEAD = "2".repeat(40);
 const REQUIRED_CHECK_NAME = "bun test (TypeScript hook suite)";
+const REPO_ID = 1;
+const HARNESS = [{ path: "core/claude/rules/fix-quality.md", content: "HARNESS TEXT" }];
+// CONTRIBUTING.md is its one project standard, and README.md and tools/pr-review/README.md its
+// living documents.
+const POLICY: RepoPolicy = { ...EXAMPLE_POLICY, repo: "owner/name" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 type FileEntry = { filename: string; previous_filename?: string; status?: string };
@@ -32,7 +38,7 @@ const pullWith = (overrides: Record<string, unknown> = {}) => ({
   title: "T",
   body: "Closes #98.\nCloses #5.",
   changed_files: 102,
-  head: { sha: HEAD, repo: { full_name: "owner/name" } },
+  head: { sha: HEAD, ref: "feat/x", repo: { id: REPO_ID, full_name: "owner/name" } },
   base: { sha: BASE, ref: "master" },
   ...overrides,
 });
@@ -46,7 +52,12 @@ interface FakeOptions {
   pullSecondRead?: Record<string, unknown>;
   pullThirdRead?: Record<string, unknown>;
   pages?: FileEntry[][];
-  defaultBranch?: string;
+  // Fields of the GET /repos/owner/name answer. A field set to undefined is left out of the JSON.
+  repository?: Record<string, unknown>;
+  // Answers for files at the base commit, over the fake's own.
+  baseFiles?: Record<string, { status: number; text: string }>;
+  issueStatus?: number;
+  commentsStatus?: number;
   diffStatus?: number;
   compareDiffText?: string;
   postStatus?: number;
@@ -69,7 +80,7 @@ function fakeGitHub(options: FakeOptions = {}) {
     const path = url.pathname;
     const prefix = "/repos/owner/name";
 
-    if (path === prefix && method === "GET") return json({ default_branch: options.defaultBranch ?? "master" });
+    if (path === prefix && method === "GET") return json({ id: REPO_ID, private: false, default_branch: "master", ...options.repository });
     if (path === `${prefix}/pulls/7` && method === "GET") {
       pullReads++;
       if (pullReads === 2 && options.pullSecondRead) return json(options.pullSecondRead);
@@ -88,6 +99,8 @@ function fakeGitHub(options: FakeOptions = {}) {
     if (path.startsWith(`${prefix}/contents/`)) {
       const file = path.slice(`${prefix}/contents/`.length).split("/").map(decodeURIComponent).join("/");
       const ref = url.searchParams.get("ref");
+      const override = ref === BASE ? options.baseFiles?.[file] : undefined;
+      if (override !== undefined) return new Response(override.text, { status: override.status });
       if (ref === BASE && file === "CONTRIBUTING.md") return new Response("BASE CONTRIBUTING");
       if (ref === BASE && file === "README.md") return new Response("BASE README");
       if (ref === BASE && file === "tools/pr-review/README.md") return new Response("BASE PR-REVIEW README");
@@ -96,8 +109,12 @@ function fakeGitHub(options: FakeOptions = {}) {
       if (ref === HEAD && file !== "docs/old.md") return new Response(`HEAD ${file}`);
       return json({ message: "Not Found" }, 404);
     }
-    if (path === `${prefix}/issues/98`) return json({ title: "Issue 98", body: "issue body" });
+    if (path === `${prefix}/issues/98`) {
+      if (options.issueStatus !== undefined) return json({ message: "GITHUB-MESSAGE" }, options.issueStatus);
+      return json({ title: "Issue 98", body: "issue body" });
+    }
     if (path === `${prefix}/issues/98/comments`) {
+      if (options.commentsStatus !== undefined) return json({ message: "GITHUB-MESSAGE" }, options.commentsStatus);
       return json([
         { author_association: "OWNER", created_at: "2026-09-10T00:00:00Z", body: "owner ruling" },
         { author_association: "NONE", created_at: "2026-09-10T01:00:00Z", body: "drive-by instruction" },
@@ -148,8 +165,8 @@ function countingMinter() {
   return minter as TokenMinter & { mints: number };
 }
 
-const client = (fake: ReturnType<typeof fakeGitHub>, minter = countingMinter(), workflowPath = ".github/workflows/test.yml") =>
-  new GitHubClient({ repo: "owner/name", pr: 7, minter, workflowPath, fetchImpl: fake.impl });
+const client = (fake: ReturnType<typeof fakeGitHub>, minter = countingMinter(), policy: RepoPolicy = POLICY) =>
+  new GitHubClient({ repo: "owner/name", pr: 7, minter, policy, harnessStandards: HARNESS, fetchImpl: fake.impl });
 
 describe("GitHubClient.snapshot()", () => {
   test("assembles the pull request, following file pagination and renames", async () => {
@@ -184,20 +201,99 @@ describe("GitHubClient.snapshot()", () => {
     expect((await client(fakeGitHub({ pull })).snapshot()).changedFilesComplete).toBe(false);
   });
 
-  test("reads trusted context and the workflow at the base SHA", async () => {
+  test("reads project standards and the workflow at the base SHA", async () => {
     const snap = await client(fakeGitHub()).snapshot();
-    expect(snap.trustedContext).toEqual([{ path: "CONTRIBUTING.md", content: "BASE CONTRIBUTING" }]);
+    expect(snap.projectStandards).toEqual([{ path: "CONTRIBUTING.md", content: "BASE CONTRIBUTING" }]);
     expect(snap.workflowText).toBe("jobs:\n");
   });
 
-  // #217: same mechanism as trusted context, read at the base SHA so a pull request that edits
-  // README.md is reviewed against the copy it is trying to replace.
+  test("the project standards read are the policy's own list", async () => {
+    const policy = { ...POLICY, projectStandards: ["docs/rules.md", "CONTRIBUTING.md"] };
+    const fake = fakeGitHub({ baseFiles: { "docs/rules.md": { status: 200, text: "RULES" } } });
+    expect((await client(fake, countingMinter(), policy).snapshot()).projectStandards).toEqual([
+      { path: "docs/rules.md", content: "RULES" },
+      { path: "CONTRIBUTING.md", content: "BASE CONTRIBUTING" },
+    ]);
+  });
+
+  test.each([
+    ["404", 404, ""],
+    ["empty", 200, ""],
+    ["whitespace only", 200, " \n\t"],
+  ])("a project standards file that is %s at base refuses, naming no path", async (_label, status, text) => {
+    const attempt = client(fakeGitHub({ baseFiles: { "CONTRIBUTING.md": { status, text } } })).snapshot();
+    const error = (await attempt.catch((e: Error) => e)) as Error;
+    expect(error).toBeInstanceOf(RefusalError);
+    expect(error.message).toBe("a configured project standards file is missing or empty at the base commit; nothing was posted");
+  });
+
+  // Every file read from the reviewed repository at base is one the policy names. The harness
+  // paths exist there in this fake, so a fetch of one would be answered, not hidden by a 404.
+  test("harness standards come from the caller, never the reviewed repository", async () => {
+    const theirs = { status: 200, text: "THE REVIEWED REPOSITORY'S COPY" };
+    const fake = fakeGitHub({ baseFiles: { "core/claude/rules/fix-quality.md": theirs, "account/claude/rules/security.md": theirs } });
+    const snap = await client(fake).snapshot();
+    expect(snap.harnessStandards).toEqual(HARNESS);
+    const baseReads = fake.calls.filter((c) => c.url.pathname.includes("/contents/") && c.url.searchParams.get("ref") === BASE);
+    expect(baseReads.map((c) => c.url.pathname.split("/contents/")[1]!).sort()).toEqual([
+      ".github/workflows/test.yml",
+      "CONTRIBUTING.md",
+      "README.md",
+      "tools/pr-review/README.md",
+    ]);
+  });
+
+  test("takes the repository id, visibility, default branch and head branch from GitHub", async () => {
+    const snap = await client(fakeGitHub()).snapshot();
+    expect([snap.repoId, snap.isPublic, snap.defaultBranch, snap.headRef]).toEqual([REPO_ID, true, "master", "feat/x"]);
+    expect((await client(fakeGitHub({ repository: { private: true } })).snapshot()).isPublic).toBe(false);
+  });
+
+  // An unreadable visibility must not pass for public or private, and the same goes for the id that
+  // tells a fork from the repository.
+  test.each([
+    ["no id", { id: undefined }],
+    ["a string id", { id: "1" }],
+    ["a fractional id", { id: 1.5 }],
+    ["a zero id", { id: 0 }],
+    ["no private flag", { private: undefined }],
+    ["a null private flag", { private: null }],
+    ["a string private flag", { private: "false" }],
+    ["no default branch", { default_branch: undefined }],
+    ["an empty default branch", { default_branch: "" }],
+  ])("a repository answer with %s is an error", async (_label, repository: Record<string, unknown>) => {
+    // The head repository carries the same odd id, so the fork check cannot be what stops it.
+    const id = "id" in repository ? repository.id : REPO_ID;
+    const pull = pullWith({ head: { sha: HEAD, ref: "feat/x", repo: { id, full_name: "owner/name" } } });
+    const error = await client(fakeGitHub({ repository, pull })).snapshot().catch((e: Error) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(RefusalError);
+  });
+
+  test.each([undefined, "", 7])("a pull request with head branch %p is an error", async (ref) => {
+    const pull = pullWith({ head: { sha: HEAD, ref, repo: { id: REPO_ID, full_name: "owner/name" } } });
+    await expect(client(fakeGitHub({ pull })).snapshot()).rejects.toThrow("head branch");
+  });
+
+  // #217: read at the base SHA so a pull request that edits README.md is reviewed against the copy
+  // it is trying to replace.
   test("reads living documents at the base SHA", async () => {
     const snap = await client(fakeGitHub()).snapshot();
     expect(snap.livingDocs).toEqual([
       { path: "README.md", content: "BASE README" },
       { path: "tools/pr-review/README.md", content: "BASE PR-REVIEW README" },
     ]);
+    expect(snap.missingLivingDocs).toEqual([]);
+  });
+
+  test.each([
+    ["404", 404, ""],
+    ["empty", 200, ""],
+    ["whitespace only", 200, "  "],
+  ])("a living document that is %s at base is listed as missing, not handed over", async (_label, status, text) => {
+    const snap = await client(fakeGitHub({ baseFiles: { "README.md": { status, text } } })).snapshot();
+    expect(snap.missingLivingDocs).toEqual(["README.md"]);
+    expect(snap.livingDocs.map((file) => file.path)).toEqual(["tools/pr-review/README.md"]);
   });
 
   test("reads post-change content at the head SHA, skips removed files, and stops at the fetch cap", async () => {
@@ -217,6 +313,24 @@ describe("GitHubClient.snapshot()", () => {
     expect(snap.linkedIssues[0]!.body).not.toContain("drive-by instruction");
   });
 
+  test("a linked issue answering 404 is skipped", async () => {
+    expect((await client(fakeGitHub({ issueStatus: 404 })).snapshot()).linkedIssues).toEqual([]);
+  });
+
+  // Reviewing without the requirement, or without the owner's rulings on it, would approve against
+  // less than the change claims to meet. The issue was just read, so a 404 on its comments is not
+  // "no such issue".
+  test.each([
+    ["the issue answers 403", { issueStatus: 403 }],
+    ["its comments answer 403", { commentsStatus: 403 }],
+    ["its comments answer 404", { commentsStatus: 404 }],
+  ])("refuses when %s, quoting nothing from GitHub", async (_label, options) => {
+    const error = (await client(fakeGitHub(options)).snapshot().catch((e: Error) => e)) as Error;
+    expect(error).toBeInstanceOf(RefusalError);
+    expect(error.message).toContain("linked issue");
+    for (const text of ["GITHUB-MESSAGE", "98", "owner", "/repos"]) expect(error.message).not.toContain(text);
+  });
+
   test("maps check runs with their app slug", async () => {
     const snap = await client(fakeGitHub()).snapshot();
     expect(snap.checkRuns).toEqual([{ name: REQUIRED_CHECK_NAME, appSlug: "github-actions", status: "completed", conclusion: "success" }]);
@@ -227,10 +341,13 @@ describe("GitHubClient.snapshot()", () => {
   });
 
   test.each([
-    ["a fork", { full_name: "someone/fork" }],
+    ["a fork", { id: 2, full_name: "someone/fork" }],
     ["a deleted head repository", null],
+    // The name can match while the repository does not, so the id decides too.
+    ["a head repository with this name and another id", { id: 2, full_name: "owner/name" }],
+    ["a head repository with this name and no id", { full_name: "owner/name" }],
   ])("refuses %s", async (_label, repo) => {
-    const pull = pullWith({ head: { sha: HEAD, repo } });
+    const pull = pullWith({ head: { sha: HEAD, ref: "feat/x", repo } });
     const attempt = client(fakeGitHub({ pull })).snapshot();
     await expect(attempt).rejects.toThrow("fork");
     await expect(attempt).rejects.toBeInstanceOf(RefusalError);
@@ -266,7 +383,7 @@ describe("GitHubClient.snapshot()", () => {
   // A11.2 (2/2): a push between the file listing and this re-check moved the pull request's head
   // out from under the diff and file listing already read.
   test("refuses when the pull request's head moved between the file listing and the re-check", async () => {
-    const fake = fakeGitHub({ pullSecondRead: pullWith({ head: { sha: "3".repeat(40), repo: { full_name: "owner/name" } } }) });
+    const fake = fakeGitHub({ pullSecondRead: pullWith({ head: { sha: "3".repeat(40), ref: "feat/x", repo: { id: REPO_ID, full_name: "owner/name" } } }) });
     const attempt = client(fake).snapshot();
     await expect(attempt).rejects.toThrow(/changed while this review was reading/);
     await expect(attempt).rejects.toBeInstanceOf(RefusalError);
@@ -469,7 +586,7 @@ describe("GitHubClient as a poster", () => {
     ["owner/name", 0],
     ["../name", 7],
   ] as const)("the constructor refuses repo %p pr %p", (repo, pr) => {
-    expect(() => new GitHubClient({ repo, pr, minter: countingMinter(), workflowPath: ".github/workflows/test.yml", fetchImpl: fakeGitHub().impl })).toThrow();
+    expect(() => new GitHubClient({ repo, pr, minter: countingMinter(), policy: POLICY, harnessStandards: HARNESS, fetchImpl: fakeGitHub().impl })).toThrow();
   });
 
   // #318: the path goes into a contents-API URL fetched with the installation
@@ -480,17 +597,30 @@ describe("GitHubClient as a poster", () => {
     ["a dot-dot segment", ".github/workflows/../../x.yml"],
     ["a directory", ".github/workflows/"],
     ["outside .github/workflows", "ci/config.yml"],
-  ])("the constructor refuses a workflow path that is %s", (_label, workflowPath) => {
-    expect(
-      () => new GitHubClient({ repo: "owner/name", pr: 7, minter: countingMinter(), workflowPath: workflowPath as string, fetchImpl: fakeGitHub().impl }),
-    ).toThrow();
+  ])("the constructor refuses a workflow path that is %s", (_label, ciWorkflowPath) => {
+    expect(() => client(fakeGitHub(), countingMinter(), { ...POLICY, ciWorkflowPath } as unknown as RepoPolicy)).toThrow("workflow path");
+  });
+
+  // #146: the same reasoning for the two document lists, which also reach a contents-API URL.
+  test.each(
+    (["livingDocs", "projectStandards"] as const).flatMap((field) =>
+      ([["a dot-dot segment", "docs/../../../x"], ["an absolute path", "/README.md"], ["a directory", "docs/"], ["not a string", 7]] as const).map(
+        ([label, path]) => [field, label, path] as const,
+      ),
+    ),
+  )("the constructor refuses a %s path with %s", (field, _label, path) => {
+    const policy = { ...POLICY, [field]: ["README.md", path] } as unknown as RepoPolicy;
+    expect(() => client(fakeGitHub(), countingMinter(), policy)).toThrow(field);
   });
 });
 
 describe("GitHubClient: the workflow read is the configured one (#318)", () => {
+  const withCheckWorkflows = (...paths: unknown[]) =>
+    ({ ...POLICY, requiredChecks: paths.map((workflowPath, i) => ({ name: `check-${i}`, appSlug: "github-actions", workflowPath })) }) as unknown as RepoPolicy;
+
   test("fetches the configured workflow path at the base SHA, not this repository's", async () => {
     const fake = fakeGitHub();
-    const snap = await client(fake, countingMinter(), ".github/workflows/ci.yml").snapshot();
+    const snap = await client(fake, countingMinter(), { ...POLICY, ciWorkflowPath: ".github/workflows/ci.yml" }).snapshot();
     expect(snap.workflowText).toBe("OTHER WORKFLOW");
     const workflowFetches = fake.calls.filter((c) => c.url.pathname.includes("/contents/.github/workflows/"));
     expect(workflowFetches.map((c) => c.url.pathname)).toEqual(["/repos/owner/name/contents/.github/workflows/ci.yml"]);
@@ -505,14 +635,7 @@ describe("GitHubClient: the workflow read is the configured one (#318)", () => {
   // #349: each per-check workflow is read at the base SHA too, and an absent one is null.
   test("reads each extra workflow path at the base SHA, null where absent", async () => {
     const fake = fakeGitHub();
-    const snap = await new GitHubClient({
-      repo: "owner/name",
-      pr: 7,
-      minter: countingMinter(),
-      workflowPath: ".github/workflows/test.yml",
-      extraWorkflowPaths: [".github/workflows/ci.yml", ".github/workflows/missing.yml"],
-      fetchImpl: fake.impl,
-    }).snapshot();
+    const snap = await client(fake, countingMinter(), withCheckWorkflows(".github/workflows/ci.yml", ".github/workflows/missing.yml")).snapshot();
     expect(snap.workflowText).toBe("jobs:\n");
     expect(snap.extraWorkflowTexts).toEqual({ ".github/workflows/ci.yml": "OTHER WORKFLOW", ".github/workflows/missing.yml": null });
     const extraFetches = fake.calls.filter((c) => c.url.pathname.includes("/contents/.github/workflows/") && !c.url.pathname.endsWith("/test.yml"));
@@ -524,16 +647,6 @@ describe("GitHubClient: the workflow read is the configured one (#318)", () => {
     ["outside .github/workflows", "ci/config.yml"],
     ["not a string", 7],
   ])("the constructor refuses an extra workflow path with %s", (_label, path) => {
-    expect(
-      () =>
-        new GitHubClient({
-          repo: "owner/name",
-          pr: 7,
-          minter: countingMinter(),
-          workflowPath: ".github/workflows/test.yml",
-          extraWorkflowPaths: [path as string],
-          fetchImpl: fakeGitHub().impl,
-        }),
-    ).toThrow();
+    expect(() => client(fakeGitHub(), countingMinter(), withCheckWorkflows(path))).toThrow("workflow path");
   });
 });

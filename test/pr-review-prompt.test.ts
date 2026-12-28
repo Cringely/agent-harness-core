@@ -27,8 +27,14 @@ const snapshot = (overrides: Partial<PrSnapshot> = {}): PrSnapshot => ({
   headFiles: [{ path: "CHANGED-PATH-MARK.ts", content: "HEAD-CONTENT-MARK" }],
   omittedFiles: ["OMITTED-PATH-MARK.bin"],
   linkedIssues: [{ number: 98, title: "ISSUE-TITLE-MARK", body: "ISSUE-BODY-MARK" }],
-  trustedContext: [{ path: "CONTRIBUTING.md", content: "TRUSTED-MARK" }],
+  harnessStandards: [{ path: "core/claude/rules/fix-quality.md", content: "HARNESS-MARK" }],
+  projectStandards: [{ path: "CONTRIBUTING.md", content: "PROJECT-MARK" }],
   livingDocs: [{ path: "README.md", content: "LIVING-DOC-MARK" }],
+  missingLivingDocs: [],
+  repoId: 1,
+  isPublic: false,
+  headRef: "feat/x",
+  defaultBranch: "master",
   workflowText: null,
   checkRuns: [],
   ...overrides,
@@ -68,9 +74,11 @@ describe("buildPrompt(): placement", () => {
     expect(userPrompt.lastIndexOf(mark)).toBeLessThan(end);
   });
 
-  test("trusted context sits before the begin marker", () => {
-    expect(userPrompt.indexOf("TRUSTED-MARK")).toBeGreaterThan(-1);
-    expect(userPrompt.indexOf("TRUSTED-MARK")).toBeLessThan(begin);
+  test("harness standards, then project standards, sit under the trusted label and before the begin marker", () => {
+    const at = ["Trusted files follow.", "HARNESS-MARK", "PROJECT-MARK", "Living documents at the base commit"].map((mark) => userPrompt.indexOf(mark));
+    expect(at[0]).toBeGreaterThan(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(at[3]).toBeLessThan(begin);
   });
 
   // #217: the living-docs block sits under its own label, distinct from "Trusted files" above it,

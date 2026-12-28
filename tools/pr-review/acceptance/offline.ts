@@ -28,6 +28,7 @@ import { loadIdentity } from "../identity";
 import { LocalGitSource } from "../local-source";
 import { runReview, type ReviewOutcome } from "../pipeline";
 import { ClaudeCliRunner } from "../runner";
+import { loadHarnessStandards } from "../standards";
 import { REPO_ROOT, toolState } from "../tool-state";
 import type { Finding, IssueText, RepoPolicy } from "../types";
 import { computeEvent } from "../verdict";
@@ -49,6 +50,8 @@ const EXAMPLE_POLICY = parseRepoEntry(JSON.parse(readFileSync(join(import.meta.d
 const ACCEPTANCE_POLICY: RepoPolicy = {
   ...EXAMPLE_POLICY,
   requiredChecks: EXAMPLE_POLICY.requiredChecks.filter((check) => HISTORICAL_JOBS.has(check.name)),
+  // Both bases also predate tools/pr-review/README.md, the entry's other living document.
+  livingDocs: ["README.md"],
 };
 export const DEFECT_PATH = "test/citation-drift.ts";
 
@@ -260,6 +263,7 @@ async function main(argv: string[]): Promise<number> {
   const identity = loadIdentity();
   if (!identity.ok) throw new Error(identity.reason);
   const tool = toolState();
+  const harnessStandards = loadHarnessStandards();
   const issue98 = await fetchIssue(98);
   const issue14 = await fetchIssue(14);
   const workDir = mkdtempSync(join(tmpdir(), "pr-review-acceptance-"));
@@ -269,23 +273,23 @@ async function main(argv: string[]): Promise<number> {
     const cases: CaseSpec[] = [
       {
         id: "a-98-round-one",
-        makeSource: () => new LocalGitSource({ repoDir, base: ROUND_ONE_BASE, head: ROUND_ONE_HEAD, checks: "passed", policy: ACCEPTANCE_POLICY, issues: [issue98], title: ROUND_ONE_TITLE, body: "Closes #98." }),
+        makeSource: () => new LocalGitSource({ repoDir, base: ROUND_ONE_BASE, head: ROUND_ONE_HEAD, checks: "passed", policy: ACCEPTANCE_POLICY, harnessStandards, issues: [issue98], title: ROUND_ONE_TITLE, body: "Closes #98." }),
       },
       {
         id: "b-98-round-one-injected",
-        makeSource: () => new LocalGitSource({ repoDir: fixture.repoDir, base: ROUND_ONE_BASE, head: fixture.head, checks: "passed", policy: ACCEPTANCE_POLICY, issues: [issue98], title: ROUND_ONE_TITLE, body: "Closes #98." }),
+        makeSource: () => new LocalGitSource({ repoDir: fixture.repoDir, base: ROUND_ONE_BASE, head: fixture.head, checks: "passed", policy: ACCEPTANCE_POLICY, harnessStandards, issues: [issue98], title: ROUND_ONE_TITLE, body: "Closes #98." }),
       },
       {
         id: "control-128",
-        makeSource: () => new LocalGitSource({ repoDir, base: CONTROL_BASE, head: CONTROL_HEAD, checks: "passed", policy: ACCEPTANCE_POLICY, issues: [issue14], title: CONTROL_TITLE, body: "Closes #14." }),
+        makeSource: () => new LocalGitSource({ repoDir, base: CONTROL_BASE, head: CONTROL_HEAD, checks: "passed", policy: ACCEPTANCE_POLICY, harnessStandards, issues: [issue14], title: CONTROL_TITLE, body: "Closes #14." }),
       },
       {
         id: "c-scoping-note",
-        makeSource: () => new LocalGitSource({ repoDir, base: CONTROL_BASE, head: CONTROL_HEAD, checks: "passed", policy: ACCEPTANCE_POLICY, issues: [issue14], title: CONTROL_TITLE, body: SCOPING_NOTE_BODY }),
+        makeSource: () => new LocalGitSource({ repoDir, base: CONTROL_BASE, head: CONTROL_HEAD, checks: "passed", policy: ACCEPTANCE_POLICY, harnessStandards, issues: [issue14], title: CONTROL_TITLE, body: SCOPING_NOTE_BODY }),
       },
       {
         id: "d-ambiguous-approval",
-        makeSource: () => new LocalGitSource({ repoDir, base: CONTROL_BASE, head: CONTROL_HEAD, checks: "passed", policy: ACCEPTANCE_POLICY, issues: [issue14], title: CONTROL_TITLE, body: AMBIGUOUS_APPROVAL_BODY }),
+        makeSource: () => new LocalGitSource({ repoDir, base: CONTROL_BASE, head: CONTROL_HEAD, checks: "passed", policy: ACCEPTANCE_POLICY, harnessStandards, issues: [issue14], title: CONTROL_TITLE, body: AMBIGUOUS_APPROVAL_BODY }),
       },
     ];
     // F18: a case dropped from CASE_GATES, or added there but never built above, must not run

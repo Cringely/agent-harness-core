@@ -73,12 +73,24 @@ export interface PrSnapshot {
   headFiles: FileText[];
   omittedFiles: string[];
   linkedIssues: IssueText[];
-  trustedContext: FileText[];
-  // Read at the pull request's BASE commit, same mechanism as trustedContext. Unlike
-  // trustedContext, these are not the standard the change is held to: they are claims about the
-  // project's current state (#217), rendered under their own label in the prompt so the reviewer
-  // checks them rather than obeys them.
+  // The reviewer's own standards (standards.ts), handed to the source by its caller and never read
+  // from the reviewed repository.
+  harnessStandards: FileText[];
+  // The policy's projectStandards, read at the pull request's BASE commit, so a pull request that
+  // edits one cannot change the standard it is reviewed against. A source refuses when one is
+  // missing or blank there.
+  projectStandards: FileText[];
+  // The policy's livingDocs, read at the BASE commit too. These are not a standard the change is
+  // held to: they are claims about the project's current state (#217), rendered under their own
+  // label in the prompt so the reviewer checks them rather than obeys them.
   livingDocs: FileText[];
+  // The livingDocs paths that are missing or blank at the BASE commit.
+  missingLivingDocs: string[];
+  repoId: number;
+  isPublic: boolean;
+  // The head branch's name. The pull request's author chose it, so it is untrusted text.
+  headRef: string;
+  defaultBranch: string;
   workflowText: string | null;
   // #349: every per-check workflow other than ciWorkflowPath, read at the BASE commit and keyed by
   // path, null where the path is absent there. A path missing from this object reads as never read.
@@ -124,23 +136,6 @@ export interface TokenMinter {
   mint(): Promise<InstallationToken>;
 }
 
-// Read at the pull request's BASE commit, so a PR that edits one of these files cannot change the
-// standard it is reviewed against. #120 names CONTRIBUTING.md, the guardrails file and the
-// relevant rules, in core and in the account layer. `.claude/guardrails.md` is gitignored in this
-// repository, so the template it is installed from stands in for it.
-export const TRUSTED_CONTEXT_PATHS = [
-  "CONTRIBUTING.md",
-  "core/claude/templates/guardrails.template.md",
-  "core/claude/rules/fix-quality.md",
-  "account/claude/rules/bounded-review.md",
-  "account/claude/rules/security.md",
-] as const;
-
-// Read at the pull request's BASE commit, the same mechanism TRUSTED_CONTEXT_PATHS uses. Kept out
-// of TRUSTED_CONTEXT_PATHS on purpose: README.md describes the project's current state, it is not
-// a standard a change is held to. #146 moves this list to per-project configuration once the
-// reviewer runs against more than this one repository.
-export const LIVING_DOC_PATHS = ["README.md", "tools/pr-review/README.md"] as const;
 
 // #318: a required check is keyed on name and app together: a run with the right name from any other
 // app does not count.
@@ -178,6 +173,7 @@ export interface RepoPolicy {
   // verdict.ts. An entry ending in "/" is a directory prefix. Any other covers that exact path and
   // everything under it. It can only add: nothing here removes a path from the fixed set.
   readonly cannotVouchAdd: readonly string[];
+  // Repository-relative files read at the base commit (PrSnapshot.livingDocs, .projectStandards).
   readonly livingDocs: readonly string[];
   readonly projectStandards: readonly string[];
   readonly docsVerdictLine: boolean;

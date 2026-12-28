@@ -5,21 +5,11 @@
 //
 // CI's result is not something a local repository knows, so the caller states it with `checks`,
 // and syntheticCheckRuns() turns that statement into check runs with the policy's required names.
-// The policy (#318) also names the workflow read at the base commit.
+// The policy (#318) also names the workflow and the documents read at the base commit.
 
-import { extraWorkflowPaths, workflowPathProblem } from "./repo-policy";
-import { selectHeadFiles } from "./snapshot";
-import {
-  LIVING_DOC_PATHS,
-  TRUSTED_CONTEXT_PATHS,
-  type CheckRun,
-  type FileText,
-  type IssueText,
-  type PrSnapshot,
-  type PrSource,
-  type RepoPolicy,
-  type RequiredCheck,
-} from "./types";
+import { extraWorkflowPaths, policyPathsProblem } from "./repo-policy";
+import { readPolicyDocs, selectHeadFiles } from "./snapshot";
+import type { CheckRun, FileText, IssueText, PrSnapshot, PrSource, RepoPolicy, RequiredCheck } from "./types";
 
 export type SyntheticChecks = "passed" | "failed" | "incomplete";
 
@@ -37,6 +27,7 @@ export interface LocalSourceOptions {
   head: string;
   checks: SyntheticChecks;
   policy: RepoPolicy;
+  harnessStandards: readonly FileText[];
   issues?: IssueText[];
   title?: string;
   body?: string;
@@ -57,13 +48,8 @@ function gitOrNull(repoDir: string, args: string[]): string | null {
 
 export class LocalGitSource implements PrSource {
   constructor(private readonly options: LocalSourceOptions) {
-    const problem = workflowPathProblem(options.policy?.ciWorkflowPath);
-    if (problem !== null) throw new Error(`the policy's workflow path ${problem}`);
-    for (const check of options.policy.requiredChecks) {
-      if (check.workflowPath === undefined) continue;
-      const checkProblem = workflowPathProblem(check.workflowPath);
-      if (checkProblem !== null) throw new Error(`a check's workflow path ${checkProblem}`);
-    }
+    const problem = policyPathsProblem(options.policy);
+    if (problem !== null) throw new Error(`in the policy, ${problem}`);
   }
 
   async snapshot(): Promise<PrSnapshot> {
@@ -86,21 +72,11 @@ export class LocalGitSource implements PrSource {
     }
     const { headFiles, omittedFiles } = selectHeadFiles(candidates);
 
-    const trustedContext: FileText[] = [];
-    for (const path of TRUSTED_CONTEXT_PATHS) {
-      const content = gitOrNull(repoDir, ["show", `${baseSha}:${path}`]);
-      if (content !== null) trustedContext.push({ path, content });
-    }
-    const livingDocs: FileText[] = [];
-    for (const path of LIVING_DOC_PATHS) {
-      const content = gitOrNull(repoDir, ["show", `${baseSha}:${path}`]);
-      if (content !== null) livingDocs.push({ path, content });
-    }
+    const readAtBase = (path: string) => gitOrNull(repoDir, ["show", `${baseSha}:${path}`]);
+    const policyDocs = await readPolicyDocs(this.options.policy, readAtBase);
 
     const extraWorkflowTexts: Record<string, string | null> = {};
-    for (const path of extraWorkflowPaths(this.options.policy)) {
-      extraWorkflowTexts[path] = gitOrNull(repoDir, ["show", `${baseSha}:${path}`]);
-    }
+    for (const path of extraWorkflowPaths(this.options.policy)) extraWorkflowTexts[path] = readAtBase(path);
 
     return {
       repo: "local",
@@ -118,9 +94,15 @@ export class LocalGitSource implements PrSource {
       headFiles,
       omittedFiles,
       linkedIssues: this.options.issues ?? [],
-      trustedContext,
-      livingDocs,
-      workflowText: gitOrNull(repoDir, ["show", `${baseSha}:${this.options.policy.ciWorkflowPath}`]),
+      harnessStandards: [...this.options.harnessStandards],
+      ...policyDocs,
+      // There is no GitHub repository behind this source, so the revisions the caller named stand in
+      // for the branches, and nothing here is public: a snapshot from this source is never posted.
+      repoId: 0,
+      isPublic: false,
+      headRef: this.options.head,
+      defaultBranch: this.options.base,
+      workflowText: readAtBase(this.options.policy.ciWorkflowPath),
       extraWorkflowTexts,
       checkRuns: syntheticCheckRuns(this.options.checks, this.options.policy.requiredChecks),
     };

@@ -1,5 +1,5 @@
 // Assembles the reviewer's input. The system prompt is tools/pr-review/reviewer-prompt.md,
-// unchanged. The user prompt puts trusted base-commit files first, then every pull-request-supplied
+// unchanged. The user prompt puts the harness and project standards first, then every pull-request-supplied
 // byte between two marker lines carrying a per-run random nonce, then a closing instruction. The
 // nonce is the boundary's only structural guarantee: content that does not know it cannot write a
 // line the model would read as the end of the data.
@@ -31,7 +31,7 @@ export function buildPrompt(
   if (untrusted.includes(nonce)) throw new Error("pull request content contains the nonce; build the prompt again with a new one");
 
   const where = snapshot.number === null ? "a local review" : `pull request #${snapshot.number}`;
-  const trusted = snapshot.trustedContext
+  const trusted = [...snapshot.harnessStandards, ...snapshot.projectStandards]
     .map((file) => `=== Trusted file ${file.path}, read at the base commit\n${file.content}\n=== End of trusted file ${file.path}`)
     .join("\n\n");
   const livingDocs = snapshot.livingDocs
