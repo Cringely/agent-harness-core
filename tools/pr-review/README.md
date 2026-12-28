@@ -129,6 +129,7 @@ In every repository, a pull request also cannot be approved when it edits a path
 - The secret scan configuration: `.gitleaks.toml`, `.gitleaksignore`, or a `.gitattributes` at any depth, since a binary marking blanks a diff and the scan then reads nothing.
 - Every file the repository's entry lists in `projectStandards` or `livingDocs`. For this repository those are `CONTRIBUTING.md`, `README.md` and this file.
 - Every path the entry adds with `cannotVouchAdd`.
+- Any path with a part shaped like a Windows short name, such as `CLAUDE~1/settings.json`. On a volume with short names on, git writes that file into `.claude/`, and the name alone does not always show which directory it stands for.
 
 Matching ignores case, and a rename counts under both the old name and the new one. Nothing in the hub config can take a path off the floor. The operator merges such a pull request by hand.
 

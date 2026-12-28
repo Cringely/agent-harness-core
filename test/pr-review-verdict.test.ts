@@ -887,6 +887,20 @@ describe("cannotVouchPaths(), the floor no repository's policy can lower (#146)"
     (path) => expect(cannotVouchPaths([path], withAdd(["deploy/"]))).toEqual([path]),
   );
 
+  // The names Windows gave .claude, .github, the scan files and CONTRIBUTING.md on a volume with short
+  // names on. CL59A6~1 is .claude again, where other names had taken CLAUDE~1 to CLAUDE~4.
+  test.each(["CLAUDE~1/settings.json", "claude~1/settings.json", "CLAUDE~12/x", "CL59A6~1/settings.json", "GITHUB~1/workflows/x.yml", "GITLEA~1.TOM", "GITLEA~1", "GITATT~1", "sub/GITATT~1", "CONTRI~1.MD", "CLAUDE~1"])(
+    "the Windows short name %s withholds approval",
+    (path) => {
+      expect(cannotVouchPaths(["src/a.ts", path], EXAMPLE_POLICY)).toEqual([path]);
+      expect(computeVerification(input({ changedFiles: ["src/a.ts", path] })).state).toBe("incomplete");
+    },
+  );
+
+  test.each(["src/a~b.ts", "src/notes.md~", "src/~1", "docs/release-1.2~3.md", "src/longer-name~1.ts"])("%s has a tilde and is no short name", (path) =>
+    expect(cannotVouchPaths([path], EXAMPLE_POLICY)).toEqual([]),
+  );
+
   // Git lists a link or a submodule in a directory's place as one path with no slash.
   test.each([".claude", ".github", ".Claude"])("%s itself is on the floor", (path) => expect(cannotVouchPaths([path], EXAMPLE_POLICY)).toEqual([path]));
 

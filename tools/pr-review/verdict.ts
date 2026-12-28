@@ -156,6 +156,11 @@ function policyPaths(policy: RepoPolicy, field: (typeof POLICY_PATH_LISTS)[numbe
   return Array.isArray(paths) && paths.every((path) => typeof path === "string" && path.length > 0) ? paths : null;
 }
 
+// A path segment shaped like a Windows 8.3 short name. Where a volume has short names on, CLAUDE~1/x lands
+// in .claude/, and git checks it out without complaint. Any such segment counts, not only ones that look
+// like a floor name: once four names share a beginning, Windows hashes the next, and .claude is CL59A6~1.
+const SHORT_NAME_SEGMENT = /^[^.]{1,6}~\d+(\.[^.]{1,3})?$/;
+
 // The changed files whose change the pull request's own checks cannot vouch for, each in its own spelling.
 // A .gitattributes counts at any depth: a "-diff" or "binary" marking makes every later secret scan
 // print "Binary files differ" and read nothing.
@@ -166,9 +171,11 @@ export function cannotVouchPaths(changedFiles: readonly string[], policy: RepoPo
     ...FIXED_FLOOR_FILES,
     ...POLICY_PATH_LISTS.flatMap((field) => policyPaths(policy, field) ?? []),
   ];
-  return changedFiles.filter(
-    (path) => path.toLowerCase().split("/").pop() === ".gitattributes" || floor.some((entry) => cannotVouchMatches(path, entry)),
-  );
+  return changedFiles.filter((path) => {
+    const segments = path.toLowerCase().split("/");
+    if (segments.at(-1) === ".gitattributes" || segments.some((segment) => SHORT_NAME_SEGMENT.test(segment))) return true;
+    return floor.some((entry) => cannotVouchMatches(path, entry));
+  });
 }
 
 export function computeVerification(input: {
