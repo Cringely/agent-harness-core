@@ -7,17 +7,18 @@
 // Covered does not mean the content was shown: for a binary file git writes only that it differs.
 //
 // A cut takes the end of a diff, so what is left can be the start of a longer section. Where the counts
-// cannot tell, because the listing gives a binary or an empty file 0 and 0, the file is uncovered: one
-// whose mode change ends the diff, and one the diff only deletes when the listing does not call it
-// removed, which is the first half of a type change. The cost is a whole diff that ends in a mode
-// change alone, which withholds approval.
+// cannot tell, because the listing gives a binary or an empty file 0 and 0, the file is uncovered:
+// - One whose section ends the diff before any content. A mode change can be the start of a binary
+//   change. So can a rename git calls 100% similar, which it does when the same blocks are in another
+//   order, and an empty file, whose short object name a binary file can share.
+// - One the diff only deletes when the listing does not call it removed, which is the first half of a
+//   type change.
+// The cost is a whole diff that ends in a mode change, a pure rename or an empty file, which withholds
+// approval. Of the 1,054 commits on this repository's branches that change a file, one ends that way,
+// in an empty file (counted 2026-12-27).
 //
-// Three cuts still pass, because the whole diffs they look like are too common to withhold on:
-// - Before the index line of a renamed binary file that git calls 100% similar, which it does when
-//   the same blocks are in another order. What is left reads as a pure rename.
-// - Before the "Binary files" line of a new or deleted binary file whose short object name is the one
-//   of the empty file.
-// - Before the note that a file's last line has no newline.
+// One cut still passes, the one before the note that a file's last line has no newline. The whole diff
+// it looks like is any that ends in a changed line.
 //
 // GitHub's listing and its compare diff gave the same counts for all 1,515 files of this repository's
 // latest 200 pull requests (read 2026-12-28, added, modified and removed files only). Neither a rename
@@ -73,6 +74,8 @@ function sameFileName(header: string, hasIndexLine: boolean): string | null {
 
 // A count left out means 1. The text after the second @@ is a line of the file.
 const HUNK = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: .*)?$/s;
+// The last header line of a section with no content, which the start of a longer section can end with too.
+const BEFORE_CONTENT = /^(?:new mode|rename to|copy to|index) /;
 // An empty file added or deleted, by the object name git gives empty content.
 const EMPTY_FILE = /^index (?:0+\.\.e69de29[0-9a-f]*|e69de29[0-9a-f]*\.\.0+)$/;
 
@@ -144,7 +147,7 @@ export function diffHeaderPaths(diff: string): Map<string, ShownFile> {
   for (const [i, section] of sections.entries()) {
     const [header = "", ...lines] = section.split("\n");
     const last = i === sections.length - 1;
-    const cut = last && (!ended || lines.at(-1)?.startsWith("new mode "));
+    const cut = last && (!ended || BEFORE_CONTENT.test(lines.at(-1) ?? ""));
     const counts = cut ? null : sectionCounts(lines);
     const deletes = lines[0]?.startsWith("deleted file mode ") === true;
     const cover = (name: string | null) => {

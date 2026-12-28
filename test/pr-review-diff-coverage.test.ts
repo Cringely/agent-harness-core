@@ -21,7 +21,7 @@ const listed = (added: unknown, deleted: unknown, ...names: string[]) => ({ name
 const listedRemoved = (added: unknown, deleted: unknown, ...names: string[]) => ({ ...listed(added, deleted, ...names), removed: true });
 
 const DIFF_AB = modified("a.ts") + modified("b.ts");
-const RENAME_DIFF = renamed("a/old.md b/new.md", "old.md", "new.md");
+const RENAME_DIFF = renamed("a/old.md b/new.md", "old.md", "new.md") + modified("z.ts");
 
 describe("uncoveredDiffPaths()", () => {
   test("every changed path with a header is covered", () => expect(uncoveredDiffPaths(DIFF_AB, [listed(1, 1, "a.ts"), listed(1, 1, "b.ts")])).toEqual([]));
@@ -132,6 +132,8 @@ describe("a file is covered only by the line counts its listing gives", () => {
 
 const paths = (diff: string) => [...diffHeaderPaths(diff).keys()].sort();
 
+// A section with no content is covered only when another file follows it, so z.ts ends the diffs below
+// that hold one.
 describe("diffHeaderPaths()", () => {
 
   test.each([
@@ -145,7 +147,7 @@ describe("diffHeaderPaths()", () => {
     ["octal escapes", modified("x").replace("a/x b/x", String.raw`"a/caf\303\251.md" "b/caf\303\251.md"`), "caf\u00e9.md"],
     ["an escaped backslash before digits", modified("x").replace("a/x b/x", String.raw`"a/n\\303.md" "b/n\\303.md"`), String.raw`n\303.md`],
   ])("reads %s", (_label, diff, path) => {
-    expect(paths(diff)).toEqual([path]);
+    expect(paths(diff + modified("z.ts"))).toEqual([path, "z.ts"]);
   });
 
   test("reads a mode-only change that another file follows", () => {
@@ -153,7 +155,7 @@ describe("diffHeaderPaths()", () => {
   });
 
   test("reads a rename with one quoted side", () => {
-    expect(paths(renamed(String.raw`a/old.md "b/caf\303\251.md"`, "old.md", String.raw`"caf\303\251.md"`))).toEqual(["caf\u00e9.md", "old.md"]);
+    expect(paths(renamed(String.raw`a/old.md "b/caf\303\251.md"`, "old.md", String.raw`"caf\303\251.md"`) + modified("z.ts"))).toEqual(["caf\u00e9.md", "old.md", "z.ts"]);
   });
 
   // The author writes the content, so a header quoted in it is no header. A carriage return and the
@@ -173,7 +175,7 @@ describe("diffHeaderPaths()", () => {
   test("a newline in a name is escaped, so a name cannot add a header", () => {
     const quoted = String.raw`x\ndiff --git a/hidden.ts b/hidden.ts`;
     const diff = lines(`diff --git "a/${quoted}" "b/${quoted}"`, "new file mode 100644", "index 0000000..e69de29");
-    expect(paths(diff)).toEqual(["x\ndiff --git a/hidden.ts b/hidden.ts"]);
+    expect(paths(diff + modified("z.ts"))).toEqual(["x\ndiff --git a/hidden.ts b/hidden.ts", "z.ts"]);
   });
 
   // This rename's header also reads as a plain change to "foo b/bar".
@@ -181,7 +183,7 @@ describe("diffHeaderPaths()", () => {
 
   test("a rename whose header also reads as another file covers only its own two names", () => {
     const rename = renamed(AMBIGUOUS, "foo", "bar b/foo b/bar");
-    expect(paths(rename)).toEqual(["bar b/foo b/bar", "foo"]);
+    expect(paths(rename + modified("z.ts"))).toEqual(["bar b/foo b/bar", "foo", "z.ts"]);
     expect(paths(rename.replace("100%", "90%") + BODY)).toEqual(["bar b/foo b/bar", "foo"]);
   });
 
@@ -196,14 +198,14 @@ describe("diffHeaderPaths()", () => {
 
   // git copies from a file the change also edits, and that edit has a header of its own.
   test("a copy covers its destination, not its source", () => {
-    const diff = lines("diff --git a/src.ts b/dst.ts", "similarity index 100%", "copy from src.ts", "copy to dst.ts");
+    const diff = lines("diff --git a/src.ts b/dst.ts", "similarity index 100%", "copy from src.ts", "copy to dst.ts") + modified("z.ts");
     expect(uncoveredDiffPaths(diff, [listed(0, 0, "dst.ts", "src.ts")])).toEqual(["src.ts"]);
   });
 
   test("a leading byte-order mark stays part of the name", () => {
     const mark = String.fromCharCode(0xfeff);
     const diff = renamed(String.raw`a/old.md "b/\357\273\277x.ts"`, "old.md", String.raw`"\357\273\277x.ts"`);
-    expect(paths(diff)).toEqual(["old.md", `${mark}x.ts`]);
+    expect(paths(diff + modified("z.ts"))).toEqual(["old.md", "z.ts", `${mark}x.ts`]);
   });
 
   // Every byte that is not UTF-8 decodes to the same replacement character, here and in the listing.
@@ -333,18 +335,16 @@ describe("a diff cut at any byte leaves a file uncovered", () => {
     ["a binary file", file, [X, INDEX, BINARY]],
     ["a binary file and a mode change", file, [X, ...MODES, "index 1111111..2222222", BINARY]],
     ["a binary patch", file, [X, INDEX, "GIT binary patch", "literal 3", "KcmZQzWMXDvWMKdR01p5H", "", "literal 0", "HcmV?d00001", ""]],
-    ["a new empty file", file, [X, "new file mode 100644", "index 0000000..e69de29"]],
     ["a new binary file", file, [X, "new file mode 100644", ...NEW_BINARY]],
+    ["a new binary file whose short object name is the empty file's", file, [X, "new file mode 100644", "index 0000000..e69de29", "Binary files /dev/null and b/x differ"]],
     ["a removed file", listedRemoved(0, 1, "x"), [X, "deleted file mode 100644", "index 1111111..0000000", "--- a/x", "+++ /dev/null", "@@ -1 +0,0 @@", "-old"]],
-    ["a removed empty file", listedRemoved(0, 0, "x"), [X, "deleted file mode 100644", "index e69de29..0000000"]],
     ["a removed binary file", listedRemoved(0, 0, "x"), OLD_BINARY],
-    ["a pure rename", listed(0, 0, "x", "y"), [RENAMED, "similarity index 100%", ...MOVE]],
-    ["a pure rename and a mode change", listed(0, 0, "x", "y"), [RENAMED, ...MODES, "similarity index 100%", ...MOVE]],
+    ["a removed binary file whose short object name is the empty file's", listedRemoved(0, 0, "x"), [X, "deleted file mode 100644", "index e69de29..0000000", "Binary files a/x and /dev/null differ"]],
+    // Git calls a rename 100% similar when the same blocks are in another order.
+    ["a binary rename git calls 100% similar", listed(0, 0, "x", "y"), [RENAMED, "similarity index 100%", ...MOVE, INDEX, RENAMED_BINARY]],
     ["an edited rename", listed(1, 1, "x", "y"), [RENAMED, "similarity index 90%", ...MOVE, INDEX, "--- a/y", "+++ b/x", "@@ -1 +1 @@", "-old", "+new"]],
     ["an edited binary rename", listed(0, 0, "x", "y"), [RENAMED, "similarity index 90%", ...MOVE, INDEX, RENAMED_BINARY]],
     ["a link made a binary file", listed(0, 1, "x"), [...OLD_LINK, X, "new file mode 100644", ...NEW_BINARY]],
-    ["a link made an empty file", listed(0, 1, "x"), [...OLD_LINK, X, "new file mode 100644", "index 0000000..e69de29"]],
-    ["a binary file made an empty link", file, [...OLD_BINARY, X, "new file mode 120000", "index 0000000..e69de29"]],
     ["an empty file made a binary link", file, [X, "deleted file mode 100644", "index e69de29..0000000", X, "new file mode 120000", ...NEW_BINARY]],
     ["a binary file made a link", listed(1, 0, "x"), [...OLD_BINARY, ...NEW_LINK]],
     // The header of the creation can also be read as a rename until its index line.
@@ -357,9 +357,20 @@ describe("a diff cut at any byte leaves a file uncovered", () => {
     expect(covering(text, last)).toEqual([Buffer.byteLength(text)]);
   });
 
-  // The accepted cost: a whole diff that ends this way holds the same bytes as a cut one.
-  test("a mode change alone is uncovered when it ends the diff, whole or not", () => {
-    expect(covering(lines(X, ...MODES), file)).toEqual([]);
+  // The accepted cost: a whole diff that ends this way holds the same bytes as a cut one. With another
+  // file after it, nothing can be missing.
+  test.each([
+    ["a mode change alone", file, [X, ...MODES]],
+    ["a pure rename", listed(0, 0, "x", "y"), [RENAMED, "similarity index 100%", ...MOVE]],
+    ["a pure rename and a mode change", listed(0, 0, "x", "y"), [RENAMED, ...MODES, "similarity index 100%", ...MOVE]],
+    ["a pure copy", file, [RENAMED, "similarity index 100%", "copy from y", "copy to x"]],
+    ["a new empty file", file, [X, "new file mode 100644", "index 0000000..e69de29"]],
+    ["a removed empty file", listedRemoved(0, 0, "x"), [X, "deleted file mode 100644", "index e69de29..0000000"]],
+    ["a link made an empty file", listed(0, 1, "x"), [...OLD_LINK, X, "new file mode 100644", "index 0000000..e69de29"]],
+    ["a binary file made an empty link", file, [...OLD_BINARY, X, "new file mode 120000", "index 0000000..e69de29"]],
+  ])("%s is uncovered when it ends the diff, whole or not", (_label, last, section) => {
+    expect(covering(lines(...section), last)).toEqual([]);
+    expect(uncoveredDiffPaths(lines(...section) + modified("z.ts"), [last])).toEqual([]);
   });
 
   test("a deletion covers its file only when the listing calls it removed", () => {
@@ -371,13 +382,10 @@ describe("a diff cut at any byte leaves a file uncovered", () => {
     }
   });
 
-  // What the opening comment of diff-coverage.ts says still passes. Each start is all a whole diff has.
-  test.each([
-    ["a binary rename git calls 100% similar, before its index line", listed(0, 0, "x", "y"), [RENAMED, "similarity index 100%", ...MOVE], [INDEX, RENAMED_BINARY]],
-    ["a new binary file whose short object name is the empty file's", file, [X, "new file mode 100644", "index 0000000..e69de29"], ["Binary files /dev/null and b/x differ"]],
-    ["the note that the last line has no newline", edited, [X, INDEX, "--- a/x", "+++ b/x", "@@ -1 +1 @@", "-old", "+new"], [NO_NEWLINE]],
-  ])("except one cut: %s", (_label, last, start, rest) => {
-    const whole = lines(...start, ...rest);
-    expect(covering(whole, last)).toEqual([lines(...start).length, whole.length]);
+  // What the opening comment of diff-coverage.ts says still passes. The start is all a whole diff has.
+  test("except one cut: the note that the last line has no newline", () => {
+    const start = lines(X, INDEX, "--- a/x", "+++ b/x", "@@ -1 +1 @@", "-old", "+new");
+    const whole = start + lines(NO_NEWLINE);
+    expect(covering(whole, edited)).toEqual([start.length, whole.length]);
   });
 });
