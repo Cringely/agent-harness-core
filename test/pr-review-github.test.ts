@@ -295,6 +295,8 @@ describe("GitHubClient.snapshot()", () => {
     ".github/workflows/test.yml": callsAction,
     ".github/workflows/ci.yml": callsAction,
     "tools/setup/action.yml": actionUsing(uses),
+    // The fake makes up any head file it was not told about.
+    "tools/setup/action.yaml": { status: 404, text: "{}" },
   });
 
   test("scans every configured workflow for unpinned references, at the base SHA and at the head SHA", async () => {

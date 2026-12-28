@@ -293,3 +293,11 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Cost: the operator merges such a pull request by hand, one that only moves files included. One of 1,054 past commits ends that way.
 - Flips if: hand merges for moved files become common, or GitHub documents where it cuts a diff.
 - Drafted by: coordinator, from a review finding. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: a local action folder with both action.yml and action.yaml fails the pin scan (#146)
+
+- Choice: the CI pin scan reports a local action folder that holds both files at one commit, and does not read the second one.
+- Why: GitHub reads `action.yaml` only when there is no `action.yml`. When one side of a pull request deletes the first and the other edits the second, the merge runs a file the scan never read.
+- Rejected: scanning both files. It costs the same one extra request for each folder and more code, and no folder needs both.
+- Cost: a repository whose base commit has such a folder fails every review until the operator merges its removal by hand.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
