@@ -292,7 +292,8 @@ async function runHub(ctx: ReviewMergeContext, reviewer: ReviewerConfig, hub: st
   const wrongAccount = line?.code === WRONG_BOT_USER;
   const stop = (failure: string): HubEnd => ({ ok: false, posted: line?.status === "posted" || wrongAccount, failure });
   if (timedOut) {
-    return stop(`the hub did not finish in time, and a phase it started may still be running and post. Look for a posted review and for a leftover ${LOCK_FILE} in the state directory before running again`);
+    const fix = wrongAccount ? `. The hub had reported ${WRONG_BOT_USER}, so also correct botUserId in the hub config` : "";
+    return stop(`the hub did not finish in time, and a phase it started may still be running and post. Look for a posted review and for a leftover ${LOCK_FILE} in the state directory before running again${fix}`);
   }
   if ((code === 0 || code === 2) && (line?.status === "refused" || line?.status === "skipped")) {
     const next = line.code === "already-reviewed" ? ". The App gives a head one review. Push a new commit, or have the operator merge it by hand" : "";

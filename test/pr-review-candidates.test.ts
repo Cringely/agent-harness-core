@@ -257,6 +257,7 @@ describe("parsePhaseB()", () => {
     ["another head", 0, report({ headSha: OTHER })],
     ["an approval the computed event does not carry", 0, report({ event: "APPROVE", computedEvent: "COMMENT" })],
     ["an approval over computed requested changes", 0, report({ event: "APPROVE", computedEvent: "REQUEST_CHANGES" })],
+    ["requested changes the computed event does not carry", 0, report({ event: "REQUEST_CHANGES", computedEvent: "COMMENT" })],
   ])("%s is no report", (_name, exitCode, value) => expect(parsePhaseB(ended(exitCode, value), HEAD)).toBeNull());
 });
 

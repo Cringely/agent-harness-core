@@ -1180,6 +1180,13 @@ Thanks, Fixture Person.
     }
   });
 
+  test("a hub killed after naming a wrong botUserId also says to correct it", async () => {
+    const stdout = unpostedLine("error", "wrong-bot-user-id");
+    const killed: PipedResult = { producerCode: 0, producerSpawnError: false, consumer: { code: null, stdout, stderr: "", spawnError: false, timedOut: true } };
+    const message = await mayBePosted(killed, "did not finish in time", "the App review on #9");
+    expect(message).toContain("also correct botUserId in the hub config");
+  });
+
   test("an unexpected throw after the reviewer returned is an after-write stop that carries only its class", async () => {
     const log = (line: string) => {
       if (line.startsWith("review:")) throw new TypeError("quoted input");
