@@ -31,7 +31,7 @@ const MARKER_LINE = new RegExp(`^[\\s${UNSEEN}]*?(?:${seen("===")}|${seen("---")
 
 // Puts a bar and a space in front of every line that reads like one of this prompt's own marker or
 // section lines, and changes nothing else. Letter case and unseen characters do not hide a marker.
-// Lookalike letters from other alphabets do. The nonce is what stops those from ending a block.
+// Lookalike characters do, letters and signs alike. The nonce is what stops those from ending a block.
 export function neutralize(text: string): string {
   return text
     .split(LINE_BREAK)
