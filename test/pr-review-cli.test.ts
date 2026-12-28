@@ -1057,7 +1057,7 @@ describe("main(): the repository policy (#146)", () => {
     };
     const review = ["review", ...base, "--repo", "owner/example", "--config", listed];
     const withDiff = { diff: "diff --git a/a.ts b/a.ts" };
-    const terms = writeTerms("terms.json", JSON.stringify({ terms: ["Private Project"] }));
+    const terms = writeTerms("terms.json", JSON.stringify({ terms: ["Private Project"], staleIds: [] }));
 
     // Whatever carries the term, nothing the run prints may repeat it or name the list.
     test.each([[[]], [["--json"]]])("a listed term in a public repository's review refuses and is printed nowhere, flags %p", async (flags) => {
@@ -1087,6 +1087,27 @@ describe("main(): the repository policy (#146)", () => {
       expect(result.out + result.err).not.toContain("abcdef1");
     });
 
+    // Read as an empty list, either file would turn the commit id check off with nothing said. The
+    // exporter's key beside it is no error, because the file is shared.
+    test.each([
+      ["left out", { terms: ["Private Project"], excludeMcpServers: [] }],
+      ["misspelled", { terms: ["Private Project"], staleIDs: ["abcdef1"] }],
+    ])("a list file with the staleIds key %s refuses before the key is read, and says which key", async (_label, content) => {
+      const { io, calls } = spyIo({ ...withDiff, isPublic: true });
+      const result = await capture([...review, "--json", "--terms", writeTerms("no-stale-ids.json", JSON.stringify(content))], io);
+      expect(result.code).toBe(2);
+      expect(result.out).toContain("staleIds");
+      expect(result.out + result.err).not.toMatch(/Private Project|abcdef1|no-stale-ids/);
+      expect(calls.stdin).toBe(0);
+    });
+
+    test("an empty staleIds list is accepted beside a key another tool reads", async () => {
+      const path = writeTerms("shared.json", JSON.stringify({ terms: ["Private Project"], staleIds: [], excludeMcpServers: [] }));
+      const { io } = spyIo({ ...withDiff, isPublic: true });
+      const result = await capture([...review, "--json", "--terms", path], io);
+      expect([result.code, JSON.parse(result.out).status]).toEqual([0, "dry-run"]);
+    });
+
     test("without it a public repository refuses and the model never runs", async () => {
       const { io } = spyIo({ ...withDiff, isPublic: true });
       const buildRunner = (): ReviewerRunner => ({
@@ -1103,12 +1124,12 @@ describe("main(): the repository policy (#146)", () => {
     test.each([
       ["missing", null],
       ["not JSON", "Private Project"],
-      ["an empty list", '{"terms":[]}'],
-      ["one that repeats the terms key", '{"terms":["Private Project"],"terms":["Other"]}'],
+      ["an empty list", '{"terms":[],"staleIds":[]}'],
+      ["one that repeats the terms key", '{"terms":["Private Project"],"terms":["Other"],"staleIds":[]}'],
       ["one whose staleIds are not commit ids", '{"terms":["Private Project"],"staleIds":["Private Project"]}'],
       ["one whose staleIds are null", '{"terms":["Private Project"],"staleIds":null}'],
-      ["a blank entry", '{"terms":["Private Project"," "]}'],
-      ["an entry of only a soft hyphen", JSON.stringify({ terms: ["Private Project", String.fromCharCode(0xad)] })],
+      ["a blank entry", '{"terms":["Private Project"," "],"staleIds":[]}'],
+      ["an entry of only a soft hyphen", JSON.stringify({ terms: ["Private Project", String.fromCharCode(0xad)], staleIds: [] })],
     ])("a list that is %s refuses before the key is read, even for a private repository", async (_label, content) => {
       const path = content === null ? join(CONFIG_DIR, "absent-list.json") : writeTerms("bad-list.json", content);
       const { io, calls } = spyIo({ ...withDiff, isPublic: false });

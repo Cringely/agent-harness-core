@@ -432,12 +432,14 @@ interface CliIo {
 }
 
 // #146: --terms as the public-repository scan. parsePublicScan judges the terms again, because loadTerms
-// accepts an entry made only of characters this scan removes, and it alone judges staleIds, which the
-// file may leave out.
+// accepts an entry made only of characters this scan removes, and it alone judges what staleIds holds. A
+// missing staleIds refuses, because a misspelled key looks the same and the ids would go unchecked. An
+// empty list is how the operator says there are none.
 function loadPublicScan(path: string): PublicScan {
   const file = loadTerms(path);
   if (!file.ok) throw new RefusalError(file.reason);
-  const scan = parsePublicScan(JSON.stringify({ terms: file.terms, staleIds: file.staleIds === undefined ? [] : file.staleIds }));
+  if (file.staleIds === undefined) throw new RefusalError('the term file has no "staleIds" list, which a review needs even when it is empty');
+  const scan = parsePublicScan(JSON.stringify({ terms: file.terms, staleIds: file.staleIds }));
   if (!scan.ok) throw new RefusalError(`the term file ${scan.reason}`);
   return scan.value;
 }
