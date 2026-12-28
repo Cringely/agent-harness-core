@@ -12,6 +12,7 @@ import { frameNames, parseSecretFrames } from "../tools/pr-review/frames";
 import { REAL_IO, hubMain, preflight, type HubIo } from "../tools/pr-review/hub";
 import { parseHubConfig } from "../tools/pr-review/hub-config";
 import { LOCK_FILE, STORE_FILE, initStore, openStore } from "../tools/pr-review/hub-store";
+import { parseHubLine } from "../tools/pr-review/candidates";
 import { main } from "../tools/pr-review/cli";
 import { readArtifactFile } from "../tools/pr-review/model-run";
 import { CLAUDE_CLI_VERSION, EXPECTED_TOOLS, REVIEWER_MODEL, RUN_TIMEOUT_MS } from "../tools/pr-review/runner";
@@ -342,7 +343,11 @@ describe("pass and pr", () => {
     const hubIo = () => io({ fetch: github.impl, spawn: phases.spawn, stdin: { isTTY: false, read: async () => (calls.stdin++, FRAMES) }, ...over });
     const start = async (args: string[]) => {
       const { code, out, err } = await run([args[0]!, "--config", config, "--state", state, ...args.slice(1)], hubIo());
-      return { code, err, lines: out === "" ? [] : out.split("\n").map((line) => JSON.parse(line)) };
+      const lines = out === "" ? [] : out.split("\n").map((line) => JSON.parse(line));
+      // The caller that merges (tools/publish/review-merge.ts) refuses a code it does not know, so every
+      // line any test here has the hub print must read back.
+      for (const line of lines) expect(parseHubLine(JSON.stringify(line), line)).toEqual(line);
+      return { code, err, lines };
     };
     return { github, phases, config, pass: () => start(["pass"]), pr: (n = 5, ...rest: string[]) => start(["pr", "--repo", REPO, "--pr", String(n), ...rest]) };
   }
@@ -700,6 +705,22 @@ describe("pass and pr", () => {
     expect([code, lines]).toEqual([1, [lineOf({ pr: 1, head: shaOf(1), status: "error", code: "phase-a-failed" })]]);
     expect(err).toStartWith("refused: the hub's checkout has uncommitted changes");
     expect(existsSync(join(state, LOCK_FILE))).toBe(false);
+  });
+
+  // review-merge takes exit code 2 with no line as proof that nothing was posted. A directory where the
+  // lock was makes closing the store fail on every platform.
+  test("a store that cannot be closed after a post exits 2 with the posted line printed first", async () => {
+    const { pr } = hub({
+      reply: ({ phase }) => {
+        if (phase !== "phase-b") return undefined;
+        rmSync(join(state, LOCK_FILE));
+        mkdirSync(join(state, LOCK_FILE, "x"), { recursive: true });
+        return undefined;
+      },
+    });
+    const { code, lines, err } = await pr();
+    expect([code, lines]).toEqual([2, [postedLine(5)]]);
+    expect(err).toStartWith("refused: the hub store's lock file cannot be removed");
   });
 
   // Selection reads such a repository without trouble, and then phase A would refuse it on every pass.

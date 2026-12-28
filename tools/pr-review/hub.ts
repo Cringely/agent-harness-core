@@ -25,7 +25,7 @@ import { appendFileSync, lstatSync, mkdirSync, mkdtempSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 import { AppTokenMinter, GITHUB_API, NotInstalledError, parsePrivateKey, type TokenProfile } from "./app-auth";
-import { decideCandidate, formatHubLine, parsePhaseA, parsePhaseB, type CandidateFacts, type ChildEnd, type HubLine } from "./candidates";
+import { decideCandidate, formatHubLine, parsePhaseA, parsePhaseB, type CandidateFacts, type ChildEnd, type HubLine, type LineCode, type UnpostedLine, type UnpostedStatus } from "./candidates";
 import { allowlistedEnv, requireQuietFetch } from "./child-env";
 import { StaticTokenMinter, type ChildInput } from "./child-input";
 import { UsageError, holdsPartOf, requireNeutralCwd, stripControlChars } from "./cli";
@@ -46,8 +46,8 @@ const APP_ID_RE = /^[0-9]{1,12}$/;
 // Both phases read a pull request with some dozens of requests, one after another, and ten minutes is far
 // more than those take. Phase A's limit has to leave its own limit on the model run room to end first,
 // because phase A then still writes down why, and phase B posts that.
-const PHASE_B_TIMEOUT_MS = 10 * 60 * 1000;
-const PHASE_A_TIMEOUT_MS = RUN_TIMEOUT_MS + PHASE_B_TIMEOUT_MS;
+export const PHASE_B_TIMEOUT_MS = 10 * 60 * 1000;
+export const PHASE_A_TIMEOUT_MS = RUN_TIMEOUT_MS + PHASE_B_TIMEOUT_MS;
 // Of a child's stdout and of its stderr, each. A phase prints one line and at most one message.
 const MAX_CHILD_OUTPUT_BYTES = 64 * 1024;
 
@@ -213,9 +213,9 @@ async function readerFor(hub: Hub, policy: RepoPolicy): Promise<CandidateReader>
   return new CandidateReader({ repo: policy.repo, minter: new StaticTokenMinter(await mint(hub, policy, "read")), fetchImpl: hub.io.fetch });
 }
 
-type Target = Pick<HubLine, "repo" | "pr" | "head">;
+type Target = Pick<UnpostedLine, "repo" | "pr" | "head">;
 
-const unposted = (target: Target, status: "refused" | "skipped" | "error", code: string): HubLine => ({
+const unposted = (target: Target, status: UnpostedStatus, code: LineCode): HubLine => ({
   ...target,
   status,
   code,

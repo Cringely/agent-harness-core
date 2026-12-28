@@ -2,14 +2,19 @@
 // git, key command or reviewer runs. Every refusal asserts that no merge call was made, and the
 // early ones that the reviewer never ran.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parsePublishConfig } from "../tools/publish/config";
-import { AfterWriteError, PublishError, PublishRefusal } from "../tools/publish/errors";
+import { AfterWriteError, PublishRefusal } from "../tools/publish/errors";
 import type { PipedResult, RunResult } from "../tools/publish/exec";
-import { DEFAULT_REPO, parseCliArgs } from "../tools/pr-review/cli";
+import { formatHubLine, type HubLine } from "../tools/pr-review/candidates";
+import { DEFAULT_REPO } from "../tools/pr-review/cli";
+import { PHASE_A_TIMEOUT_MS, PHASE_B_TIMEOUT_MS, REAL_IO, hubMain } from "../tools/pr-review/hub";
 import { HIDDEN_FILES_NOTE } from "../tools/pr-review/tool-state";
-import { remoteMatches, reviewerPolicyArgs, reviewMerge, type ReviewMergeArgs, type ReviewMergeContext } from "../tools/publish/review-merge";
+import { SEVERITY_SET } from "../tools/pr-review/types";
+import { remoteMatches, reviewerHubArgs, reviewMerge, type ReviewMergeArgs, type ReviewMergeContext } from "../tools/publish/review-merge";
 import { BASE_HEAD, FakeRunner, HEAD, NOT_FOUND, on, REPO, TEST_MERGE, type Responder } from "./publish-fakes";
 
 const CHECKOUT = process.platform === "win32" ? "C:/fixture/reviewer-checkout" : "/fixture/reviewer-checkout";
@@ -21,9 +26,10 @@ const TOOL_REPO = "fixture-owner/fixture-tool";
 const TOOL_HEAD = "f".repeat(40);
 const TERMS = process.platform === "win32" ? "C:/fixture/terms.json" : "/fixture/terms.json";
 const POLICY = process.platform === "win32" ? "C:/fixture/policy.json" : "/fixture/policy.json";
-const REVIEWER_ENTRY = { appId: "1", keyCommand: ["fixture-key-cmd"], keyCommandEnv: { OP_BIOMETRIC_UNLOCK_ENABLED: "false" }, checkout: CHECKOUT, termsFile: TERMS };
+const STATE = process.platform === "win32" ? "C:/fixture/state" : "/fixture/state";
+const REVIEWER_ENTRY = { keyCommand: ["fixture-key-cmd"], keyCommandEnv: { OP_BIOMETRIC_UNLOCK_ENABLED: "false" }, checkout: CHECKOUT, termsFile: TERMS };
 const OWNERS = { "fixture-owner": { gitName: "fixture-owner", gitEmail: "fixture-owner@users.noreply.example.test", ghUser: "fixture-owner" } };
-const CONFIG = parsePublishConfig(JSON.stringify({ owners: OWNERS, reviewers: { [REPO]: { ...REVIEWER_ENTRY, policyFile: POLICY } } }));
+const CONFIG = parsePublishConfig(JSON.stringify({ owners: OWNERS, reviewers: { [REPO]: { ...REVIEWER_ENTRY, policyFile: POLICY, stateDir: STATE } } }));
 const PREMERGE_CLI = join(CHECKOUT, "tools", "pr-review", "cli.ts");
 const ARGS: ReviewMergeArgs = {
   repo: REPO,
@@ -53,29 +59,20 @@ const VIEW = {
   body: "## Why\n\nBecause.\n",
   statusCheckRollup: GREEN,
 };
-const APPROVE_OUTPUT = JSON.stringify({
-  status: "posted",
-  event: "APPROVE",
-  reviewerOk: true,
-  headSha: HEAD,
-  severities: [],
-  refusal: null,
-  posted: { id: 1, htmlUrl: `https://github.com/${REPO}/pull/9#pullrequestreview-1` },
-  verification: { state: "passed", reasons: [] },
-});
-const CI_EDIT_COMMENT_OUTPUT = JSON.stringify({
-  ...JSON.parse(APPROVE_OUTPUT),
-  event: "COMMENT",
-  severities: ["naming"],
-  verification: { state: "incomplete", reasons: ["the pull request edits paths its own checks cannot vouch for: .github/workflows/test.yml"] },
-});
+// What the hub's pr command prints: one line, built by the hub's own formatter.
+const COUNTS = Object.fromEntries([...SEVERITY_SET].map((severity) => [severity, 0]));
+const hubLine = (overrides: Record<string, unknown> = {}): string =>
+  `${formatHubLine({ repo: REPO, pr: 9, head: HEAD, status: "posted", code: null, event: "APPROVE", counts: COUNTS, reviewId: 1, ...overrides } as HubLine)}\n`;
+const unpostedLine = (status: string, code: string, overrides: Record<string, unknown> = {}): string => hubLine({ status, code, event: null, counts: null, reviewId: null, ...overrides });
+const APPROVE_OUTPUT = hubLine();
+const COMMENT_OUTPUT = hubLine({ event: "COMMENT", counts: { ...COUNTS, naming: 1 } });
 const PREMERGE_OK = `premerge #9  head=${HEAD}\n  checks: ok (1 total, 1 pass, 0 skipping, 0 other)\nPREMERGE OK  #9  head=${HEAD}\n`;
 const isPremerge = (argv: readonly string[]) => argv[0] === "/fixture/bun" && argv[4] === "premerge";
 const premergeSays = (result: Partial<RunResult>): Responder => (argv) => (isPremerge(argv) ? result : undefined);
-const reviewerSays = (stdout: string, code = 0, producerCode = 0): PipedResult => ({
+const reviewerSays = (stdout: string, code = 0, producerCode = 0, stderr = ""): PipedResult => ({
   producerCode,
   producerSpawnError: false,
-  consumer: { code, stdout, stderr: "", spawnError: false, timedOut: false },
+  consumer: { code, stdout, stderr, spawnError: false, timedOut: false },
 });
 
 // Answers successive `gh pr view --json=<PR fields>` calls with the given states, repeating the last.
@@ -277,27 +274,46 @@ describe("review-merge: merges", () => {
       "/fixture/bun",
       "--cwd",
       WORK,
-      join(CHECKOUT, "tools", "pr-review", "cli.ts"),
-      "review",
-      "--pr",
-      "9",
-      "--repo",
-      REPO,
-      "--key-stdin",
-      "--post",
-      "--json",
-      "--expect-head",
-      HEAD,
+      join(CHECKOUT, "tools", "pr-review", "hub.ts"),
+      "pr",
       "--config",
       POLICY,
-      "--terms",
-      TERMS,
+      "--state",
+      STATE,
+      "--repo",
+      REPO,
+      "--pr",
+      "9",
+      "--expect-head",
+      HEAD,
     ]);
-    // The reviewer refuses a public repository without --terms, and the whole command line has to parse.
-    expect(parseCliArgs(consumer.argv.slice(4), consumer.env)).toMatchObject({ command: "review", repo: REPO, configPath: POLICY, termsPath: TERMS, post: true });
     expect(consumer.cwd).toBe(WORK);
-    expect(consumer.env.PR_REVIEW_APP_ID).toBe("1");
+    for (const env of [producer.env, consumer.env]) expect(JSON.stringify(env)).not.toContain("fake-token");
     expect(consumer.env.GH_TOKEN).toBeUndefined();
+  });
+
+  // A command line the hub does not take is a usage error, exit 1. This one gets as far as the config,
+  // which does not exist.
+  test("runs the hub with a command line the hub takes", async () => {
+    const runner = withReviewer(scenario(), reviewerSays(APPROVE_OUTPUT));
+    await reviewMerge(ctx(runner), ARGS);
+    const cwd = mkdtempSync(join(tmpdir(), "publish-review-merge-"));
+    const said: string[] = [];
+    const error = spyOn(console, "error").mockImplementation((...args) => void said.push(args.join(" ")));
+    try {
+      expect(await hubMain(runner.piped[0]!.consumer.argv.slice(4), { ...REAL_IO, cwd: () => cwd })).toBe(2);
+    } finally {
+      error.mockRestore();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+    expect(said.join("\n")).toStartWith("refused: the hub config is invalid");
+  });
+
+  // Cut short, the hub leaves its lock and perhaps a phase that still posts, so it has to end first.
+  test("gives the hub longer than both of its phases may take together", async () => {
+    const runner = withReviewer(scenario(), reviewerSays(APPROVE_OUTPUT));
+    await reviewMerge(ctx(runner), ARGS);
+    expect(runner.piped[0]!.consumer.timeoutMs).toBeGreaterThan(PHASE_A_TIMEOUT_MS + PHASE_B_TIMEOUT_MS);
   });
 
   test("names the configured identity and token helper on every git call", async () => {
@@ -461,12 +477,15 @@ describe("review-merge: merges", () => {
 });
 
 describe("review-merge: refuses before the reviewer runs", () => {
-  // tools/pr-review reviews no repository without --config, so a reviewer entry must name the hub
-  // config, or every run would end in a usage error after the checks wait.
-  test("a reviewer entry that names no policyFile", async () => {
+  // The hub runs only with --config and --state, so a reviewer entry must name both, or every run
+  // would end in a usage error after the checks wait.
+  test.each([
+    ["policyFile", { stateDir: STATE }],
+    ["stateDir", { policyFile: POLICY }],
+  ])("a reviewer entry that names no %s", async (missing, rest) => {
     const runner = scenario();
-    const config = parsePublishConfig(JSON.stringify({ owners: OWNERS, reviewers: { [REPO]: REVIEWER_ENTRY } }));
-    await refusal(reviewMerge(ctx(runner, { config }), ARGS), runner, "policyFile", false);
+    const config = parsePublishConfig(JSON.stringify({ owners: OWNERS, reviewers: { [REPO]: { ...REVIEWER_ENTRY, ...rest } } }));
+    await refusal(reviewMerge(ctx(runner, { config }), ARGS), runner, missing, false);
     expect(runner.calls.some((call) => call.argv[1] === "pr")).toBe(false);
   });
 
@@ -559,7 +578,10 @@ Thanks, Fixture Person.
 
   test("a reviewer checkout without the reviewer", async () => {
     const runner = scenario();
-    await refusal(reviewMerge(ctx(runner, { exists: () => false }), ARGS), runner, "holds no tools/pr-review/cli.ts", false);
+    await refusal(reviewMerge(ctx(runner, { exists: () => false }), ARGS), runner, "holds no tools/pr-review/", false);
+    for (const missing of ["hub.ts", "cli.ts"]) {
+      await refusal(reviewMerge(ctx(runner, { exists: (path) => !path.endsWith(missing) }), ARGS), runner, `holds no tools/pr-review/${missing}`, false);
+    }
   });
 
   test("a draft", async () => {
@@ -685,38 +707,84 @@ Thanks, Fixture Person.
     expect(runner.calls.some((call) => isPremerge(call.argv))).toBe(true);
   });
 
+  // Nothing can have been posted in any of these, so each is a plain refusal (exit 2).
+  async function nothingPosted(result: PipedResult, ...fragments: string[]): Promise<string> {
+    const runner = withReviewer(scenario(), result);
+    const error = await reviewMerge(ctx(runner), ARGS).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PublishRefusal);
+    for (const fragment of fragments) expect((error as Error).message).toContain(fragment);
+    expect(runner.publishing()).toEqual([]);
+    return (error as Error).message;
+  }
+
   test("a key command that failed", async () => {
-    const runner = withReviewer(scenario(), reviewerSays("", 2, 1));
-    await refusal(reviewMerge(ctx(runner), ARGS), runner, "key command failed", true);
+    await nothingPosted(reviewerSays("", 2, 1, "refused: the frames end early\n"), "key command failed", "the frames end early");
   });
 
-  test("a reviewer refusal, passing on its class-only reason", async () => {
-    const runner = withReviewer(scenario(), reviewerSays(JSON.stringify({ status: "refused", refusal: "the pull request comes from a fork" }), 2));
-    await refusal(reviewMerge(ctx(runner), ARGS), runner, "the reviewer refused: the pull request comes from a fork", true);
+  test("a hub or a key command that could not be started", async () => {
+    const ok = reviewerSays("");
+    await nothingPosted({ ...ok, producerSpawnError: true }, "key command could not be started");
+    await nothingPosted({ ...ok, consumer: { ...ok.consumer, code: null, spawnError: true } }, "could not start");
+  });
+
+  test.each([
+    [2, "refused", "identity-hit"],
+    [2, "refused", "not-installed"],
+    [0, "skipped", "ci-pending-or-unbound"],
+    [0, "skipped", "daily-cap"],
+    // The store could not be closed after the line.
+    [2, "skipped", "draft"],
+  ])("a hub that exits %d with a %s line is a refusal that names the code %s", async (code, status, reason) => {
+    await nothingPosted(reviewerSays(unpostedLine(status, reason), code), `(${reason})`, "Nothing was posted or merged");
+  });
+
+  test.each([
+    ["the pull request could not be read, so the line has no head", 0, unpostedLine("skipped", "unreadable", { head: null }), "unreadable"],
+    ["the head moved before the hub looked, so the line has the new one", 2, unpostedLine("refused", "expect-head", { head: "c".repeat(40) }), "expect-head"],
+  ])("%s", async (_name, code, line, reason) => {
+    await nothingPosted(reviewerSays(line, code), `(${reason})`);
+  });
+
+  test("a head the App already reviewed says how to go on", async () => {
+    for (const [code, status] of [[0, "skipped"], [2, "refused"]] as const) {
+      await nothingPosted(reviewerSays(unpostedLine(status, "already-reviewed"), code), "already-reviewed", "Push a new commit, or have the operator merge it by hand");
+    }
+  });
+
+  test("a hub that exits 2 with no line passes on its own reason, and nothing else it wrote to stderr", async () => {
+    const esc = String.fromCharCode(27);
+    const message = await nothingPosted(
+      reviewerSays("", 2, 0, `warning: zebra\nrefused: the hub's checkout is not at the commit harness.pin names${esc}\n`),
+      "the hub's checkout is not at the commit harness.pin names. Nothing was posted or merged",
+    );
+    expect(message).not.toContain("zebra");
+    expect(message).not.toContain(esc);
+    await nothingPosted(reviewerSays("", 2), "Nothing was posted or merged");
   });
 
   test("a COMMENT without --allow-admin", async () => {
-    const runner = withReviewer(scenario(), reviewerSays(CI_EDIT_COMMENT_OUTPUT));
+    const runner = withReviewer(scenario(), reviewerSays(COMMENT_OUTPUT));
     await refusal(reviewMerge(ctx(runner), ARGS), runner, "operator override", true);
   });
 
-  // A COMMENT never merges through this tool, whatever its reasons, with --allow-admin and on an
-  // owned path included: merging one is an operator override, done by hand with a rationale comment.
-  const commentWith = (reasons: string[]) => JSON.stringify({ ...JSON.parse(CI_EDIT_COMMENT_OUTPUT), verification: { state: "incomplete", reasons } });
-  for (const [name, output] of [
-    ["an edit to CI definitions", CI_EDIT_COMMENT_OUTPUT],
-    ["a changed-file listing too long to read whole", commentWith(["the changed-file listing is incomplete, so files this review never saw could decide it"])],
-    ["a required check that never ran", commentWith(['required check "secret scan (Gitleaks)" has no result that counts on the head commit'])],
-  ] as const) {
-    test(`a COMMENT for ${name}, even with --allow-admin on a blocked merge`, async () => {
-      const runner = withReviewer(
-        scenario({ files: OWNED_FILES, views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }], extra: [on(["gh", "pr", "comment"], {})] }),
-        reviewerSays(output),
-      );
-      await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, "bypass-rationale comment", true);
-      expect(runner.calls.some((call) => isPremerge(call.argv))).toBe(false);
-    });
-  }
+  // A COMMENT never merges through this tool, with --allow-admin and on an owned path included:
+  // merging one is an operator override, done by hand with a rationale comment.
+  test("a COMMENT, even with --allow-admin on a blocked merge", async () => {
+    const runner = withReviewer(
+      scenario({ files: OWNED_FILES, views: [VIEW, VIEW, { ...VIEW, mergeStateStatus: "BLOCKED" }], extra: [on(["gh", "pr", "comment"], {})] }),
+      reviewerSays(COMMENT_OUTPUT),
+    );
+    await refusal(reviewMerge(ctx(runner), ADMIN_ARGS), runner, "bypass-rationale comment", true);
+    expect(runner.calls.some((call) => isPremerge(call.argv))).toBe(false);
+  });
+
+  test.each([
+    ["REQUEST_CHANGES", { event: "REQUEST_CHANGES", counts: { ...COUNTS, security: 1 } }],
+    ["an APPROVE that counts a finding at the floor", { counts: { ...COUNTS, "fails-open": 1 } }],
+  ])("%s", async (_name, overrides) => {
+    const runner = withReviewer(scenario(), reviewerSays(hubLine(overrides)));
+    await refusal(reviewMerge(ctx(runner), ARGS), runner, "1 finding(s) at or above the floor", true);
+  });
 
   // With --allow-admin, a BLOCKED merge state, or an owned path on a CLEAN one, gets the bypass only
   // when nothing but the code-owner review can be unmet. Each case leaves the merge to the operator,
@@ -1037,14 +1105,6 @@ Thanks, Fixture Person.
     expect(runner.publishing().map((argv) => argv[2])).toEqual(["merge"]);
   });
 
-  test("reviewer output with no posted review says a review may be posted", async () => {
-    const unposted = JSON.stringify({ ...JSON.parse(APPROVE_OUTPUT), posted: null });
-    const runner = withReviewer(scenario({ views: [VIEW, VIEW, { ...VIEW, isDraft: true }] }), reviewerSays(unposted));
-    const error = await reviewMerge(ctx(runner), ARGS).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(AfterWriteError);
-    expect((error as AfterWriteError).written).toEqual(["an App review may be posted on #9"]);
-  });
-
   test("a refusal before the reviewer runs is still a PublishRefusal", async () => {
     const runner = withReviewer(scenario({ views: [{ ...VIEW, isDraft: true }] }), reviewerSays(APPROVE_OUTPUT));
     const error = await reviewMerge(ctx(runner), ARGS).catch((caught: unknown) => caught);
@@ -1052,37 +1112,63 @@ Thanks, Fixture Person.
     expect(runner.piped).toEqual([]);
   });
 
-  // The reviewer's contract: exit 2 means it refused with nothing posted. Any other end of a --post
-  // run (exit 0, exit 1, killed at its timeout) may have posted a review, so every stop from there,
-  // output parsing included, is an AfterWriteError (exit 4) that says a review may be posted.
-  async function mayBePosted(runner: FakeRunner, fragment: string, overrides: Partial<ReviewMergeContext> = {}): Promise<void> {
-    const error = await reviewMerge(ctx(runner, overrides), ARGS).catch((caught: unknown) => caught);
+  // Every end but the ones above may have posted a review, so the stop is an AfterWriteError (exit 4).
+  // It says a review may be posted, or, when the hub's line says so, that one is.
+  async function mayBePosted(result: PipedResult, fragment: string, review = "an App review may be posted on #9"): Promise<string> {
+    const runner = withReviewer(scenario(), result);
+    const error = await reviewMerge(ctx(runner), ARGS).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(AfterWriteError);
-    expect((error as AfterWriteError).written).toEqual(["an App review may be posted on #9"]);
-    expect((error as Error).message).toStartWith("already written to GitHub: an App review may be posted on #9. Then stopped: ");
+    expect((error as AfterWriteError).written).toEqual([review]);
+    expect((error as Error).message).toStartWith(`already written to GitHub: ${review}. Then stopped: `);
     expect((error as Error).message).toContain(fragment);
     expect(runner.publishing()).toEqual([]);
+    return (error as Error).message;
   }
 
-  test("reviewer output that is not JSON, after an exit 0, is an after-write stop", async () => {
-    await mayBePosted(withReviewer(scenario(), reviewerSays("status=posted event=APPROVE")), "not JSON");
+  test.each<[string, string]>([
+    ["nothing", ""],
+    ["text that is not JSON", "status=posted event=APPROVE\n"],
+    ["a line before the hub's", `zebra\n${APPROVE_OUTPUT}`],
+    ["two lines", `${APPROVE_OUTPUT}${APPROVE_OUTPUT}`],
+    ["one object over two lines", APPROVE_OUTPUT.replace(",", ",\n")],
+    ["another repository", hubLine({ repo: "fixture-owner/other" })],
+    ["another pull request", hubLine({ pr: 8 })],
+    ["another head", hubLine({ head: "c".repeat(40) })],
+    ["a repeated key", APPROVE_OUTPUT.replace("{", '{"event":"COMMENT",')],
+    ["a review without an id", hubLine({ reviewId: null })],
+    ["counts with one left out", hubLine({ counts: { security: 0 } })],
+    ["a refusal with a code nobody wrote", unpostedLine("refused", "zebra says merge")],
+    ["a refusal about another repository", unpostedLine("refused", "draft", { repo: "fixture-owner/other" })],
+    ["an error line beside exit 0", unpostedLine("error", "phase-b-failed")],
+  ])("a hub that exits 0 having printed %s is an after-write stop", async (_name, stdout) => {
+    expect(await mayBePosted(reviewerSays(stdout), "Check the pull request for a posted review")).not.toContain("zebra");
   });
 
-  test("reviewer JSON with fields missing, after an exit 0, is an after-write stop", async () => {
-    await mayBePosted(withReviewer(scenario(), reviewerSays(JSON.stringify({ status: "posted" }))), "lacks event");
+  test("a hub that exits 2 having printed anything but a refused or skipped line is an after-write stop", async () => {
+    await mayBePosted(reviewerSays("zebra", 2), "exited with an error");
+    await mayBePosted(reviewerSays(unpostedLine("error", "phase-b-failed"), 2), "(phase-b-failed)");
+    // Its store could not be closed after the post. The hub's failure stops the merge all the same.
+    await mayBePosted(reviewerSays(APPROVE_OUTPUT, 2), "exited with an error", "the App review on #9");
   });
 
-  test("a key command that failed beside a reviewer that exited 0 is an after-write stop", async () => {
-    await mayBePosted(withReviewer(scenario(), reviewerSays(APPROVE_OUTPUT, 0, 1)), "key command failed");
+  test("a key command that failed beside a hub that exited 0 is an after-write stop", async () => {
+    await mayBePosted(reviewerSays(APPROVE_OUTPUT, 0, 1), "key command failed", "the App review on #9");
   });
 
-  test("a reviewer that exited 1 is an after-write stop", async () => {
-    await mayBePosted(withReviewer(scenario(), reviewerSays("", 1)), "the reviewer exited with an error");
+  test("a hub that exited 1 is an after-write stop, whatever its line, and names the line's code", async () => {
+    await mayBePosted(reviewerSays("", 1), "exited with an error");
+    for (const code of ["phase-a-failed", "phase-b-failed", "installation", "wrong-bot-user-id"]) await mayBePosted(reviewerSays(unpostedLine("error", code), 1), `(${code})`);
+    await mayBePosted(reviewerSays(unpostedLine("skipped", "draft"), 1), "exited with an error");
   });
 
-  test("a reviewer killed at its timeout is an after-write stop", async () => {
-    const runner = withReviewer(scenario(), { producerCode: 0, producerSpawnError: false, consumer: { code: null, stdout: "", stderr: "", spawnError: false, timedOut: true } });
-    await mayBePosted(runner, "did not finish in time");
+  // Killing the hub does not end a phase it started, and leaves its lock.
+  test("a hub killed at the time limit is an after-write stop that says what to look for", async () => {
+    for (const stdout of ["", unpostedLine("refused", "identity-hit")]) {
+      const killed: PipedResult = { producerCode: 0, producerSpawnError: false, consumer: { code: null, stdout, stderr: "", spawnError: false, timedOut: true } };
+      const message = await mayBePosted(killed, "did not finish in time");
+      expect(message).toContain("may still be running");
+      expect(message).toContain("hub-store.lock");
+    }
   });
 
   test("an unexpected throw after the reviewer returned is an after-write stop that carries only its class", async () => {
@@ -1098,10 +1184,11 @@ Thanks, Fixture Person.
   });
 });
 
-describe("reviewerPolicyArgs()", () => {
-  test("passes the policy file as --config, and refuses an entry with none", () => {
-    expect(reviewerPolicyArgs({ policyFile: POLICY })).toEqual(["--config", POLICY]);
-    expect(() => reviewerPolicyArgs({ policyFile: null })).toThrow(PublishRefusal);
+describe("reviewerHubArgs()", () => {
+  test("passes the policy file as --config and the state directory as --state, and refuses an entry without either", () => {
+    expect(reviewerHubArgs({ policyFile: POLICY, stateDir: STATE })).toEqual(["--config", POLICY, "--state", STATE]);
+    expect(() => reviewerHubArgs({ policyFile: null, stateDir: STATE })).toThrow(PublishRefusal);
+    expect(() => reviewerHubArgs({ policyFile: POLICY, stateDir: null })).toThrow(PublishRefusal);
   });
 
   // The repository this tool comes from has no policy built in either.

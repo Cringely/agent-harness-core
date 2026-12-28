@@ -156,7 +156,7 @@ A usage error or anything unexpected, such as a failed GitHub read, prints no li
 
 ## The hub
 
-The hub (#146, `tools/pr-review/hub.ts`) is the process that holds the App key and starts the two phases, so that neither of them ever sees it. Its commands are `pass` and `pr`, which review, and `refs`, `init-store` and `clear-refusal`, which set it up. `guard-config` and `enroll` refuse as not available yet. No live run has gone through the hub yet, and until the operator's own script starts it, `review` is how a pull request gets reviewed. `tools/publish/cli.ts review-merge` still uses `review` too.
+The hub (#146, `tools/pr-review/hub.ts`) is the process that holds the App key and starts the two phases, so that neither of them ever sees it. Its commands are `pass` and `pr`, which review, and `refs`, `init-store` and `clear-refusal`, which set it up. `guard-config` and `enroll` refuse as not available yet. `tools/publish/cli.ts review-merge` starts `pr` for every merge. No live run has gone through the hub yet, and it needs the setup in "Moving the operator's setup to the hub" first.
 
     <secret frames> | bun <absolute path>/tools/pr-review/hub.ts pass --config <absolute path> --state <absolute path>
     <secret frames> | bun <absolute path>/tools/pr-review/hub.ts pr --config <absolute path> --state <absolute path> --repo owner/name --pr <n> [--expect-head <sha40>]
@@ -180,14 +180,14 @@ No line holds text from a pull request, the model or GitHub. What a phase prints
 
 Exit codes: 0 when every line is `posted` or `skipped`, 2 when at least one is `refused` and none is `error`, 1 when at least one is `error`. When the command itself stops, on a bad secret, a failed check before a review or a store it cannot write, the reason is on stderr, after the lines of whatever was already done. The exit code is then 2, or 1 when one of those lines is an `error`. A usage error or anything unexpected is 1.
 
-For a tool that merges, exit code 0 is not enough. It has to run `pr` with `--expect-head` and find one line with `status` `posted`, `event` `APPROVE` and `head` equal to the head it will merge. A skipped pull request exits 0 as well.
+For a tool that merges, exit code 0 is not enough. It has to run `pr` with `--expect-head` and find one line with `status` `posted`, `event` `APPROVE` and `head` equal to the head it will merge. A skipped pull request exits 0 as well. Nor does exit code 2 alone show that nothing was posted: when the store cannot be closed after a post, the command exits 2 behind a `posted` line. `parseHubLine` (`candidates.ts`) reads the line back, and `review-merge` uses it.
 
 **Why a pull request is skipped.** The hub leaves such a pull request alone and counts no model run for it. A read that fails shows `unreadable`, whatever else holds. Otherwise the first of the others that holds is the code:
 
 - `unreadable`: the draft state, the checks, the runs behind them or the reviews could not be read. The next pass tries again. The checks and the reviews are not read for a pull request one of the next four codes fits.
 - `not-open`, `draft`, `base-not-default` and `fork`. A pull request from a deleted repository is a `fork` too. `pass` does not list a pull request into another branch at all.
 - `recorded-refusal`: `phase-b` refused this head for a reason a rerun would repeat (see "The store"). A refusal by `phase-a` is printed and never recorded.
-- `already-reviewed`: the App has a review on this head (see "One review per head").
+- `already-reviewed`: the App has a review on this head (see "One review per head"). `review-merge` cannot merge such a head either.
 - `ci-failed`: a required check failed. Nothing is posted, and the next push is looked at again.
 - `ci-pending-or-unbound`: a required check has no result yet, or none that counts (see "Which check results count"). The rule is the one `phase-b` verifies with.
 - `daily-cap`: the repository's `dailyModelRuns` for this UTC day are used up.
@@ -248,6 +248,20 @@ These three read no stdin and call nothing. Like every other command they refuse
 2. Put the full path of that folder first on `PATH` for the hub's process only.
 
 The version check and the model run look `claude` up in the same way, and `PATH` is one of the variables a child of the hub gets, so both use that copy. An update replaces the installed CLI and is not expected to touch the copy. If it did, the version check would refuse. When the pin is raised, replace the copy.
+
+### Moving the operator's setup to the hub
+
+No live run has gone through the hub yet, and a setup made for the reviewer before it does not work with it. `review-merge` refuses until every step here is done, so do them in one go. All of the files named here stay outside every checkout.
+
+1. **App permissions.** Add `issues: read` and `actions: read` to the App and accept them on each installation (see "Setup, once").
+2. **Checkout.** Bring the clone the reviewer runs from to the head of its default branch.
+3. **Hub config.** Copy `tools/pr-review/hub-config.example.json` and fill in the real references, each repository's entry, and the App's own numeric bot user id as `botUserId`. Set `harness.pin` to the commit the clone is at. Set it again each time the clone moves, because `review-merge` needs the clone at the head of the default branch and the hub needs it at the pin.
+4. **`staleIds`.** Put a `staleIds` list, empty if there is nothing to list, beside `terms` in the term list the public scan uses. The hub takes that list from the secret `publicScanRef` names, and only with those two keys. A copy of a term file that other tools share refuses while it holds any other key.
+5. **State directory.** Create one and run `init-store` on it.
+6. **Frame script.** Write the script that runs `op read` once for each line `refs` prints and prints every secret in its frame (see "The secrets").
+7. **Pinned `claude`.** Put the folder with the pinned copy first on `PATH` for the process that starts the hub (see "The pinned CLI"). For a merge that process is `review-merge`, which hands the hub its own `PATH`.
+8. **Publish config.** In each reviewer entry of `~/.claude-publish/config.json`, remove `appId`, add `stateDir`, and point `keyCommand` at the frame script and `policyFile` at the hub config (`tools/publish/README.md`, "Setup").
+9. **First run.** Set the entry's `mode` to `comment-only`, run `pr` by hand on one open pull request, and read the review it posts. Then set `mode` to `post`, because `review-merge` never merges a `COMMENT`. That pull request needs a new commit before `review-merge` can take it (see "One review per head").
 
 ## What each event means
 

@@ -2,11 +2,10 @@
 // the only two ways it merges, both on the App's APPROVE.
 
 import { describe, expect, test } from "bun:test";
-import { PublishError } from "../tools/publish/errors";
 import type { CheckEntry } from "../tools/publish/gh";
-import { atFloorCount, checksSummary, decideMerge, parseReviewOutput, type BranchRule, type BypassEvidence, type CheckRunEntry, type OwnershipEvidence, type ReviewEntry, type ReviewResult } from "../tools/publish/merge-decision";
-import type { CheckRun } from "../tools/pr-review/types";
-import { computeVerification } from "../tools/pr-review/verdict";
+import { atFloorCount, checksSummary, decideMerge, type BranchRule, type BypassEvidence, type CheckRunEntry, type OwnershipEvidence, type ReviewEntry, type ReviewedLine } from "../tools/publish/merge-decision";
+import { SEVERITY_SET, type CheckRun, type ReviewEvent, type Severity, type Verification } from "../tools/pr-review/types";
+import { computeEvent, computeVerification } from "../tools/pr-review/verdict";
 import { HEAD } from "./publish-fakes";
 import { ciWith } from "./pr-review-ci-fixtures";
 import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
@@ -15,21 +14,9 @@ const GREEN: CheckEntry[] = [
   { kind: "CheckRun", name: "bun test", status: "COMPLETED", conclusion: "SUCCESS" },
   { kind: "StatusContext", name: "legacy", status: "COMPLETED", conclusion: "SUCCESS" },
 ];
-const APPROVED: ReviewResult = {
-  status: "posted",
-  event: "APPROVE",
-  reviewerOk: true,
-  headSha: HEAD,
-  severities: ["naming"],
-  refusal: null,
-  postedUrl: "https://github.com/o/r/pull/9#pullrequestreview-1",
-  postedId: 1,
-  verification: { state: "passed", reasons: [] },
-};
-// What the reviewer reports for a pull request that edits CI definitions: every required check ran
-// and succeeded, but CI cannot vouch for a change to itself.
-const CI_EDIT = { state: "incomplete", reasons: ["the pull request edits paths its own checks cannot vouch for: .github/workflows/test.yml"] };
-const COMMENTED: ReviewResult = { ...APPROVED, event: "COMMENT", verification: CI_EDIT };
+const NO_COUNTS = Object.fromEntries([...SEVERITY_SET].map((severity) => [severity, 0])) as Record<Severity, number>;
+const APPROVED: ReviewedLine = { status: "posted", event: "APPROVE", head: HEAD, counts: { ...NO_COUNTS, naming: 1 }, reviewId: 1 };
+const COMMENTED: ReviewedLine = { ...APPROVED, event: "COMMENT" };
 // The base branch's active rules when nothing but the code-owner review can be unmet: push-only
 // protections, a required check the head passed, and a review rule the App's approval meets.
 const PR_RULE = {
@@ -160,8 +147,11 @@ describe("decideMerge(): a CLEAN merge that touches a code-owned path", () => {
 
 // A COMMENT never merges, whatever its verification reasons. Base policy (CONTRIBUTING.md) allows
 // the administrator bypass on the App's APPROVE plus a passing premerge, and calls any other
-// bypass an operator override, which the operator performs by hand. The reasons come from
-// computeVerification itself, so every kind of reason the reviewer can give is covered.
+// bypass an operator override, which the operator performs by hand. The hub's line does not say why
+// a review is a COMMENT, so this file has no reviewer or verification state to check. What stands in
+// for it is that the reviewer's own computeEvent gives no APPROVE without both. Each verification
+// below comes from computeVerification itself and goes through computeEvent, so a change there that
+// let one approve fails here.
 describe("decideMerge(): a COMMENT always refuses", () => {
   const NL = String.fromCharCode(10);
   // A workflow with one job per required check, each reporting under the check's name, which is
@@ -182,10 +172,10 @@ describe("decideMerge(): a COMMENT always refuses", () => {
       ciPinProblems: [],
       ...overrides,
     });
-  const comment = (verification: { state: string; reasons: string[] }, mergeState: string) =>
-    decide({ review: { ...APPROVED, event: "COMMENT", severities: [], verification }, mergeState, allowAdmin: true });
+  const eventOf = (verification: Verification, reviewerOk = true): ReviewEvent => computeEvent({ reviewerOk, severities: [], verification }).event;
+  const comment = (event: ReviewEvent, mergeState: string) => decide({ review: { ...APPROVED, event, counts: NO_COUNTS }, mergeState, allowAdmin: true });
   const pending = GREEN_RUNS.map((run, i) => (i === 0 ? { ...run, status: "in_progress", conclusion: null } : run));
-  const cases: [string, { state: string; reasons: string[] }][] = [
+  const cases: [string, Verification][] = [
     ["an edit to CI definitions", verify({ changedFiles: [".github/workflows/test.yml"] })],
     ["an edit to a CI action", verify({ changedFiles: [".github/actions/setup/action.yml"] })],
     ["an edit to the secret scan configuration", verify({ changedFiles: [".gitleaks.toml"] })],
@@ -199,18 +189,23 @@ describe("decideMerge(): a COMMENT always refuses", () => {
     ["a required check still pending", verify({ ci: ciWith(pending, EXAMPLE_POLICY) })],
     ["no workflow at the base commit", verify({ workflowText: null })],
     ["an incomplete verification that gives no reason", { state: "incomplete", reasons: [] }],
-    ["a verification that passed, as from a comment-only run", { state: "passed", reasons: [] }],
-    ["a verification state the tool does not know", { state: "novel", reasons: [] }],
+    ["a verification state the tool does not know", { state: "novel", reasons: [] } as unknown as Verification],
   ];
 
-  test("the baseline verification passes, so each case differs by one input", () => {
+  test("the baseline verification passes and approves, so each case differs by one input", () => {
     expect(verify({})).toEqual({ state: "passed", reasons: [] });
+    expect(eventOf(verify({}))).toBe("APPROVE");
+  });
+
+  test("a failed verification, or a reviewer that gave no valid findings, never approves", () => {
+    expect(eventOf(verify({ ciPinProblems: ["head: x"] }))).toBe("REQUEST_CHANGES");
+    expect(eventOf(verify({}), false)).toBe("COMMENT");
   });
 
   for (const [name, verification] of cases) {
     for (const mergeState of ["BLOCKED", "CLEAN"]) {
       test(`refuses ${name}, merge state ${mergeState}, even with --allow-admin`, () => {
-        const decision = comment(verification, mergeState);
+        const decision = comment(eventOf(verification), mergeState);
         expect(decision.action).toBe("refuse");
         const reason = decision.action === "refuse" ? decision.reason : "";
         expect(reason).toContain("operator override");
@@ -218,11 +213,6 @@ describe("decideMerge(): a COMMENT always refuses", () => {
       });
     }
   }
-
-  test("names no reason text in the refusal", () => {
-    const decision = comment(verify({ ci: ciWith(GREEN_RUNS.slice(0, -1), EXAMPLE_POLICY) }), "BLOCKED");
-    expect(decision.action === "refuse" ? decision.reason : "").not.toContain("Gitleaks");
-  });
 });
 
 describe("decideMerge(): refuses", () => {
@@ -233,17 +223,21 @@ describe("decideMerge(): refuses", () => {
   };
 
   test("a review that was not posted", () => {
-    expect(refused({ review: { ...APPROVED, status: "dry-run" } })).toContain("not posted");
+    for (const status of ["refused", "skipped", "error"] as const) expect(refused({ review: { ...APPROVED, status } })).toContain("not posted");
   });
 
-  test("a COMMENT from a reviewer that never produced findings, even with --allow-admin", () => {
-    expect(refused({ review: { ...APPROVED, event: "COMMENT", reviewerOk: false, severities: [] }, mergeState: "BLOCKED", allowAdmin: true })).toContain(
-      "no valid findings",
-    );
+  test("an APPROVE without a review id, or without finding counts, whatever the way to merge", () => {
+    for (const mergeState of ["CLEAN", "BLOCKED"]) {
+      for (const allowAdmin of [false, true]) {
+        const way = { mergeState, allowAdmin, bypass: OWNED };
+        expect(refused({ ...way, review: { ...APPROVED, reviewId: null } })).toContain("no review id");
+        expect(refused({ ...way, review: { ...APPROVED, counts: null } })).toContain("no finding counts");
+      }
+    }
   });
 
   test("a review of a different head", () => {
-    expect(refused({ review: { ...APPROVED, headSha: "c".repeat(40) } })).toContain("not the one that was reviewed");
+    expect(refused({ review: { ...APPROVED, head: "c".repeat(40) } })).toContain("not the one that was reviewed");
   });
 
   test("a head that moved after the review", () => {
@@ -280,24 +274,22 @@ describe("decideMerge(): refuses", () => {
     expect(refused({ review: COMMENTED, mergeState: "BLOCKED" })).toContain("operator override");
   });
 
-  test("an APPROVE whose verification did not pass", () => {
-    expect(refused({ review: { ...APPROVED, verification: CI_EDIT } })).toContain("verification");
-  });
-
   test("a COMMENT with an at-floor finding, even with --allow-admin", () => {
-    expect(refused({ review: { ...COMMENTED, severities: ["security"] }, mergeState: "BLOCKED", allowAdmin: true })).toContain(
+    expect(refused({ review: { ...COMMENTED, counts: { ...NO_COUNTS, security: 1 } }, mergeState: "BLOCKED", allowAdmin: true })).toContain(
       "1 finding(s) at or above the floor",
     );
   });
 
   test("REQUEST_CHANGES, even with --allow-admin and no findings", () => {
-    expect(refused({ review: { ...APPROVED, event: "REQUEST_CHANGES", severities: [] }, mergeState: "BLOCKED", allowAdmin: true })).toContain(
+    expect(refused({ review: { ...APPROVED, event: "REQUEST_CHANGES", counts: NO_COUNTS }, mergeState: "BLOCKED", allowAdmin: true })).toContain(
       "event REQUEST_CHANGES",
     );
   });
 
   test("an APPROVE that still carries an at-floor finding, even on a CLEAN merge state", () => {
-    expect(refused({ review: { ...APPROVED, severities: ["security"] } })).toContain("1 finding(s) at or above the floor");
+    for (const severity of ["correctness", "security", "fails-open"]) {
+      expect(refused({ review: { ...APPROVED, counts: { ...NO_COUNTS, [severity]: 1 } } })).toContain("1 finding(s) at or above the floor");
+    }
   });
 
   test("a merge state that is not a plain enum value is not echoed", () => {
@@ -307,9 +299,9 @@ describe("decideMerge(): refuses", () => {
   });
 
   test("an unknown severity, which counts as at the floor", () => {
-    expect(refused({ review: { ...COMMENTED, severities: ["novel"] }, mergeState: "BLOCKED", allowAdmin: true })).toContain(
-      "1 finding(s)",
-    );
+    const counts = { ...NO_COUNTS, novel: 1 };
+    expect(refused({ review: { ...COMMENTED, counts }, mergeState: "BLOCKED", allowAdmin: true })).toContain("1 finding(s)");
+    expect(refused({ review: { ...APPROVED, counts } })).toContain("1 finding(s)");
   });
 });
 
@@ -317,7 +309,7 @@ describe("decideMerge(): refuses", () => {
 // BLOCKED state alone proves nothing: the bypass needs a changed file that is code-owned at the
 // base, and the App's approval as the latest review. Anything that cannot be established refuses.
 describe("decideMerge(): refuses the bypass when the block is not shown to be the code-owner review", () => {
-  const bypassRefused = (bypass: BypassEvidence | null, review: ReviewResult = APPROVED, checks: CheckEntry[] = GREEN) => {
+  const bypassRefused = (bypass: BypassEvidence | null, review: ReviewedLine = APPROVED, checks: CheckEntry[] = GREEN) => {
     const decision = decide({ review, mergeState: "BLOCKED", allowAdmin: true, bypass, checks });
     expect(decision.action).toBe("refuse");
     const reason = decision.action === "refuse" ? decision.reason : "";
@@ -355,10 +347,6 @@ describe("decideMerge(): refuses the bypass when the block is not shown to be th
     expect(bypassRefused({ ...OWNED, codeowners: "/tools/ @owner\n/tools/free/\n", changedFiles: ["tools/free/x.ts"] })).toContain(
       "no changed file is code-owned",
     );
-  });
-
-  test("a review that carries no posted id", () => {
-    expect(bypassRefused(OWNED, { ...APPROVED, postedId: null })).toContain("latest review");
   });
 
   test("another review submitted after the App's", () => {
@@ -586,51 +574,11 @@ describe("decideMerge(): refuses the bypass when the block is not shown to be th
 
 describe("helpers", () => {
   test("atFloorCount counts load-bearing and unknown severities", () => {
-    expect(atFloorCount(["correctness", "naming", "fails-open", "other", "made-up"])).toBe(3);
+    expect(atFloorCount({ correctness: 1, naming: 4, "fails-open": 2, other: 1, security: 0, "made-up": 1 })).toBe(4);
   });
 
   test("checksSummary needs at least one check", () => {
     expect(checksSummary([]).ok).toBe(false);
     expect(checksSummary(GREEN).ok).toBe(true);
-  });
-});
-
-describe("parseReviewOutput()", () => {
-  test("reads the fields the decision uses", () => {
-    const out = JSON.stringify({
-      status: "posted",
-      event: "APPROVE",
-      reviewerOk: true,
-      headSha: HEAD,
-      severities: ["naming"],
-      refusal: null,
-      posted: { id: 1, htmlUrl: "https://example.test/r" },
-      verification: { state: "passed", reasons: [] },
-      body: "ignored",
-    });
-    expect(parseReviewOutput(out)).toEqual({ ...APPROVED, postedUrl: "https://example.test/r" });
-  });
-
-  test("reads a posted id only when it is an integer", () => {
-    const fields = { status: "posted", event: "APPROVE", reviewerOk: true, headSha: HEAD, severities: [], refusal: null, verification: { state: "passed", reasons: [] } };
-    expect(parseReviewOutput(JSON.stringify({ ...fields, posted: { id: "1", htmlUrl: "u" } })).postedId).toBeNull();
-    expect(parseReviewOutput(JSON.stringify({ ...fields, posted: { id: 1.5, htmlUrl: "u" } })).postedId).toBeNull();
-    expect(parseReviewOutput(JSON.stringify({ ...fields, posted: null })).postedId).toBeNull();
-  });
-
-  test("throws on output with no verification, or one of the wrong shape", () => {
-    const fields = { status: "posted", event: "COMMENT", reviewerOk: true, headSha: HEAD, severities: [], refusal: null, posted: null };
-    expect(() => parseReviewOutput(JSON.stringify(fields))).toThrow(PublishError);
-    expect(() => parseReviewOutput(JSON.stringify({ ...fields, verification: { state: "incomplete" } }))).toThrow(PublishError);
-    expect(() => parseReviewOutput(JSON.stringify({ ...fields, verification: { state: "incomplete", reasons: [1] } }))).toThrow(PublishError);
-    expect(() => parseReviewOutput(JSON.stringify({ ...fields, verification: { state: 3, reasons: [] } }))).toThrow(PublishError);
-  });
-
-  test("throws on output that is not JSON", () => {
-    expect(() => parseReviewOutput("status=posted event=APPROVE")).toThrow(PublishError);
-  });
-
-  test("throws on output missing a field", () => {
-    expect(() => parseReviewOutput(JSON.stringify({ status: "posted", event: "APPROVE" }))).toThrow(PublishError);
   });
 });

@@ -1,22 +1,26 @@
-// The merge decision for review-merge (#274, #373), as a pure function of the reviewer's structured
-// output and the pull request's state read back after the review. No model prose is parsed: the
-// inputs are the --json fields tools/pr-review/cli.ts prints (status, event, reviewerOk, headSha,
-// severities, posted, verification) and GitHub's own enums.
+// The merge decision for review-merge (#274, #373), as a pure function of the one line the reviewer's
+// hub prints and the pull request's state read back after the review. No model prose is parsed: the
+// inputs are the line's status, event, head, finding counts and review id, which parseHubLine
+// (tools/pr-review/candidates.ts) has checked, and GitHub's own enums.
+//
+// The line carries no verification state and no word on whether the reviewer ran, because its event
+// already says both. computeEvent (tools/pr-review/verdict.ts) is the only place an APPROVE comes
+// from, and it returns one only for valid reviewer findings and a verification that passed. What
+// runReview (tools/pr-review/pipeline.ts) does after it can only lower the event to a COMMENT.
 //
 // Two ways to merge, both on the App's APPROVE of the reviewed head, and nothing else:
-//   - its verification passed, the merge state is CLEAN and no changed file is code-owned: a plain
-//     merge. CLEAN does not show that nothing is owned, or that the base branch's rules are met:
-//     GitHub reported it for pull requests on an owned path with only the App's approval (#373). So
-//     ownership is read on every run, for the files GitHub's test merge changes against the base head
-//     (Gh.mergeChangedFiles), a rename counting under its old path and its new one. When
-//     ownership cannot be established, a CLEAN merge refuses with or without --allow-admin. A base
-//     with no CODEOWNERS owns nothing.
-//   - its verification passed but the merge is BLOCKED, or CLEAN with a changed file code-owned: the
-//     administrator bypass, only when --allow-admin was passed, for a merge the operator ordered, and
-//     the code-owner review the operator cannot give is shown to be the only requirement that can be
-//     unmet. Neither state shows that: the bypass skips every rule in the default ruleset, and GitHub
-//     reports no list of which ones are unmet. So the bypass needs all of these, read rather than
-//     inferred:
+//   - the merge state is CLEAN and no changed file is code-owned: a plain merge. CLEAN does not
+//     show that nothing is owned, or that the base branch's rules are met: GitHub reported it for
+//     pull requests on an owned path with only the App's approval (#373). So ownership is read on
+//     every run, for the files GitHub's test merge changes against the base head
+//     (Gh.mergeChangedFiles), a rename counting under its old path and its new one. When ownership
+//     cannot be established, a CLEAN merge refuses with or without --allow-admin. A base with no
+//     CODEOWNERS owns nothing.
+//   - the merge is BLOCKED, or CLEAN with a changed file code-owned: the administrator bypass, only
+//     when --allow-admin was passed, for a merge the operator ordered, and the code-owner review
+//     the operator cannot give is shown to be the only requirement that can be unmet. Neither state
+//     shows that: the bypass skips every rule in the default ruleset, and GitHub reports no list of
+//     which ones are unmet. So the bypass needs all of these, read rather than inferred:
 //       - a changed file code-owned under CODEOWNERS read at the base commit (the pull request could
 //         edit its own copy), by its current path. An old name does not count here, because it could
 //         only make the bypass easier to get, so a rename out of an owned path refuses
@@ -27,35 +31,26 @@
 //         classic branch protection. bypassRuleBlocker and protectionRules below say which rules
 //         they can check. Any other rule, parameter or shape refuses, since it might be unmet
 //     Anything that cannot be read refuses, and the merge is left to the operator.
-// Both also require the review to have been posted, the reviewer to have run, no finding at or
-// above the severity floor, every check to have succeeded, and the head to be the one reviewed. A
-// severity this file does not know counts as at or above the floor. review-merge asks for this
-// decision twice, before and after premerge, each time from fresh reads.
+// Both also require the review to have been posted and to carry its id, no finding at or above the
+// severity floor, every check to have succeeded, and the head to be the one reviewed. A severity this
+// file does not know counts as at or above the floor. review-merge asks for this decision twice,
+// before and after premerge, each time from fresh reads.
 //
-// A COMMENT never merges, whatever its verification reasons, including the ones CI cannot vouch
-// for by design. CONTRIBUTING.md allows the administrator bypass on the App's APPROVE plus a
-// passing premerge, and calls any other bypass an operator override. An override is the
-// operator's to perform by hand, with a bypass-rationale comment, so this tool refuses and says so.
+// A COMMENT never merges, whatever made it one, including the changes CI cannot vouch for by
+// design. CONTRIBUTING.md allows the administrator bypass on the App's APPROVE plus a passing
+// premerge, and calls any other bypass an operator override. An override is the operator's to
+// perform by hand, with a bypass-rationale comment, so this tool refuses and says so.
 
+import type { HubLine } from "../pr-review/candidates";
 import { BELOW_FLOOR_SEVERITIES } from "../pr-review/types";
 import { isOwned, parseCodeowners } from "./codeowners";
-import { PublishError } from "./errors";
 import type { ChangedFile, CheckEntry } from "./gh";
 
-export interface ReviewResult {
-  status: string;
-  event: string;
-  reviewerOk: boolean;
-  headSha: string;
-  severities: string[];
-  refusal: string | null;
-  postedUrl: string | null;
-  postedId: number | null;
-  verification: { state: string; reasons: string[] };
-}
+// The hub's line, less the repository and pull request it was parsed for.
+export type ReviewedLine = Pick<HubLine, "status" | "event" | "head" | "counts" | "reviewId">;
 
 // One review as GitHub lists it on the pull request, in its order (oldest first). id is the REST
-// id the reviewer's --json output carries. authorCanPush is GitHub's own answer to whether the
+// id the hub's line carries. authorCanPush is GitHub's own answer to whether the
 // author has push access, which decides whether its approval counts toward a review rule.
 export interface ReviewEntry {
   id: number;
@@ -111,52 +106,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// GitHub enum values and the reviewer's status words are safe to print. Anything else is not.
-export function enumText(value: string): string {
+// GitHub enum values and the hub's status words are safe to print. Anything else is not.
+function enumText(value: string): string {
   return /^[A-Za-z_-]{1,40}$/.test(value) ? value : "unrecognised";
 }
 
-export function parseReviewOutput(stdout: string): ReviewResult {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(stdout);
-  } catch {
-    throw new PublishError("the reviewer's --json output is not JSON. A review may already have been posted, so check the pull request");
-  }
-  if (!isRecord(raw) || typeof raw.status !== "string") throw new PublishError("the reviewer's --json output has no status");
-  const { status, event, reviewerOk, headSha, severities, refusal, posted, verification } = raw;
-  if (
-    typeof event !== "string" ||
-    typeof reviewerOk !== "boolean" ||
-    typeof headSha !== "string" ||
-    !Array.isArray(severities) ||
-    !severities.every((severity) => typeof severity === "string")
-  ) {
-    throw new PublishError("the reviewer's --json output lacks event, reviewerOk, headSha or severities");
-  }
-  if (
-    !isRecord(verification) ||
-    typeof verification.state !== "string" ||
-    !Array.isArray(verification.reasons) ||
-    !verification.reasons.every((reason) => typeof reason === "string")
-  ) {
-    throw new PublishError("the reviewer's --json output lacks a verification state and reasons");
-  }
-  return {
-    status,
-    event,
-    reviewerOk,
-    headSha,
-    severities: severities as string[],
-    refusal: typeof refusal === "string" ? refusal : null,
-    postedUrl: isRecord(posted) && typeof posted.htmlUrl === "string" ? posted.htmlUrl : null,
-    postedId: isRecord(posted) && Number.isInteger(posted.id) ? (posted.id as number) : null,
-    verification: { state: verification.state, reasons: [...(verification.reasons as string[])] },
-  };
-}
-
-export function atFloorCount(severities: readonly string[]): number {
-  return severities.filter((severity) => !BELOW_FLOOR.has(severity)).length;
+export function atFloorCount(counts: Readonly<Record<string, number>>): number {
+  return Object.entries(counts).reduce((sum, [severity, count]) => (BELOW_FLOOR.has(severity) ? sum : sum + count), 0);
 }
 
 export function checksSummary(checks: readonly CheckEntry[]): { ok: boolean; total: number; failing: number; pending: number } {
@@ -343,7 +299,7 @@ function touchesOwnedPath(ownership: OwnershipEvidence): boolean | string {
 // Why the bypass may not be taken, or null when only the code-owner review can be unmet. Reasons
 // name line numbers and rule types, never a path or CODEOWNERS text, which the pull request's
 // author chose.
-function bypassBlocker(bypass: BypassEvidence | null, review: ReviewResult, head: string, checks: readonly CheckEntry[]): string | null {
+function bypassBlocker(bypass: BypassEvidence | null, reviewId: number, head: string, checks: readonly CheckEntry[]): string | null {
   if (!bypass) return "whether only the code-owner review is unmet could not be established";
   if (!bypass.readable) return `whether only the code-owner review is unmet could not be established: ${bypass.reason}`;
   if (bypass.codeowners === null) return "the base commit has no CODEOWNERS, so the block is not a code-owner review";
@@ -354,7 +310,7 @@ function bypassBlocker(bypass: BypassEvidence | null, review: ReviewResult, head
   }
   const submitted = bypass.reviews.filter((entry) => entry.state !== "PENDING");
   const latest = submitted[submitted.length - 1];
-  if (latest === undefined || latest.id !== review.postedId || latest.state !== "APPROVED" || latest.commitId !== head) {
+  if (latest === undefined || latest.id !== reviewId || latest.state !== "APPROVED" || latest.commitId !== head) {
     return "the App's approval of this head is not the latest review on the pull request";
   }
   // Opinions are grouped by author, so one with no login (a deleted account) could stand in for
@@ -371,7 +327,7 @@ function bypassBlocker(bypass: BypassEvidence | null, review: ReviewResult, head
 }
 
 export function decideMerge(input: {
-  review: ReviewResult;
+  review: ReviewedLine;
   reviewedHead: string;
   currentHead: string;
   checks: readonly CheckEntry[];
@@ -384,18 +340,18 @@ export function decideMerge(input: {
   const { review } = input;
   const refuse = (reason: string): MergeDecision => ({ action: "refuse", reason });
   if (review.status !== "posted") return refuse(`the review was not posted (status ${enumText(review.status)})`);
-  if (review.reviewerOk !== true) return refuse("the reviewer produced no valid findings, so nothing vouches for this change");
-  if (review.headSha !== input.reviewedHead || input.currentHead !== input.reviewedHead) {
+  if (typeof review.reviewId !== "number") return refuse("the hub's line carries no review id");
+  if (typeof review.counts !== "object" || review.counts === null) return refuse("the hub's line carries no finding counts");
+  if (review.head !== input.reviewedHead || input.currentHead !== input.reviewedHead) {
     return refuse("the head commit is not the one that was reviewed");
   }
   const checks = checksSummary(input.checks);
   if (!checks.ok) {
     return refuse(`not every check succeeded (${checks.total} total, ${checks.failing} not successful, ${checks.pending} pending)`);
   }
-  const atFloor = atFloorCount(review.severities);
+  const atFloor = atFloorCount(review.counts);
   const state = enumText(input.mergeState);
   if (review.event === "APPROVE" && atFloor === 0) {
-    if (review.verification.state !== "passed") return refuse("the App approved, but its verification did not pass");
     if (input.mergeState === "CLEAN") {
       const owned = touchesOwnedPath(input.ownership);
       if (typeof owned === "string") return refuse(`whether the change touches an owned path could not be established: ${owned}. ${OPERATOR}`);
@@ -406,7 +362,7 @@ export function decideMerge(input: {
       if (!input.allowAdmin) {
         return refuse(`the App approved, but the merge is blocked or touches an owned path, which that approval alone does not merge. ${ORDERED_ONLY}`);
       }
-      const blocker = bypassBlocker(input.bypass, review, input.reviewedHead, input.checks);
+      const blocker = bypassBlocker(input.bypass, review.reviewId, input.reviewedHead, input.checks);
       return blocker === null ? { action: "merge", admin: true } : refuse(`${blocker}. ${OPERATOR}`);
     }
     return refuse(`the pull request is not mergeable (merge state ${state})`);
@@ -416,5 +372,5 @@ export function decideMerge(input: {
       `the review is a COMMENT (${atFloor} finding(s) at or above the floor), and this tool merges only on the App's APPROVE. Merging it is an operator override: the operator merges by hand and records a bypass-rationale comment on the pull request`,
     );
   }
-  return refuse(`the review did not approve (event ${enumText(review.event)}, ${atFloor} finding(s) at or above the floor)`);
+  return refuse(`the review did not approve (event ${enumText(review.event ?? "none")}, ${atFloor} finding(s) at or above the floor)`);
 }

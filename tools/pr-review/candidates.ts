@@ -4,12 +4,13 @@
 // A phase reads text an attacker may have written, so its output is untrusted. It counts only when it is
 // exactly the phase's contract: these keys, these types, values from closed lists and the exit code that goes
 // with them. Anything else is null, which the hub reports as a failed phase. So no text of a pull request, a
-// model or GitHub can reach the coordinator through a line.
+// model or GitHub can reach the coordinator through a line. The line itself is read back here by the same
+// rules, for the tool that merges on it.
 
 import { hasExactKeys, isPlainObject } from "./findings";
 import { hasRepeatedKey } from "./hub-config";
 import type { PhaseBReport } from "./phase-b";
-import { PHASE_REFUSAL_CODES, SEVERITY_SET, WRONG_BOT_USER, type PhaseRefusalCode, type ReviewEvent, type Severity } from "./types";
+import { PHASE_REFUSAL_CODES, SEVERITY_SET, SHA_RE, WRONG_BOT_USER, type PhaseRefusalCode, type ReviewEvent, type Severity } from "./types";
 
 export interface CandidateFacts {
   state: string;
@@ -27,18 +28,20 @@ export interface CandidateFacts {
   capReached: boolean;
 }
 
-export type SkipCode =
-  | "not-open"
-  | "draft"
-  | "base-not-default"
-  | "fork"
-  | "recorded-refusal"
-  | "already-reviewed"
-  | "ci-failed"
-  | "ci-pending-or-unbound"
-  | "daily-cap";
+export const SKIP_CODES = [
+  "not-open",
+  "draft",
+  "base-not-default",
+  "fork",
+  "recorded-refusal",
+  "already-reviewed",
+  "ci-failed",
+  "ci-pending-or-unbound",
+  "daily-cap",
+] as const;
+export type SkipCode = (typeof SKIP_CODES)[number];
 
-// In the order of SkipCode. The cap comes last, so a capped repository still shows what else holds each of
+// In the order of SKIP_CODES. The cap comes last, so a capped repository still shows what else holds each of
 // its pull requests back.
 export function decideCandidate(facts: CandidateFacts): { candidate: true } | { candidate: false; code: SkipCode } {
   const skip = (code: SkipCode) => ({ candidate: false, code }) as const;
@@ -86,10 +89,13 @@ export function parsePhaseA({ exitCode, stdout }: ChildEnd): { status: "artifact
   return line?.status === "refused" && isPhaseCode(line.code) ? { status: "refused", code: line.code } : null;
 }
 
+type PostedReport = PhaseBReport & { status: "posted"; code: null; reviewId: number };
+type RefusedReport = PhaseBReport & { status: "refused"; code: PhaseRefusalCode; reviewId: null };
+
 export function parsePhaseB(
   { exitCode, stdout }: ChildEnd,
   expectHead: string,
-): PhaseBReport | { status: "error"; code: typeof WRONG_BOT_USER } | null {
+): PostedReport | RefusedReport | { status: "error"; code: typeof WRONG_BOT_USER } | null {
   if (exitCode === 1) {
     const error = onlyObject(stdout, ["status", "code"]);
     return error?.status === "error" && error.code === WRONG_BOT_USER ? { status: "error", code: WRONG_BOT_USER } : null;
@@ -104,21 +110,62 @@ export function parsePhaseB(
   return null;
 }
 
-export interface HubLine {
+// Every code a line can carry, by its status.
+const LINE_CODES = {
+  skipped: [...SKIP_CODES, "unreadable"],
+  refused: [...PHASE_REFUSAL_CODES, "not-installed", "repo-name"],
+  error: ["phase-a-failed", "phase-b-failed", "installation", "unreadable", WRONG_BOT_USER],
+} as const;
+export type UnpostedStatus = keyof typeof LINE_CODES;
+export type LineCode = (typeof LINE_CODES)[UnpostedStatus][number];
+
+export interface PostedLine {
+  repo: string;
+  pr: number;
+  head: string;
+  status: "posted";
+  code: null;
+  // What was posted. No other status has these three, so an event here is always one GitHub has.
+  event: ReviewEvent;
+  counts: Record<Severity, number>;
+  reviewId: number;
+}
+
+export interface UnpostedLine {
   repo: string;
   // Null on a line about the repository itself, which could not be read or is not in the installation.
   pr: number | null;
   // The head the line is about. Null when it was not read.
   head: string | null;
-  status: "posted" | "refused" | "skipped" | "error";
-  // A fixed code. Null when a review was posted.
-  code: string | null;
-  // The posted review. All three are null on any other status, so an event here is always one GitHub has.
-  event: ReviewEvent | null;
-  counts: Record<Severity, number> | null;
-  reviewId: number | null;
+  status: UnpostedStatus;
+  code: LineCode;
+  event: null;
+  counts: null;
+  reviewId: null;
 }
+
+export type HubLine = PostedLine | UnpostedLine;
 
 export function formatHubLine({ repo, pr, head, status, code, event, counts, reviewId }: HubLine): string {
   return JSON.stringify({ repo, pr, head, status, code, event, counts, reviewId });
+}
+
+const isUnposted = (status: unknown): status is UnpostedStatus => typeof status === "string" && Object.hasOwn(LINE_CODES, status);
+const isCodeOf = (status: UnpostedStatus, code: unknown): code is LineCode => (LINE_CODES[status] as readonly unknown[]).includes(code);
+
+// The one line a `pr` run with --expect-head prints, or null for anything else. The exit code is the
+// caller's to judge: when the store cannot be closed, a run that posted exits 2 behind its line.
+export function parseHubLine(stdout: string, asked: { repo: string; pr: number; head: string }): HubLine | null {
+  const text = stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout;
+  const line = /[\r\n]/.test(text) ? null : onlyObject(text, ["repo", "pr", "head", "status", "code", "event", "counts", "reviewId"]);
+  if (line === null || line.repo !== asked.repo || line.pr !== asked.pr) return null;
+  const { head, status, code, event, counts, reviewId } = line;
+  if (status === "posted") {
+    return head === asked.head && code === null && isEvent(event) && isCounts(counts) && isWhole(reviewId, 1) ? { ...asked, status, code, event, counts, reviewId } : null;
+  }
+  if (!isUnposted(status) || !isCodeOf(status, code) || event !== null || counts !== null || reviewId !== null) return null;
+  const unposted = { ...asked, status, code, event, counts, reviewId };
+  if (head === null || head === asked.head) return { ...unposted, head };
+  // The refusal that says the head is another one names that one.
+  return code === "expect-head" && typeof head === "string" && SHA_RE.test(head) ? { ...unposted, head } : null;
 }

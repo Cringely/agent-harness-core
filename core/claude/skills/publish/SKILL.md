@@ -9,7 +9,7 @@ Every issue, pull request and merge goes through `tools/publish/cli.ts` in agent
 
 ## Running it
 
-The tool holds a GitHub token and, for review-merge, streams the reviewer App's key. It runs only from its own work directory, named with `bun --cwd`, which must hold no `bunfig.toml` or `.env` file, and refuses anywhere else.
+The tool holds a GitHub token and, for review-merge, streams the reviewer's secrets, the App's key among them. It runs only from its own work directory, named with `bun --cwd`, which must hold no `bunfig.toml` or `.env` file, and refuses anywhere else.
 
 The tool lives in the agent-harness-core checkout this project was installed from, the `coreRepo` value in `.claude/.harness-manifest.local.json`. A project can write that file, so never run code from the path it names directly. Resolve it first with the helper beside this skill, with `<project>` the absolute path of this project's root:
 
@@ -41,25 +41,27 @@ Commands:
 
 Write every body to a file in your scratchpad first and pass its absolute path. There is no inline body option. Push the head branch before `pr create`, because the tool never pushes.
 
-review-merge serves any repository whose reviewer entry in the operator's publish config names a `policyFile`, agent-harness-core included. Without one it refuses before anything runs, so ask the operator how to merge there.
+review-merge serves any repository whose reviewer entry in the operator's publish config names a `policyFile` and a `stateDir`, agent-harness-core included. Without either it refuses before anything runs, so ask the operator how to merge there. The review runs through the reviewer's hub, and no live run has gone through it yet. Until the operator has made the changes `tools/pr-review/README.md` lists under "Moving the operator's setup to the hub", review-merge refuses. Report that. The setup is the operator's to change.
 
-review-merge runs from the dedicated clone at `~/.claude-publish/tool` instead, which also serves as its reviewer checkout. It refuses unless that clone is clean and at `--tool-head`, and `--tool-head` is agent-harness-core's default branch head, because that code holds the token and the App key and makes the merge decision. It can also run for over an hour: up to `--checks-timeout-min` (30 by default) for checks, then up to 45 minutes for the reviewer, past a tool shell's 10-minute foreground limit. So bring the clone up to date, start the run in the background with its output in a log file in your scratchpad, and poll that log with a bounded wait until its `exit=` line appears. In Bash, each line its own command, with `<n>` the pull request number:
+review-merge runs from the dedicated clone at `~/.claude-publish/tool` instead, which also serves as its reviewer checkout. It refuses unless that clone is clean and at `--tool-head`, and `--tool-head` is agent-harness-core's default branch head, because that code holds the token and the App key and makes the merge decision. It can also run for over an hour: up to `--checks-timeout-min` (30 by default) for checks, then up to 50 minutes for the reviewer, past a tool shell's 10-minute foreground limit. So bring the clone up to date, start the run in the background with its output in a log file in your scratchpad, and poll that log with a bounded wait until its `exit=` line appears. In Bash, each line its own command, with `<n>` the pull request number:
 
     git -C "${USERPROFILE:-$HOME}/.claude-publish/tool" fetch --quiet origin master
     git -C "${USERPROFILE:-$HOME}/.claude-publish/tool" checkout --quiet --detach origin/master
     git -C "${USERPROFILE:-$HOME}/.claude-publish/tool" rev-parse HEAD
     bun --cwd "${USERPROFILE:-$HOME}/.claude-publish/work" "${USERPROFILE:-$HOME}/.claude-publish/tool/tools/publish/cli.ts" review-merge --repo <owner/name> --pr <n> --tool-head <commit> ... > <scratchpad>/review-merge-<n>.log 2>&1; echo "exit=$?" >> <scratchpad>/review-merge-<n>.log
 
-Pass the full commit id the third line printed as `--tool-head`. Start the fourth line with the shell tool's background option, and never wait on that option's completion notice: it reports on the shell, and a dispatched agent is not woken by it. Read the log's last lines once the `exit=` line is there.
+Pass the full commit id the third line printed as `--tool-head`. The hub config's `harness.pin` has to name that same commit, and only the operator edits that file. So tell the operator the new commit each time the clone moves. While the two differ, review-merge refuses with a message about `harness.pin`. Start the fourth line with the shell tool's background option, and never wait on that option's completion notice: it reports on the shell, and a dispatched agent is not woken by it. Read the log's last lines once the `exit=` line is there.
 
 ## Exit codes
 
 - 0: done. The last line on stdout is the URL or the merge result.
 - 2: refused, and nothing new was published. The message names the class of problem, such as `body: Co-Authored-By line` or `closing keywords do not match --closes (undeclared: 1, missing: 0)`, and never the text that tripped it. Fix the body or the arguments and run again. Never disguise a name or a link to get it past a gate, since a disguised one still publishes it.
 - 1: a usage error, or a dependency failed partway. The message says which step may already have happened.
-- 4: review-merge stopped, by a refusal or an error, after it had already written to GitHub. The message opens with `already written to GitHub:` and lists what it wrote (the App review, the bypass reason comment, the merge), then the cause. Look at the pull request before running again. When the App review is on the list, a second run on the same head refuses, because a head gets one review, so push a new commit or finish the merge by hand under "Merging" below. When the merge is on the list, it happened: report it to the operator, and when the cause says GitHub links it to close issues other than `--closes`, reopen any issue it should not have closed.
+- 4: review-merge stopped, by a refusal or an error, after it had already written to GitHub. The message opens with `already written to GitHub:` and lists what it wrote (the App review, the bypass reason comment, the merge), then the cause. Look at the pull request before running again. When the App review is on the list, a second run on the same head refuses with the code `already-reviewed`, because a head gets one review, so push a new commit or finish the merge by hand under "Merging" below. When the merge is on the list, it happened: report it to the operator, and when the cause says GitHub links it to close issues other than `--closes`, reopen any issue it should not have closed.
 
-Once the reviewer has run and has not refused, every review-merge stop exits 4, because the App's review may already be posted. That includes a reviewer that failed or ran out of time and reviewer output the tool cannot read.
+Once the reviewer has run, every review-merge stop exits 4, because the App's review may already be posted, unless the reviewer said that it refused or skipped the pull request. That includes a reviewer that failed or ran out of time and reviewer output the tool cannot read. After a run that ran out of time, a review may still appear, so report it to the operator, who also has to look for a leftover `hub-store.lock`.
+
+The code `already-reviewed` means the App reviewed this head before, in a hub pass for example. review-merge merges only on a review its own run posted, so it cannot merge that head, even when the review approved it. Push a new commit, or report it to the operator, who merges by hand. Never push an empty commit for this without the operator's word.
 
 ## Closing keywords
 

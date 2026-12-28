@@ -430,3 +430,18 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Rejected: the App's position in the file, as the config reader prints it. The operator's script knows the frames by name.
 - Cost: the plan says a refusal never quotes a config value, and this is the one exception.
 - Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: review-merge runs the review through the hub (#146)
+
+- Choice: `review-merge` starts `hub.ts pr` and decides on the one line it prints. The stage 1 plan does not name this caller of the single-process `review` command, so deleting that command as planned would have broken every merge through the tool.
+- Rejected: keeping `review` for `review-merge` alone, because the process that reads pull request text would then still hold the App key on the one path that merges. A second output format for merges, because the hub's line already holds what the decision needs.
+- The merge decision no longer looks at whether the reviewer ran or whether verification passed, because the line does not say. An `APPROVE` implies both. `computeEvent` in `tools/pr-review/verdict.ts` is the only code that returns one: it answers `COMMENT` first for a reviewer without valid findings, and returns `APPROVE` only when the verification state is the literal `passed`. `runReview` in `tools/pr-review/pipeline.ts` can only lower the event after that. `test/publish-merge-decision.test.ts` and `test/pr-review-verdict.test.ts` hold it to that.
+- `review-merge` takes a run as having posted nothing only when the hub did not start, when its line says `refused` or `skipped` beside exit 0 or 2, or when it exited 2 with no line. The hub prints a posted review's line before anything can stop it, closing the store included. Every other end is reported as a possible write.
+- A line that is not about a posted review may have no head, when none was read, or another head beside the code `expect-head`. Taking either as unreadable would report a possible write where the hub says there was none.
+- The publish config keeps the names `keyCommand` and `policyFile`, although the first now prints every secret, because fewer edits to the operator's file are worth more than better names. `appId` goes and `stateDir` is new.
+- Known cost: a head the App already reviewed is skipped as `already-reviewed`, so `review-merge` cannot merge a pull request that a hub pass reviewed first, even when that review approved it. It needs a new commit, or the operator merges it by hand.
+- Open question for the operator: whether `review-merge` should accept an `APPROVE` the App posted on the same head in an earlier run.
+- Known cost: `harness.pin` in the hub config must name the commit the reviewer checkout is at, and `review-merge` needs that checkout at the head of the default branch. The operator edits the pin each time the checkout moves.
+- Unproven: no live run has gone through the hub, so neither has a merge. The operator's setup has to change first (`tools/pr-review/README.md`, "Moving the operator's setup to the hub").
+- Flips if: the operator wants merges to go on before the hub's setup is done. The earlier `review-merge` would then have to stay until it is.
+- Drafted by: coordinator. Decided by: coordinator for the move and what it keeps, the agent that built it for the rules on the line's head, as logged reversible defaults the operator may overturn.
