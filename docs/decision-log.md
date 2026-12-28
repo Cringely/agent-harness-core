@@ -295,3 +295,12 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Flips if: the hub needs to tell an outage apart from a defect. It would then get a code of its own.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Failure modes that must fail closed.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: the token check in a phase's input accepts GitHub's current token form (#146)
+
+- Choice: a phase accepts a token of 20 to 4096 letters, digits, underscores, dots and hyphens. The stage 1 plan said 20 to 255 letters, digits and underscores, and is corrected.
+- Why: GitHub changed the form of App installation tokens. One minted for this App on 2026-12-28, of which only the shape was looked at, had 390 characters, the `ghs` prefix, two dots and a hyphen. The planned check refuses it, so no review could have run.
+- Rejected: matching the new form exactly, because GitHub says a token's text can change and should not be checked against a pattern. Dropping the check, because it keeps spaces, line breaks and control characters out of the Authorization header.
+- Flips if: GitHub mints a token with another character in it. The phase then refuses its input, and nothing is posted.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.

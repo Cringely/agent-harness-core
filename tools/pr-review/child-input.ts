@@ -28,7 +28,10 @@ export interface ChildInput {
 // The hub config and the term list are each at most 64 KiB, so a real input is far below this.
 export const MAX_CHILD_INPUT_BYTES = 1_000_000;
 const READ_TIMEOUT_MS = 60_000;
-const TOKEN_RE = /^[A-Za-z0-9_]{20,255}$/;
+// Not GitHub's form for a token, which GitHub changes: an installation token was 40 characters and is now
+// a few hundred with dots and hyphens in it. This keeps out spaces, line breaks and control characters,
+// which do not belong in the Authorization header, and the cap leaves room for a longer token.
+const TOKEN_RE = /^[A-Za-z0-9_.-]{20,4096}$/;
 
 type Loaded = { ok: true; value: ChildInput } | { ok: false; reason: string };
 

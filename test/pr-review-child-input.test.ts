@@ -39,7 +39,13 @@ describe("readChildInput()", () => {
     expect(loaded.ok && loaded.value.publicScan).toEqual(publicScan);
   });
 
-  test.each(["x".repeat(20), "x".repeat(255), "ghs_fixture_fixture_x"])("accepts the token %s", async (token) => {
+  test.each([
+    ["of 20 characters", "x".repeat(20)],
+    ["of 4096 characters", "x".repeat(4096)],
+    ["in GitHub's older form", "ghs_fixture_fixture_x"],
+    // The prefix, an app id and a JWT: two dots, and a hyphen, which base64url can hold.
+    ["in GitHub's current form", `ghs_1001_${"h".repeat(36)}.${"p".repeat(100)}.${"s".repeat(120)}-${"s".repeat(121)}`],
+  ])("accepts a token %s", async (_name, token) => {
     const loaded = await read(input({ token }));
     expect(loaded.ok && loaded.value.token).toBe(token);
   });
@@ -53,7 +59,7 @@ describe("readChildInput()", () => {
     ["a token with a space", input({ token: `${TOKEN} x` })],
     ["a token with a line break at its end", input({ token: `${TOKEN}\n` })],
     ["a token of 19 characters", input({ token: "x".repeat(19) })],
-    ["a token of 256 characters", input({ token: "x".repeat(256) })],
+    ["a token of 4097 characters", input({ token: "x".repeat(4097) })],
     ["a token in a list", input({ token: [TOKEN] })],
     ["an invalid entry", input({ entry: entry({ mode: "approve" }) })],
     ["a null entry", input({ entry: null })],
