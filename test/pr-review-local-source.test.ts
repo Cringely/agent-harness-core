@@ -240,6 +240,24 @@ describe("LocalGitSource.snapshot()", () => {
     expect(snap.extraWorkflowTexts).toEqual({ ".github/workflows/ci.yml": "OTHER WORKFLOW\n", ".github/workflows/head-only.yml": null });
   });
 
+  test("scans the configured workflow and the local files it calls for unpinned references, at both commits", async () => {
+    const { dir } = makeRepo();
+    const commitAction = (uses: string) => {
+      write(dir, ".github/workflows/test.yml", "jobs: { a: { steps: [{ uses: ./tools/setup }] } }\n");
+      write(dir, "tools/setup/action.yml", `runs: { using: composite, steps: [{ uses: '${uses}' }] }\n`);
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "action");
+      return git(dir, "rev-parse", "HEAD");
+    };
+    const pinned = commitAction(`x/y@${"a".repeat(40)}`);
+    const loosened = commitAction("x/y@v1");
+    const problems = async (base: string, head: string) =>
+      (await new LocalGitSource({ repoDir: dir, base, head, checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot()).ciPinProblems;
+    expect(await problems(pinned, pinned)).toEqual([]);
+    expect((await problems(pinned, loosened)).map((p) => p.split(": ")[0])).toEqual(["head"]);
+    expect((await problems(loosened, pinned)).map((p) => p.split(": ")[0])).toEqual(["base"]);
+  });
+
   test("refuses to construct with a per-check workflow path outside .github/workflows", () => {
     const policy = { ...EXAMPLE_POLICY, requiredChecks: [{ name: "a", appSlug: "github-actions", workflowPath: "../x.yml" }] } as unknown as RepoPolicy;
     expect(() => new LocalGitSource({ repoDir: ".", base: "HEAD~1", head: "HEAD", checks: "passed", policy, harnessStandards: HARNESS })).toThrow();

@@ -33,6 +33,7 @@ const snapshot = (overrides: Partial<PrSnapshot> = {}): PrSnapshot => ({
   livingDocs: [{ path: "README.md", content: "LIVING-DOC-MARK" }],
   missingLivingDocs: [],
   uncoveredDiffPaths: [],
+  ciPinProblems: [],
   repoId: 1,
   isPublic: false,
   headRef: "feat/x",

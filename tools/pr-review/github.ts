@@ -18,9 +18,10 @@
 // posting, is what catches a push landing after this function returns.
 
 import { GITHUB_API, githubHeaders } from "./app-auth";
+import { collectSidePinProblems } from "./ci-pins";
 import { uncoveredDiffPaths } from "./diff-coverage";
 import { extraWorkflowPaths, policyPathsProblem } from "./repo-policy";
-import { linkedIssueNumbers, readPolicyDocs, selectHeadFiles } from "./snapshot";
+import { linkedIssueNumbers, readPolicyDocs, selectHeadFiles, shareReads } from "./snapshot";
 import {
   MAX_HEAD_FILE_FETCHES,
   RefusalError,
@@ -247,6 +248,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
       throw new RefusalError("the pull request changed while this review was reading it; nothing was posted, so run the review again");
     }
 
+    const readAtHead = shareReads((path) => this.rawOrNull(contentsPath(repo, path, headSha)));
     const candidates: FileText[] = [];
     const beyondFetchCap: string[] = [];
     let fetches = 0;
@@ -257,7 +259,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
         continue;
       }
       fetches++;
-      const content = await this.rawOrNull(contentsPath(repo, path, headSha));
+      const content = await readAtHead(path);
       if (content !== null) candidates.push({ path, content });
     }
     const { headFiles, omittedFiles } = selectHeadFiles(candidates);
@@ -284,11 +286,12 @@ export class GitHubClient implements PrSource, ReviewPoster {
       linkedIssues.push({ number, title: issue.title ?? "", body: [issue.body ?? "", ...ownerComments].join("\n\n") });
     }
 
-    const readAtBase = (path: string) => this.rawOrNull(contentsPath(repo, path, baseSha));
+    const readAtBase = shareReads((path) => this.rawOrNull(contentsPath(repo, path, baseSha)));
     const policyDocs = await readPolicyDocs(policy, readAtBase);
     const workflowText = await readAtBase(policy.ciWorkflowPath);
     const extraWorkflowTexts: Record<string, string | null> = {};
     for (const path of extraWorkflowPaths(policy)) extraWorkflowTexts[path] = await readAtBase(path);
+    const ciPinProblems = await collectSidePinProblems(policy, { base: readAtBase, head: readAtHead });
 
     const checkRuns = await this.fetchCheckRuns(repo, headSha);
 
@@ -316,6 +319,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
       defaultBranch,
       workflowText,
       extraWorkflowTexts,
+      ciPinProblems,
       checkRuns,
     };
   }

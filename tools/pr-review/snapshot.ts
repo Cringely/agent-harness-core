@@ -41,6 +41,19 @@ export async function readPolicyDocs(
   return { projectStandards, livingDocs, missingLivingDocs };
 }
 
+// One read per path however often it is asked for, since each read from GitHub is a request. Give it
+// a reader for one fixed commit only.
+export function shareReads(read: (path: string) => Promise<string | null>): (path: string) => Promise<string | null> {
+  const reads = new Map<string, Promise<string | null>>();
+  return (path) => {
+    const earlier = reads.get(path);
+    if (earlier !== undefined) return earlier;
+    const first = read(path);
+    reads.set(path, first);
+    return first;
+  };
+}
+
 export function selectHeadFiles(candidates: readonly FileText[]): { headFiles: FileText[]; omittedFiles: string[] } {
   const headFiles: FileText[] = [];
   const omittedFiles: string[] = [];

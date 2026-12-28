@@ -98,6 +98,9 @@ export interface PrSnapshot {
   // #349: every per-check workflow other than ciWorkflowPath, read at the BASE commit and keyed by
   // path, null where the path is absent there. A path missing from this object reads as never read.
   extraWorkflowTexts?: Record<string, string | null>;
+  // What ci-pins.ts found in those workflows and the local files they call, at the base and at the
+  // head commit. Empty when every external reference is pinned. Code-authored, never repository text.
+  ciPinProblems: string[];
   checkRuns: CheckRun[];
 }
 
@@ -220,7 +223,7 @@ export const MAX_HEAD_FILE_BYTES = 128_000;
 export const MAX_HEAD_FILES_TOTAL_BYTES = 250_000;
 // A description can name any number of issues. #131, the most in the retro set, closes three.
 export const MAX_LINKED_ISSUES = 3;
-// Bounds contents-API calls per review. Files beyond it are listed as omitted.
+// Bounds contents-API calls for changed files per review. Files beyond it are listed as omitted.
 export const MAX_HEAD_FILE_FETCHES = 50;
 
 // Thrown for every refusal (a review that will not run, will not post, will not merge). The CLI

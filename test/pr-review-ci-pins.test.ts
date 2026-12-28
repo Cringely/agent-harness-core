@@ -1,0 +1,280 @@
+// Tests for tools/pr-review/ci-pins.ts over in-memory files. At the head commit every file here is
+// the pull request author's text, so beside finding an unpinned reference these pin two things: a
+// file the scan cannot follow or read is a problem, never a clean result, and no problem string
+// carries text from the files.
+
+import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { collectPinProblems, collectSidePinProblems, localTargets, parseUses, pinProblem } from "../tools/pr-review/ci-pins";
+import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
+
+const REPO_ROOT = resolve(import.meta.dir, "..");
+const CI = ".github/workflows/ci.yml";
+const SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1";
+const PINNED = `actions/checkout@${SHA}`;
+const DIGEST = `sha256:${"a".repeat(64)}`;
+
+const UNPINNED = "an external reference is not pinned to a full commit SHA";
+const NO_DIGEST = "a container image is not pinned to a digest";
+const UNFOLLOWABLE = "a local reference has a path this check cannot follow";
+const MISSING = "a workflow or local action file is missing";
+const UNREADABLE = "a file cannot be read as a workflow or an action";
+
+const reader = (files: Record<string, string>) => (path: string) => Promise.resolve(Object.hasOwn(files, path) ? files[path]! : null);
+const job = (...uses: string[]) => `jobs:\n  a:\n    steps:\n${uses.map((u) => `      - uses: ${JSON.stringify(u)}\n`).join("")}`;
+const composite = (...uses: string[]) => `runs:\n  using: composite\n  steps:\n${uses.map((u) => `    - uses: ${JSON.stringify(u)}\n`).join("")}`;
+const scan = (files: Record<string, string>, maxFiles?: number) => collectPinProblems(reader(files), CI, maxFiles);
+
+describe("pinProblem()", () => {
+  test.each([
+    "actions/checkout@v4",
+    "actions/checkout@main",
+    "actions/checkout@3d3c42e",
+    "docker://alpine:3.20",
+    "actions/checkout",
+    "",
+    `actions/checkout@${SHA.toUpperCase()}`,
+    `actions/checkout@${SHA}0`,
+    `actions/checkout@${SHA}\n`,
+    `actions/checkout@v4@${SHA}`,
+    `actions@${SHA}`,
+    `../actions/checkout@${SHA}`,
+    `actions/checkout/../../other/repo@${SHA}`,
+    `actions\\checkout@${SHA}`,
+    `\${{ matrix.owner }}/checkout@${SHA}`,
+    "actions/checkout@${{ env.SHA }}",
+    `docker://alpine@sha256:${"A".repeat(64)}`,
+    `docker://alpine@sha256:${"a".repeat(63)}`,
+    `docker://alpine:${"a".repeat(64)}`,
+    `docker://@${DIGEST}`,
+    `DOCKER://alpine:3.20`,
+  ])("%j is unpinned", (uses) => expect(pinProblem(uses)).not.toBeNull());
+
+  test.each([
+    PINNED,
+    `owner/repo/some/dir@${SHA}`,
+    `owner/repo/.github/workflows/x.yml@${SHA}`,
+    `docker://alpine@${DIGEST}`,
+    `docker://ghcr.io/owner/image:3.20@${DIGEST}`,
+    `docker://localhost:5000/image@${DIGEST}`,
+    "./.github/actions/setup",
+    "./.github/workflows/inner.yml",
+    "./",
+  ])("%j passes", (uses) => expect(pinProblem(uses)).toBeNull());
+});
+
+// Every local reference either has a file to scan or is a problem, never neither.
+describe("localTargets()", () => {
+  test.each([
+    ["./.github/workflows/x.yml", ".github/workflows/x.yml"],
+    ["./.github/workflows/x.yaml", ".github/workflows/x.yaml"],
+    ["./.github/actions/setup", ".github/actions/setup/action.yml"],
+    ["./.github/actions/setup/", ".github/actions/setup/action.yml"],
+    ["./.github/workflows/dir/x.yml", ".github/workflows/dir/x.yml/action.yml"],
+    ["./", "action.yml"],
+  ])("%j is read from %s", (uses, target) => {
+    expect(localTargets([PINNED, uses])).toEqual([target]);
+    expect(pinProblem(uses)).toBeNull();
+  });
+
+  test.each([
+    "./../other",
+    "./a/../../b",
+    "./a/./b",
+    "./a//b",
+    ".//a",
+    "./..",
+    ".",
+    "..",
+    ".\\a",
+    "./a\\..\\b",
+    "./a%2f..",
+    "./${{ matrix.action }}",
+    "./a\nb",
+    `./${"a".repeat(300)}`,
+  ])("%j is a problem and is never read", (uses) => {
+    expect(localTargets([uses])).toEqual([]);
+    expect(pinProblem(uses)).not.toBeNull();
+  });
+});
+
+describe("parseUses()", () => {
+  test("reads job references, step references, composite steps and a docker action's image", () => {
+    expect(parseUses("jobs:\n  a:\n    uses: one\n  b:\n    steps:\n      - run: x\n      - uses: two\n")).toEqual(["one", "two"]);
+    expect(parseUses("runs:\n  using: composite\n  steps:\n    - uses: three\n")).toEqual(["three"]);
+    expect(parseUses("runs: { using: docker, image: 'docker://alpine:3.20' }")).toEqual(["docker://alpine:3.20"]);
+    expect(parseUses("runs: { using: Docker, image: 'DOCKER://alpine:3.20' }")).toEqual(["DOCKER://alpine:3.20"]);
+    expect(parseUses("runs: { using: docker, image: Dockerfile }")).toEqual([]);
+    expect(parseUses("runs: { using: node24, main: index.js }")).toEqual([]);
+  });
+
+  test("reads through an alias, a merge key and a job named like an object's prototype", () => {
+    expect(parseUses("jobs:\n  a: { steps: &s [{ uses: x/y@v1 }] }\n  b: { steps: *s }\n")).toContain("x/y@v1");
+    expect(parseUses("x-step: &s { uses: x/y@v1 }\njobs: { a: { steps: [{ <<: *s, name: n }] } }")).toEqual(["x/y@v1"]);
+    expect(parseUses("jobs:\n  __proto__:\n    uses: x/y@v1\n")).toEqual(["x/y@v1"]);
+  });
+
+  test.each([
+    ["broken YAML", "jobs: ["],
+    ["an empty file", ""],
+    ["two documents", `${job(PINNED)}---\n${job("x/y@v1")}`],
+    ["a list", "- uses: x/y@v1"],
+    ["neither jobs nor runs", "name: x"],
+    ["jobs that is blank", "jobs:\n"],
+    ["a job that is not a mapping", "jobs: { a: [] }"],
+    ["steps that is not a list", "jobs: { a: { steps: { uses: x } } }"],
+    ["a step that is not a mapping", "jobs: { a: { steps: [uses] } }"],
+    ["a step reference that is a number", "jobs: { a: { steps: [{ uses: 1.0 }] } }"],
+    ["a blank job reference", "jobs: { a: { uses: } }"],
+    ["a list as a reference", "jobs: { a: { uses: [x/y@v1] } }"],
+    ["runs that is not a mapping", "runs: docker"],
+    ["a docker image that is not a string", "runs: { using: docker, image: [x] }"],
+    ["nesting too deep to parse", `jobs: ${"[".repeat(50_000)}`],
+  ])("throws on %s", (_label, text) => expect(() => parseUses(text)).toThrow());
+});
+
+describe("collectPinProblems()", () => {
+  test("a pinned workflow has no problem", async () => {
+    expect(await scan({ [CI]: job(PINNED, `docker://alpine@${DIGEST}`) })).toEqual([]);
+  });
+
+  test("unpinned references are counted by kind, each kind named with the configured workflow", async () => {
+    expect(await scan({ [CI]: job("x/y@v1", PINNED, "x/z@main", "docker://alpine:3.20") })).toEqual([
+      `${CI}: ${UNPINNED} (2 times)`,
+      `${CI}: ${NO_DIGEST}`,
+    ]);
+  });
+
+  test("an unpinned reference inside a local reusable workflow is found", async () => {
+    const files = { [CI]: "jobs:\n  a:\n    uses: ./.github/workflows/inner.yml\n", ".github/workflows/inner.yml": job("x/y@v1") };
+    expect(await scan(files)).toEqual([`${CI}: ${UNPINNED}`]);
+  });
+
+  test("an unpinned reference inside a local composite action is found", async () => {
+    const files = { [CI]: job("./.github/actions/setup"), ".github/actions/setup/action.yml": composite("x/y@v1") };
+    expect(await scan(files)).toEqual([`${CI}: ${UNPINNED}`]);
+  });
+
+  test("a chain of local files is followed to its end", async () => {
+    const files = {
+      [CI]: "jobs:\n  a:\n    uses: ./.github/workflows/inner.yml\n",
+      ".github/workflows/inner.yml": job("./one"),
+      "one/action.yml": composite("./two"),
+      "two/action.yml": composite("x/y@v1"),
+    };
+    expect(await scan(files)).toEqual([`${CI}: ${UNPINNED}`]);
+  });
+
+  test("a local action whose metadata file is action.yaml is read, not reported missing", async () => {
+    expect(await scan({ [CI]: job("./setup"), "setup/action.yaml": composite(PINNED) })).toEqual([]);
+    expect(await scan({ [CI]: job("./setup"), "setup/action.yaml": composite("x/y@v1") })).toEqual([`${CI}: ${UNPINNED}`]);
+  });
+
+  test("a local docker action whose runs.image is a tagged docker:// image is unpinned", async () => {
+    const files = { [CI]: job("./image"), "image/action.yml": 'runs: { using: docker, image: "docker://alpine:3.20" }' };
+    expect(await scan(files)).toEqual([`${CI}: ${NO_DIGEST}`]);
+  });
+
+  test("a missing workflow or local target is a problem", async () => {
+    expect(await scan({})).toEqual([`${CI}: ${MISSING}`]);
+    expect(await scan({ [CI]: job("./gone", "./.github/workflows/gone.yml") })).toEqual([`${CI}: ${MISSING} (2 times)`]);
+  });
+
+  test("unparseable YAML is a problem, in the workflow or in a file it calls", async () => {
+    expect(await scan({ [CI]: "jobs: [" })).toEqual([`${CI}: ${UNREADABLE}`]);
+    expect(await scan({ [CI]: job("./setup"), "setup/action.yml": "runs: [" })).toEqual([`${CI}: ${UNREADABLE}`]);
+  });
+
+  test("a local path that leaves the repository is a problem and is never read", async () => {
+    const reads: string[] = [];
+    const read = (path: string) => (reads.push(path), Promise.resolve(path === CI ? job("./../../other/contents") : null));
+    expect(await collectPinProblems(read, CI)).toEqual([`${CI}: ${UNFOLLOWABLE}`]);
+    expect(reads).toEqual([CI]);
+  });
+
+  test("files that call themselves or each other are each read once", async () => {
+    const reads: string[] = [];
+    const files: Record<string, string> = {
+      [CI]: `jobs:\n  a:\n    uses: ./${CI}\n  b:\n    steps:\n      - uses: ./one\n`,
+      "one/action.yml": composite("./two"),
+      "two/action.yml": composite("./one"),
+    };
+    const read = (path: string) => (reads.push(path), reader(files)(path));
+    expect(await collectPinProblems(read, CI)).toEqual([]);
+    expect(reads).toEqual([CI, "one/action.yml", "two/action.yml"]);
+  });
+
+  // The workflow and `count` local actions.
+  const withActions = (count: number) => {
+    const names = Array.from({ length: count }, (_, i) => `a${i}`);
+    return { [CI]: job(...names.map((n) => `./${n}`)), ...Object.fromEntries(names.map((n) => [`${n}/action.yml`, composite(PINNED)])) };
+  };
+
+  test("more files than the cap is a problem, and exactly the cap is not", async () => {
+    expect(await scan(withActions(19))).toEqual([]);
+    expect(await scan(withActions(20))).toEqual([`${CI}: there are more than 20 files to scan`]);
+    expect(await scan(withActions(2), 3)).toEqual([]);
+    expect(await scan(withActions(3), 3)).toEqual([`${CI}: there are more than 3 files to scan`]);
+  });
+
+  test("more text than the cap is a problem, across all files, and is not parsed", async () => {
+    const pad = `# ${"x".repeat(40_000)}\n`;
+    const tooLong = `${CI}: there is more text to scan than this check reads`;
+    expect(await scan({ [CI]: pad + job(PINNED) })).toEqual([]);
+    expect(await scan({ [CI]: pad + job("./setup"), "setup/action.yml": pad + composite("x/y@v1") })).toEqual([tooLong]);
+    expect(await scan({ [CI]: pad + pad + job("x/y@v1") })).toEqual([tooLong]);
+  });
+
+  test("a read that fails is an error, not a missing file", async () => {
+    await expect(collectPinProblems(() => Promise.reject(new Error("HTTP 500")), CI)).rejects.toThrow("HTTP 500");
+  });
+
+  test("no problem carries text from the files", async () => {
+    const files = {
+      [CI]: job("MARKER/y@v1", "docker://MARKER:1", "./../MARKER", "./MARKER", "./broken-MARKER", "./deep-MARKER"),
+      "broken-MARKER/action.yml": "MARKER: [",
+      "deep-MARKER/action.yml": composite("MARKER@MARKER"),
+    };
+    const problems = await scan(files);
+    expect(problems).toEqual([UNPINNED + " (2 times)", NO_DIGEST, UNFOLLOWABLE, MISSING, UNREADABLE].map((reason) => `${CI}: ${reason}`));
+  });
+
+  test("this repository's own test.yml is fully pinned", async () => {
+    const read = (p: string) => Promise.resolve(existsSync(join(REPO_ROOT, p)) ? readFileSync(join(REPO_ROOT, p), "utf8") : null);
+    expect(await collectPinProblems(read, ".github/workflows/test.yml")).toEqual([]);
+  });
+});
+
+describe("collectSidePinProblems()", () => {
+  const DOCS = ".github/workflows/docs.yml";
+  const policy = {
+    ...EXAMPLE_POLICY,
+    ciWorkflowPath: CI,
+    requiredChecks: [
+      { name: "a", appSlug: "github-actions" },
+      { name: "b", appSlug: "github-actions", workflowPath: DOCS },
+    ],
+  };
+  const good = { [CI]: job(PINNED), [DOCS]: job(PINNED) };
+
+  test("a workflow pinned at base and loosened to a tag at head reports a head problem", async () => {
+    const problems = await collectSidePinProblems(policy, { base: reader(good), head: reader({ ...good, [CI]: job("actions/checkout@v4") }) });
+    expect(problems).toEqual([`head: ${CI}: ${UNPINNED}`]);
+  });
+
+  test("a workflow unpinned at base and pinned at head reports a base problem", async () => {
+    const problems = await collectSidePinProblems(policy, { base: reader({ ...good, [CI]: job("actions/checkout@v4") }), head: reader(good) });
+    expect(problems).toEqual([`base: ${CI}: ${UNPINNED}`]);
+  });
+
+  test("a required check's own workflow is scanned as well as ciWorkflowPath", async () => {
+    const problems = await collectSidePinProblems(policy, { base: reader(good), head: reader({ ...good, [DOCS]: job("x/y@v1") }) });
+    expect(problems).toEqual([`head: ${DOCS}: ${UNPINNED}`]);
+  });
+
+  test("a reusable workflow that exists only at the head is followed there", async () => {
+    const head = { ...good, [CI]: "jobs:\n  a:\n    uses: ./.github/workflows/new.yml\n", ".github/workflows/new.yml": job("x/y@v1") };
+    expect(await collectSidePinProblems(policy, { base: reader(good), head: reader(head) })).toEqual([`head: ${CI}: ${UNPINNED}`]);
+  });
+});

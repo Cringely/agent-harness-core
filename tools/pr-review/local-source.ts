@@ -7,6 +7,7 @@
 // and syntheticCheckRuns() turns that statement into check runs with the policy's required names.
 // The policy (#318) also names the workflow and the documents read at the base commit.
 
+import { collectSidePinProblems } from "./ci-pins";
 import { uncoveredDiffPaths } from "./diff-coverage";
 import { extraWorkflowPaths, policyPathsProblem } from "./repo-policy";
 import { readPolicyDocs, selectHeadFiles } from "./snapshot";
@@ -81,6 +82,10 @@ export class LocalGitSource implements PrSource {
 
     const extraWorkflowTexts: Record<string, string | null> = {};
     for (const path of extraWorkflowPaths(this.options.policy)) extraWorkflowTexts[path] = readAtBase(path);
+    const ciPinProblems = await collectSidePinProblems(this.options.policy, {
+      base: async (path) => readAtBase(path),
+      head: async (path) => gitOrNull(repoDir, ["show", `${headSha}:${path}`]),
+    });
 
     return {
       repo: "local",
@@ -109,6 +114,7 @@ export class LocalGitSource implements PrSource {
       defaultBranch: this.options.base,
       workflowText: readAtBase(this.options.policy.ciWorkflowPath),
       extraWorkflowTexts,
+      ciPinProblems,
       checkRuns: syntheticCheckRuns(this.options.checks, this.options.policy.requiredChecks),
     };
   }

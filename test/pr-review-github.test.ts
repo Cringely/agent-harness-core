@@ -56,6 +56,8 @@ interface FakeOptions {
   repository?: Record<string, unknown>;
   // Answers for files at the base commit, over the fake's own.
   baseFiles?: Record<string, { status: number; text: string }>;
+  // The same at the head commit.
+  headFiles?: Record<string, { status: number; text: string }>;
   issueStatus?: number;
   commentsStatus?: number;
   diffStatus?: number;
@@ -99,7 +101,7 @@ function fakeGitHub(options: FakeOptions = {}) {
     if (path.startsWith(`${prefix}/contents/`)) {
       const file = path.slice(`${prefix}/contents/`.length).split("/").map(decodeURIComponent).join("/");
       const ref = url.searchParams.get("ref");
-      const override = ref === BASE ? options.baseFiles?.[file] : undefined;
+      const override = (ref === BASE ? options.baseFiles : options.headFiles)?.[file];
       if (override !== undefined) return new Response(override.text, { status: override.status });
       if (ref === BASE && file === "CONTRIBUTING.md") return new Response("BASE CONTRIBUTING");
       if (ref === BASE && file === "README.md") return new Response("BASE README");
@@ -221,6 +223,46 @@ describe("GitHubClient.snapshot()", () => {
     expect(snap.uncoveredDiffPaths).toEqual(snap.changedFiles);
   });
 
+  // Two workflows that share one local action, which is loosened to a tag at the head.
+  const TWO_WORKFLOWS: RepoPolicy = {
+    ...POLICY,
+    requiredChecks: [...POLICY.requiredChecks, { name: "docs", appSlug: "github-actions", workflowPath: ".github/workflows/ci.yml" }],
+  };
+  const callsAction = { status: 200, text: "jobs: { a: { steps: [{ uses: ./tools/setup }] } }" };
+  const actionUsing = (uses: string) => ({ status: 200, text: `runs: { using: composite, steps: [{ uses: '${uses}' }] }` });
+  const pinFiles = (uses: string) => ({
+    ".github/workflows/test.yml": callsAction,
+    ".github/workflows/ci.yml": callsAction,
+    "tools/setup/action.yml": actionUsing(uses),
+  });
+
+  test("scans every configured workflow for unpinned references, at the base SHA and at the head SHA", async () => {
+    const fake = fakeGitHub({ baseFiles: pinFiles(`x/y@${"a".repeat(40)}`), headFiles: pinFiles("x/y@v1") });
+    const problems = (await client(fake, countingMinter(), TWO_WORKFLOWS).snapshot()).ciPinProblems;
+    expect(problems.map((p) => p.split(": ").slice(0, 2))).toEqual([
+      ["head", ".github/workflows/test.yml"],
+      ["head", ".github/workflows/ci.yml"],
+    ]);
+    const pinned = fakeGitHub({ baseFiles: pinFiles(`x/y@${"a".repeat(40)}`), headFiles: pinFiles(`x/y@${"b".repeat(40)}`) });
+    expect((await client(pinned, countingMinter(), TWO_WORKFLOWS).snapshot()).ciPinProblems).toEqual([]);
+  });
+
+  test("requests each file at most once per commit, a changed file the scan also reads included", async () => {
+    const pages = [[{ filename: "tools/setup/action.yml", status: "modified" }]];
+    const pull = pullWith({ changed_files: 1 });
+    const fake = fakeGitHub({ pages, pull, baseFiles: pinFiles("x/y@v1"), headFiles: pinFiles("x/y@v2") });
+    const snap = await client(fake, countingMinter(), TWO_WORKFLOWS).snapshot();
+    expect(snap.headFiles.map((f) => f.path)).toEqual(["tools/setup/action.yml"]);
+    const reads = fake.calls.filter((c) => c.url.pathname.includes("/contents/")).map((c) => c.url.href);
+    expect(reads.filter((url) => url.includes("action.yml")).length).toBe(2);
+    expect(new Set(reads).size).toBe(reads.length);
+  });
+
+  test("a scanned file GitHub will not give is an error, not a missing file", async () => {
+    const fake = fakeGitHub({ headFiles: { ".github/workflows/test.yml": { status: 403, text: "{}" } } });
+    await expect(client(fake).snapshot()).rejects.toThrow("403");
+  });
+
   test("reads project standards and the workflow at the base SHA", async () => {
     const snap = await client(fakeGitHub()).snapshot();
     expect(snap.projectStandards).toEqual([{ path: "CONTRIBUTING.md", content: "BASE CONTRIBUTING" }]);
@@ -319,7 +361,10 @@ describe("GitHubClient.snapshot()", () => {
   test("reads post-change content at the head SHA, skips removed files, and stops at the fetch cap", async () => {
     const fake = fakeGitHub();
     const snap = await client(fake).snapshot();
-    const headFetches = fake.calls.filter((c) => c.url.pathname.includes("/contents/") && c.url.searchParams.get("ref") === HEAD);
+    // The pin scan reads the CI workflow at the head too, and it is not one of the changed files here.
+    const headFetches = fake.calls.filter(
+      (c) => c.url.pathname.includes("/contents/") && c.url.searchParams.get("ref") === HEAD && !c.url.pathname.endsWith("/.github/workflows/test.yml"),
+    );
     expect(headFetches.length).toBe(MAX_HEAD_FILE_FETCHES);
     expect(headFetches.some((c) => c.url.pathname.endsWith("/gone.ts"))).toBe(false);
     expect(snap.headFiles.every((f) => f.content === `HEAD ${f.path}`)).toBe(true);
@@ -639,12 +684,16 @@ describe("GitHubClient: the workflow read is the configured one (#318)", () => {
   const withCheckWorkflows = (...paths: unknown[]) =>
     ({ ...POLICY, requiredChecks: paths.map((workflowPath, i) => ({ name: `check-${i}`, appSlug: "github-actions", workflowPath })) }) as unknown as RepoPolicy;
 
-  test("fetches the configured workflow path at the base SHA, not this repository's", async () => {
+  test("fetches the configured workflow path, not this repository's, and takes its text from the base SHA", async () => {
     const fake = fakeGitHub();
     const snap = await client(fake, countingMinter(), { ...POLICY, ciWorkflowPath: ".github/workflows/ci.yml" }).snapshot();
     expect(snap.workflowText).toBe("OTHER WORKFLOW");
     const workflowFetches = fake.calls.filter((c) => c.url.pathname.includes("/contents/.github/workflows/"));
-    expect(workflowFetches.map((c) => c.url.pathname)).toEqual(["/repos/owner/name/contents/.github/workflows/ci.yml"]);
+    // The head read is the pin scan's.
+    expect(workflowFetches.map((c) => [c.url.pathname, c.url.searchParams.get("ref")])).toEqual([
+      ["/repos/owner/name/contents/.github/workflows/ci.yml", BASE],
+      ["/repos/owner/name/contents/.github/workflows/ci.yml", HEAD],
+    ]);
     expect(workflowFetches[0]!.url.searchParams.get("ref")).toBe(BASE);
   });
 
@@ -660,7 +709,8 @@ describe("GitHubClient: the workflow read is the configured one (#318)", () => {
     expect(snap.workflowText).toBe("jobs:\n");
     expect(snap.extraWorkflowTexts).toEqual({ ".github/workflows/ci.yml": "OTHER WORKFLOW", ".github/workflows/missing.yml": null });
     const extraFetches = fake.calls.filter((c) => c.url.pathname.includes("/contents/.github/workflows/") && !c.url.pathname.endsWith("/test.yml"));
-    expect(extraFetches.map((c) => c.url.searchParams.get("ref"))).toEqual([BASE, BASE]);
+    // The head reads are the pin scan's.
+    expect(extraFetches.map((c) => c.url.searchParams.get("ref"))).toEqual([BASE, BASE, HEAD, HEAD]);
   });
 
   test.each([
