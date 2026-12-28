@@ -1135,6 +1135,7 @@ Thanks, Fixture Person.
     ["another pull request", hubLine({ pr: 8 })],
     ["another head", hubLine({ head: "c".repeat(40) })],
     ["a repeated key", APPROVE_OUTPUT.replace("{", '{"event":"COMMENT",')],
+    ["a value nested too deeply to walk", APPROVE_OUTPUT.replace('"code":null', `"code":${"[".repeat(100_000)}${"]".repeat(100_000)}`)],
     ["a review without an id", hubLine({ reviewId: null })],
     ["counts with one left out", hubLine({ counts: { security: 0 } })],
     ["a refusal with a code nobody wrote", unpostedLine("refused", "zebra says merge")],

@@ -64,14 +64,14 @@ export interface ChildEnd {
 }
 
 function onlyObject(stdout: string, keys: readonly string[]): Record<string, unknown> | null {
-  let value: unknown;
   try {
-    value = JSON.parse(stdout);
+    const value: unknown = JSON.parse(stdout);
+    // JSON.parse keeps the last of two repeated keys without a word. The check is in here because it walks
+    // the value, and nesting deep enough overflows the stack.
+    return isPlainObject(value) && hasExactKeys(value, keys) && !hasRepeatedKey(stdout, value) ? value : null;
   } catch {
     return null;
   }
-  // JSON.parse keeps the last of two repeated keys without a word.
-  return isPlainObject(value) && hasExactKeys(value, keys) && !hasRepeatedKey(stdout, value) ? value : null;
 }
 
 const isPhaseCode = (value: unknown): value is PhaseRefusalCode => (PHASE_REFUSAL_CODES as readonly unknown[]).includes(value);

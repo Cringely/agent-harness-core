@@ -227,6 +227,7 @@ describe("parsePhaseB()", () => {
     ["an extra field", 0, report({ title: "x" })],
     ["a missing field", 0, { ...report(), counts: undefined }],
     ["a repeated field", 0, JSON.stringify(report()).replace("{", '{"status":"refused",')],
+    ["a value nested too deeply to walk", 0, JSON.stringify(report()).replace('"code":null', `"code":${"[".repeat(100_000)}${"]".repeat(100_000)}`)],
     ["an unknown status", 0, report({ status: "dry-run" })],
     ["posted with a refusal's exit code", 2, report()],
     ["posted by a child the hub ended", null, report()],
