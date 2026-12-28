@@ -9,9 +9,10 @@
 // Not covered: a Dockerfile's base image, what a `run` line downloads, what a container's `options`
 // add to the docker command, what a pinned external action or workflow itself refers to, and a local
 // path that a second checkout step put in the workspace, where the repository's own file is read
-// instead. A duplicated key is not looked for either. Bun keeps the last one and does not say so, but
-// the runner's own reader refuses the file: read in its source for action files (actions/runner main,
-// 2026-12-28), not run, and assumed the same for workflow files.
+// instead. A duplicated key is not looked for either. Bun keeps the last one and does not say so. In an
+// action file the runner's own reader refuses it, read in its source (actions/runner main, 2026-12-28)
+// and not run. GitHub parses workflow files on its own servers, and nobody here has read or tested what
+// those do with one.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

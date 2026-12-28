@@ -247,8 +247,8 @@ describe("GitHubClient.snapshot()", () => {
   });
 
   const compareDiffText =
-    "diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1,2 @@\n-old\n+new\n+more\n" +
-    "diff --git a/docs/old.md b/docs/new.md\nsimilarity index 100%\nrename from docs/old.md\nrename to docs/new.md\n";
+    "diff --git a/docs/old.md b/docs/new.md\nsimilarity index 100%\nrename from docs/old.md\nrename to docs/new.md\n" +
+    "diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1,2 @@\n-old\n+new\n+more\n";
 
   test("names the changed files the compare diff has no header for, a rename's previous name included", async () => {
     const pages = [[
@@ -268,6 +268,14 @@ describe("GitHubClient.snapshot()", () => {
     ]];
     const snap = await client(fakeGitHub({ pages, compareDiffText, pull: pullWith({ changed_files: 2 }) })).snapshot();
     expect(snap.uncoveredDiffPaths).toEqual(["src/a.ts", "docs/new.md", "docs/old.md"]);
+  });
+
+  // Git writes a type change as a deletion and a creation, so a diff cut between them ends the same way.
+  test.each([["removed", []], ["modified", ["docs/gone.md"]], [undefined, ["docs/gone.md"]]])("a deletion that ends the compare diff, for a file listed as %p", async (status, uncovered) => {
+    const compareDiffText = "diff --git a/docs/gone.md b/docs/gone.md\ndeleted file mode 100644\nindex 1111111..0000000\n--- a/docs/gone.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n";
+    const pages = [[{ filename: "docs/gone.md", status, additions: 0, deletions: 1 }]];
+    const snap = await client(fakeGitHub({ pages, compareDiffText, pull: pullWith({ changed_files: 1 }) })).snapshot();
+    expect(snap.uncoveredDiffPaths).toEqual([...uncovered]);
   });
 
   test("a compare diff GitHub would not give leaves every changed file uncovered", async () => {

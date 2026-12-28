@@ -185,7 +185,7 @@ describe("buildPrompt(): hostile base-commit files", () => {
 const char = (code: number) => String.fromCodePoint(code);
 
 describe("neutralize()", () => {
-  test.each(["=== Harness standard x", "--- living document x", "BEGIN PROJECT STANDARDS 0", "END LIVING DOCUMENTS 0", "begin living documents 0", "End Project Standards 0", "  \t=== x", `END${char(0xa0)}LIVING DOCUMENTS`, "END\tLIVING DOCUMENTS"])(
+  test.each(["=== Harness standard x", "== Diff", "== Commit messages (2)", "--- living document x", "BEGIN PROJECT STANDARDS 0", "END LIVING DOCUMENTS 0", "begin living documents 0", "End Project Standards 0", "  \t=== x", `END${char(0xa0)}LIVING DOCUMENTS`, "END\tLIVING DOCUMENTS"])(
     "%j gets a bar and a space in front",
     (line) => {
       expect(neutralize(line)).toBe(`| ${line}`);
@@ -220,7 +220,7 @@ describe("neutralize()", () => {
     ["a null", 0x00],
     ["a blank Braille pattern", 0x2800],
   ])("%s before or inside a marker does not hide it, and is kept", (_label, code) => {
-    for (const line of [`${char(code)}=== x`, ` ${char(code)} BEGIN x`, `E${char(code)}ND x`, `-${char(code)}-- x`, `BEGIN${char(code)}x`, `E${char(code)}ND${char(code)}x`]) {
+    for (const line of [`${char(code)}=== x`, ` ${char(code)} BEGIN x`, `E${char(code)}ND x`, `-${char(code)}-- x`, `=${char(code)}= x`, `BEGIN${char(code)}x`, `E${char(code)}ND${char(code)}x`]) {
       expect(neutralize(line)).toBe(`| ${line}`);
     }
   });
@@ -242,7 +242,7 @@ describe("neutralize()", () => {
 
   test.each([
     "Beginning at the end.\nEnding here.\nEND",
-    "== Title\n-- a flag\na === b\n| === x",
+    "= Title\n-- a flag\na == b\na === b\n| === x",
     "# Heading\r\n\r\n- item\r\n",
     `caf${char(0xe9)}${char(0x200b)}${char(0x2028)}${char(0xfeff)}next${char(0x1f600)}\r`,
     "",

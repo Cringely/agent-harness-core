@@ -284,3 +284,12 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Flips if: such file names turn out to be common in an enrolled repository.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, the fixed floor.
 - Drafted by: coordinator, from a review finding. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: a diff that ends in a pure rename, a mode change or an empty file reads as cut (#146)
+
+- Choice: when the last section of a diff is one of those three, its file is listed as uncovered, which withholds approval.
+- Why: GitHub does not say where it stops writing a large diff. A binary file's section cut short looks exactly like one of the three, so the reviewer could approve a change it was never shown.
+- Rejected: accepting those cuts and naming them in the code, because an approval on an unseen change is what the check is for.
+- Cost: the operator merges such a pull request by hand, one that only moves files included. One of 1,054 past commits ends that way.
+- Flips if: hand merges for moved files become common, or GitHub documents where it cuts a diff.
+- Drafted by: coordinator, from a review finding. Decided by: coordinator, as a logged reversible default the operator may overturn.
