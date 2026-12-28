@@ -216,3 +216,11 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Rejected: merging under `--allow-admin` without the bypass checks when GitHub reports `CLEAN`, because the cause of those reports is not known, so `CLEAN` does not show that the rules on the base branch are met.
 - Rejected: keeping rebase behind an ancestor check, because nothing uses it.
 - Drafted by: coordinator. Decided by: operator for the check on every merge, coordinator for the bypass checks on `CLEAN` and for removing rebase.
+
+## 2026-12-28: which files the reviewer sends as harness standards (#146)
+
+- Choice: the harness standards are the spec's list: the guardrails template, the core `fix-quality.md`, and the account `bounded-review.md` and `security.md`, read from the reviewer's own checkout.
+- Why: the plan named `account/claude/rules/fix-quality.md`, which does not exist. A missing harness standard stops every review, so the plan as written would have stopped all of them.
+- Rejected: skipping a missing file, because a review without its standards would still be able to approve.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Configuration schema.
+- Drafted by: coordinator. Decided by: coordinator, following the approved spec.
