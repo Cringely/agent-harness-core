@@ -862,7 +862,7 @@ describe("main(): the token profile (#146)", () => {
       globalThis.fetch = realFetch;
       console.log = log;
     }
-    expect(requested).toEqual([{ pull_requests: "write", contents: "read", checks: "read", issues: "read", actions: "read" }]);
+    expect(requested).toEqual([{ pull_requests: "write", contents: "read", checks: "read", issues: "read" }]);
   });
 });
 
