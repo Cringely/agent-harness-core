@@ -290,6 +290,7 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Choice: when the last section of a diff is one of those three, its file is listed as uncovered, which withholds approval.
 - Why: GitHub does not say where it stops writing a large diff. A binary file's section cut short looks exactly like one of the three, so the reviewer could approve a change it was never shown.
 - Rejected: accepting those cuts and naming them in the code, because an approval on an unseen change is what the check is for.
+- Accepted: one cut still passes, the one just before the note that a file's last line has no newline. What is left looks like any diff that ends in a changed line, and every changed line is shown.
 - Cost: the operator merges such a pull request by hand, one that only moves files included. One of 1,054 past commits ends that way.
 - Flips if: hand merges for moved files become common, or GitHub documents where it cuts a diff.
 - Drafted by: coordinator, from a review finding. Decided by: coordinator, as a logged reversible default the operator may overturn.
