@@ -268,6 +268,7 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Choice: `review` takes an optional `--terms`, the personal-term file `premerge` already reads, and `review-merge` passes the one its config names. A public repository with no list is refused before the model runs. No flag or environment variable turns the check off.
 - Why: the spec's `publicScanRef` is read by the hub, which is not built yet. Without a source today, the check would refuse every review of this repository, which is public.
 - Rejected: reading the git config `harness.personalTermsFile`, because the command runs outside every checkout and would find no value. Making `--terms` required, because a private repository is not checked against it.
-- Cost: the file lists no stale commit ids, so those are not checked until the hub supplies its own list. Any other script that runs `review` on a public repository must add `--terms`.
+- Commit ids: the file may also carry `staleIds`, which `review` checks and `premerge` ignores. Without that key no commit id is checked. An id is matched on its first 7 characters, so the plan's whole-entry match is not used: it misses the short form reviews usually write.
+- Cost: any other script that runs `review` on a public repository must add `--terms`.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Coordinator calls.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.

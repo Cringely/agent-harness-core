@@ -82,6 +82,14 @@ describe("findPublicScanHits()", () => {
     expect(findPublicScanHits(`see abcdef1${"0".repeat(33)}`, scan([], ["abcdef1"]))).toEqual(["stale commit id #1"]);
   });
 
+  // GitHub and people write a commit id short, so a listed full id must be found in that form too.
+  test.each([7, 10, 12, 39, 40])("a listed full id is found when the text writes its first %p characters", (length) => {
+    const full = "abcdef1234567890abcdef1234567890abcdef12";
+    const lists = scan(["Fixture"], ["fedcba9", full]);
+    expect(findPublicScanHits(`see https://github.com/owner/example/commit/${full.slice(0, length)}.`, lists)).toEqual(["stale commit id #2"]);
+    expect(findPublicScanHits("see abcdef2", lists)).toEqual([]);
+  });
+
   test.each([
     ["a zero-width space (U+200B)", `Fix${cp(0x200b)}ture`],
     ["a zero-width joiner (U+200D)", `Fix${cp(0x200d)}ture`],
@@ -102,6 +110,17 @@ describe("findPublicScanHits()", () => {
     ["several spaces", "Fixture   Person"],
   ])("a two-word term with %s hits", (_label, text) => {
     expect(findPublicScanHits(fenced(text), scan(["Fixture Person"]))).toEqual(HIT);
+  });
+
+  // One letter case can have two spellings: a sharp s (U+00DF) is SS in capitals, and a Greek sigma has
+  // its own form (U+03C2) at the end of a word.
+  test.each([
+    ["a sharp s written as SS", `Strau${cp(0xdf)}e`, "STRAUSSE"],
+    ["SS written as a sharp s", "Strausse", `Strau${cp(0xdf)}e`],
+    ["a capital sharp s", `Strau${cp(0xdf)}e`, `STRAU${cp(0x1e9e)}E`],
+    ["a final sigma inside a longer word", cp(0x3bf, 0x3b4, 0x3bf, 0x3c2), cp(0x39f, 0x394, 0x39f, 0x3a3, 0x391)],
+  ])("a term is found in another letter case: %s", (_label, term, text) => {
+    expect(findPublicScanHits(text, scan([term]))).toEqual(HIT);
   });
 
   test("a term with spaces or an invisible character around it is looked for without them", () => {

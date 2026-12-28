@@ -1075,6 +1075,18 @@ describe("main(): the repository policy (#146)", () => {
       expect([result.code, JSON.parse(result.out).status]).toEqual([0, "dry-run"]);
     });
 
+    test("a commit id the list file names in staleIds refuses the review", async () => {
+      const path = writeTerms("stale-ids.json", JSON.stringify({ terms: ["Private Project"], staleIds: ["abcdef1"] }));
+      const { io } = spyIo({ ...withDiff, isPublic: true });
+      const buildRunner = (): ReviewerRunner => ({
+        run: async () => ({ ok: true, output: { summary: "see abcdef1234", findings: [], observed_instructions: [] }, model: "claude-opus-5-5", tools: ["StructuredOutput"] }),
+      });
+      const result = await capture([...review, "--json", "--terms", path], { ...io, buildRunner });
+      expect(result.code).toBe(2);
+      expect(JSON.parse(result.out).refusalCode).toBe("public-scan-hit");
+      expect(result.out + result.err).not.toContain("abcdef1");
+    });
+
     test("without it a public repository refuses and the model never runs", async () => {
       const { io } = spyIo({ ...withDiff, isPublic: true });
       const buildRunner = (): ReviewerRunner => ({
@@ -1092,6 +1104,9 @@ describe("main(): the repository policy (#146)", () => {
       ["missing", null],
       ["not JSON", "Private Project"],
       ["an empty list", '{"terms":[]}'],
+      ["one that repeats the terms key", '{"terms":["Private Project"],"terms":["Other"]}'],
+      ["one whose staleIds are not commit ids", '{"terms":["Private Project"],"staleIds":["Private Project"]}'],
+      ["one whose staleIds are null", '{"terms":["Private Project"],"staleIds":null}'],
       ["a blank entry", '{"terms":["Private Project"," "]}'],
       ["an entry of only a soft hyphen", JSON.stringify({ terms: ["Private Project", String.fromCharCode(0xad)] })],
     ])("a list that is %s refuses before the key is read, even for a private repository", async (_label, content) => {

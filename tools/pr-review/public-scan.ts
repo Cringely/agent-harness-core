@@ -15,11 +15,14 @@ export interface PublicScan {
 }
 
 const STALE_ID_RE = /^[0-9a-f]{7,40}$/;
+// The shortest id parsePublicScan takes.
+const SHORT_ID_LENGTH = 7;
 
 // The form both sides are compared in. The second normalization joins a letter and its accent when the
-// character canon removed sat between them.
+// character canon removed sat between them. Capitals last, because lowercasing alone leaves a sharp s
+// apart from SS and a final sigma apart from the other one.
 function fold(text: string): string {
-  return canon(text).normalize("NFKC").toLowerCase();
+  return canon(text).normalize("NFKC").toLowerCase().toUpperCase();
 }
 
 // An entry that folds to nothing is found nowhere. A plain substring test would find it everywhere.
@@ -50,12 +53,13 @@ export function parsePublicScan(raw: string): { ok: true; value: PublicScan } | 
   return { ok: true, value: { terms, staleIds } };
 }
 
-// A term is found inside a longer word too. Throws rather than report "clean" when the scan holds
+// A term is found inside a longer word too. A commit id is looked for by its first characters, because
+// a text may write it at any length from there up. Throws rather than report "clean" when the scan holds
 // nothing, or an entry it could not find even in the entry itself.
 export function findPublicScanHits(text: string, scan: PublicScan): string[] {
   const entries = [
     ...scan.terms.map((entry, i) => ({ label: `personal term #${i + 1}`, entry })),
-    ...scan.staleIds.map((entry, i) => ({ label: `stale commit id #${i + 1}`, entry })),
+    ...scan.staleIds.map((entry, i) => ({ label: `stale commit id #${i + 1}`, entry: entry.slice(0, SHORT_ID_LENGTH) })),
   ];
   if (entries.length === 0) throw new RefusalError("the public-repository scan holds nothing to look for");
   const folded = fold(text);

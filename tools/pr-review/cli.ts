@@ -432,11 +432,12 @@ interface CliIo {
 }
 
 // #146: --terms as the public-repository scan. parsePublicScan judges the terms again, because loadTerms
-// accepts an entry made only of characters this scan removes. The file lists no stale commit ids.
+// accepts an entry made only of characters this scan removes, and it alone judges staleIds, which the
+// file may leave out.
 function loadPublicScan(path: string): PublicScan {
   const file = loadTerms(path);
   if (!file.ok) throw new RefusalError(file.reason);
-  const scan = parsePublicScan(JSON.stringify({ terms: file.terms, staleIds: [] }));
+  const scan = parsePublicScan(JSON.stringify({ terms: file.terms, staleIds: file.staleIds === undefined ? [] : file.staleIds }));
   if (!scan.ok) throw new RefusalError(`the term file ${scan.reason}`);
   return scan.value;
 }
