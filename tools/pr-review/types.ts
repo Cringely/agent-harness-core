@@ -171,6 +171,9 @@ export interface PostedReview {
 
 export interface ReviewPoster {
   currentHeadSha(): Promise<string>;
+  // Whether the App, by its bot user id, already has a review on that commit, whatever its event and
+  // whether or not it was dismissed since. Throws when the reviews cannot all be read.
+  appReviewExistsOnHead(botUserId: number, headSha: string): Promise<boolean>;
   postReview(input: { commitId: string; event: ReviewEvent; body: string }): Promise<PostedReview>;
 }
 
@@ -179,8 +182,9 @@ export interface PromptPair {
   userPrompt: string;
 }
 
-// `reason` is code-authored and may be rendered into the public body. `diagnostic` is for the
-// operator's console only and is never rendered.
+// `reason` may be rendered into the public body. A live runner writes it in code. One read from a
+// model-run artifact is untrusted text (model-run.ts), so runReview() scans it like the model's words.
+// `diagnostic` is for the operator's console only and is never rendered.
 export type RunnerResult =
   | { ok: true; output: unknown; model: string; tools: string[] }
   | { ok: false; reason: string; diagnostic?: string };
@@ -223,7 +227,7 @@ export interface RepoPolicy {
   readonly repo: string;
   // The key in HubConfig.apps of the App that reviews this repository.
   readonly app: string;
-  // Anything but the literal "post" limits every review to COMMENT (cli.ts).
+  // Anything but the literal "post" limits every review to COMMENT (pipeline.ts).
   readonly mode: "comment-only" | "post";
   readonly mergeGuard: "off" | "on";
   readonly ciWorkflowPath: string;
@@ -276,6 +280,7 @@ export type RefusalCode =
   | "not-open"
   | "head-moved"
   | "base-changed"
+  | "visibility-changed"
   | "already-reviewed"
   | "artifact-mismatch";
 

@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_HUB_CONFIG_BYTES, loadHubConfig, parseHubConfig, parseRepoEntry, resolvePolicy } from "../tools/pr-review/hub-config";
+import { MAX_HUB_CONFIG_BYTES, loadHubConfig, parseHubConfig, parseRepoEntry, resolvePolicy, resolveReviewer } from "../tools/pr-review/hub-config";
 import { checkOutsideCheckout } from "../tools/pr-review/outside-checkout";
 import { extraWorkflowPaths } from "../tools/pr-review/repo-policy";
 import { REPO_ROOT } from "../tools/pr-review/tool-state";
@@ -491,6 +491,16 @@ describe("checkOutsideCheckout()", () => {
       },
     });
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("resolveReviewer()", () => {
+  test("gives the entry with the bot user id of its own app", () => {
+    const { reviewer } = exampleConfig().apps;
+    const text = configWith([entry({ app: "other" }), entry({ repo: "owner/name" })], { apps: { reviewer, other: { ...reviewer, botUserId: 2002 } } });
+    const resolved = (repo: string) => resolveReviewer(repo, "/abs/hub.json", () => parseHubConfig(text));
+    expect([resolved("owner/example").policy.app, resolved("owner/example").botUserId]).toEqual(["other", 2002]);
+    expect([resolved("owner/name").policy.app, resolved("owner/name").botUserId]).toEqual(["reviewer", 1001]);
   });
 });
 

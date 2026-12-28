@@ -11,7 +11,7 @@
 //
 // Every refusal is fixed text that quotes nothing from the file and never names its path.
 //
-// phase-a.ts writes one. Nothing reads one until the posting phase lands (#146).
+// phase-a.ts writes one and phase-b.ts reads it.
 
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { hasExactKeys, isPlainObject } from "./findings";
@@ -119,8 +119,8 @@ export function pinnedSource(inner: PrSource, pin: { headSha: string; baseSha: s
   const pinned: Required<PrSource> = {
     async snapshot(): Promise<PrSnapshot> {
       const snapshot = await inner.snapshot();
-      if (snapshot.headSha !== pin.headSha) throw new RefusalError("the pull request's head is not the one the model reviewed; nothing was posted");
-      if (snapshot.baseSha !== pin.baseSha) throw new RefusalError("the pull request's base is not the one the model reviewed; nothing was posted");
+      if (snapshot.headSha !== pin.headSha) throw new RefusalError("the pull request's head is not the one the model reviewed; nothing was posted", "head-moved");
+      if (snapshot.baseSha !== pin.baseSha) throw new RefusalError("the pull request's base is not the one the model reviewed; nothing was posted", "base-changed");
       return snapshot;
     },
   };
@@ -130,7 +130,7 @@ export function pinnedSource(inner: PrSource, pin: { headSha: string; baseSha: s
 type Lstat = (path: string) => { isFile(): boolean };
 
 function unusable(rule: string): RefusalError {
-  return new RefusalError(`the model-run artifact ${rule}`);
+  return new RefusalError(`the model-run artifact ${rule}`, "artifact-invalid");
 }
 
 // The path is checked first, so a link is refused and a pipe is never opened. That check alone could

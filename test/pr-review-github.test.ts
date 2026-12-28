@@ -41,7 +41,7 @@ const pullWith = (overrides: Record<string, unknown> = {}) => ({
   body: "Closes #98.\nCloses #5.",
   changed_files: 102,
   head: { sha: HEAD, ref: "feat/x", repo: { id: REPO_ID, full_name: "owner/name" } },
-  base: { sha: BASE, ref: "master" },
+  base: { sha: BASE, ref: "master", repo: { id: REPO_ID, private: false } },
   ...overrides,
 });
 
@@ -96,6 +96,9 @@ interface FakeOptions {
   listings?: Partial<Listings>;
   // The status of one of those listings, by the end of its path.
   listingStatus?: Record<string, number>;
+  // The pull request's reviews, and an answer that replaces one of the listing's pages.
+  reviews?: unknown[];
+  reviewsPage?: (page: number) => Response | undefined;
 }
 
 function fakeGitHub(options: FakeOptions = {}) {
@@ -180,6 +183,11 @@ function fakeGitHub(options: FakeOptions = {}) {
           head_sha: run.headSha ?? HEAD,
         })),
       });
+    }
+    if (path === `${prefix}/pulls/7/reviews` && method === "GET") {
+      const page = Number(url.searchParams.get("page") ?? "1");
+      const size = Number(url.searchParams.get("per_page") ?? "30");
+      return options.reviewsPage?.(page) ?? json((options.reviews ?? []).slice((page - 1) * size, page * size));
     }
     if (path === `${prefix}/pulls/7/reviews` && method === "POST") {
       const status = options.postStatus ?? 200;
@@ -648,17 +656,17 @@ describe("GitHubClient as a poster", () => {
   // against its actual (new) base the model never saw.
   describe("R11-2: base retarget between snapshot and post", () => {
     test("refuses when base.ref changed since the snapshot", async () => {
-      const fake = fakeGitHub({ pullThirdRead: pullWith({ base: { sha: BASE, ref: "release" } }) });
+      const fake = fakeGitHub({ pullThirdRead: pullWith({ base: { ...pullWith().base, ref: "release" } }) });
       const github = client(fake);
       await github.snapshot();
       await expect(github.currentHeadSha()).rejects.toBeInstanceOf(RefusalError);
     });
 
     test("refuses when base.sha changed since the snapshot (same base branch, force-pushed or fast-forwarded)", async () => {
-      const fake = fakeGitHub({ pullThirdRead: pullWith({ base: { sha: "4".repeat(40), ref: "master" } }) });
+      const fake = fakeGitHub({ pullThirdRead: pullWith({ base: { ...pullWith().base, sha: "4".repeat(40) } }) });
       const github = client(fake);
       await github.snapshot();
-      await expect(github.currentHeadSha()).rejects.toBeInstanceOf(RefusalError);
+      await expect(github.currentHeadSha()).rejects.toMatchObject({ name: "RefusalError", code: "base-changed" });
     });
 
     test("refuses when changed_files disagrees at post time from what the snapshot saw", async () => {
@@ -674,6 +682,27 @@ describe("GitHubClient as a poster", () => {
       await github.snapshot();
       expect(await github.currentHeadSha()).toBe(HEAD);
     });
+  });
+
+  // #146: a repository made public meanwhile would get a review nothing scanned for it.
+  describe("the repository's visibility between snapshot and post", () => {
+    const postedInto = async (before: boolean, after: unknown) => {
+      const fake = fakeGitHub({ repository: { private: before }, pullThirdRead: pullWith({ base: { ...pullWith().base, repo: { id: REPO_ID, private: after } } }) });
+      const github = client(fake);
+      await github.snapshot();
+      return github.currentHeadSha();
+    };
+
+    test.each<[string, boolean, unknown]>([
+      ["private, then public", true, false],
+      ["public, then private", false, true],
+      ["private, then not said", true, undefined],
+      ["public, then not said", false, null],
+    ])("%s refuses with its own code", async (_name, before, after) => {
+      await expect(postedInto(before, after)).rejects.toMatchObject({ name: "RefusalError", code: "visibility-changed" });
+    });
+
+    test("a repository private at both reads passes", async () => expect(await postedInto(true, true)).toBe(HEAD));
   });
 
   // A11.4: a 2xx with a missing or mismatched shape read as posted before this check.
@@ -778,6 +807,58 @@ describe("GitHubClient as a poster", () => {
   )("the constructor refuses a %s path with %s", (field, _label, path) => {
     const policy = { ...POLICY, [field]: ["README.md", path] } as unknown as RepoPolicy;
     expect(() => client(fakeGitHub(), countingMinter(), policy)).toThrow(field);
+  });
+});
+
+// #146: a head gets one App review, so the App's own has to be told from every other in the list.
+describe("GitHubClient.appReviewExistsOnHead()", () => {
+  const BOT = 1001;
+  let nextId = 1;
+  const review = (overrides: Record<string, unknown> = {}, user: Record<string, unknown> | null = {}) => ({
+    id: nextId++,
+    user: user === null ? null : { id: BOT, login: "reviewer[bot]", type: "Bot", ...user },
+    state: "APPROVED",
+    commit_id: HEAD,
+    ...overrides,
+  });
+  const byOthers = (count: number) => Array.from({ length: count }, () => review({}, { id: 2002 }));
+  const exists = (options: FakeOptions) => client(fakeGitHub(options)).appReviewExistsOnHead(BOT, HEAD);
+
+  test("pages, and matches the bot by id and not by login", async () => {
+    const namesakes = byOthers(100);
+    expect(await exists({ reviews: namesakes })).toBe(false);
+    expect(await exists({ reviews: [...namesakes, review({}, { login: "renamed[bot]" })] })).toBe(true);
+  });
+
+  test.each<[string, unknown]>([
+    ["by another account", review({}, { id: 2002 })],
+    ["by a person's account with the bot's id", review({}, { type: "User" })],
+    ["on another commit", review({ commit_id: "9".repeat(40) })],
+    ["on a commit GitHub no longer has", review({ commit_id: null })],
+    ["by a deleted account", review({}, null)],
+  ])("a review %s is not it", async (_name, other) => expect(await exists({ reviews: [other] })).toBe(false));
+
+  test("no reviews at all", async () => expect(await exists({ reviews: [] })).toBe(false));
+
+  // Dismissing one would otherwise buy another run of the model on the same commit, until one approves.
+  test.each(["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"])("one in the state %s counts", async (state) =>
+    expect(await exists({ reviews: [review({ state })] })).toBe(true));
+
+  test.each<[string, RegExp, FakeOptions]>([
+    ["fails", /502/, { reviewsPage: () => json({ message: "x" }, 502) }],
+    ["fails on a later page", /502/, { reviews: byOthers(100), reviewsPage: (page) => (page === 2 ? json({ message: "x" }, 502) : undefined) }],
+    ["is not a list", /cannot read/, { reviewsPage: () => json({}) }],
+    ["repeats an entry", /repeated/, { reviewsPage: () => json([{ ...review({}, { id: 2002 }), id: 7 }]) }],
+    ["is longer than is read", /longer/, { reviews: byOthers(1000) }],
+    ["has an entry with no author field", /cannot read/, { reviews: [review({ user: undefined })] }],
+    ["has an author with no type", /cannot read/, { reviews: [review({}, { type: undefined })] }],
+    ["has an entry with no commit field", /cannot read/, { reviews: [review({ commit_id: undefined })] }],
+  ])("a listing that %s is an error, never an answer", async (_name, message, options) => {
+    await expect(exists(options)).rejects.toThrow(message);
+  });
+
+  test.each([0, -1, 1.5, "1001", undefined])("a bot id of %p, which matches nothing, is an error", async (botUserId) => {
+    await expect(client(fakeGitHub({ reviews: [review()] })).appReviewExistsOnHead(botUserId as number, HEAD)).rejects.toThrow("bot user id");
   });
 });
 

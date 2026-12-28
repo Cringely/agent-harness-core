@@ -192,10 +192,12 @@ describe("checkArtifactBinding() and pinnedSource()", () => {
   });
 
   test.each([
-    ["head", { headSha: OTHER }],
-    ["base", { baseSha: OTHER }],
-  ])("pinnedSource refuses a moved %s", async (_name, moved) => {
-    await expect(pinned(snapshot(moved)).snapshot()).rejects.toBeInstanceOf(RefusalError);
+    ["head", { headSha: OTHER }, "head-moved"],
+    ["base", { baseSha: OTHER }, "base-changed"],
+  ])("pinnedSource refuses a moved %s", async (_name, moved, code) => {
+    const attempt = pinned(snapshot(moved)).snapshot();
+    await expect(attempt).rejects.toBeInstanceOf(RefusalError);
+    await expect(attempt).rejects.toMatchObject({ code });
   });
 
   test("pinnedSource checks every read, not only the first", async () => {
@@ -412,13 +414,14 @@ describe("a recorded result in runReview()", () => {
       {
         source: pinnedSource({ snapshot: async () => snapshot() }, { headSha: HEAD, baseSha: BASE }),
         runner: new ArtifactRunner(result),
-        poster: { currentHeadSha: async () => HEAD, postReview: async () => ({ id: 1, htmlUrl: "https://example.test/review/1" }) },
+        poster: { currentHeadSha: async () => HEAD, appReviewExistsOnHead: async () => false, postReview: async () => ({ id: 1, htmlUrl: "https://example.test/review/1" }) },
         identity: { names: ["Fixture Person"], emails: ["fixture@example.test"], username: "fixtureuser", hostname: "fixture-host" },
         accountEmail: true,
         toolRevision: TOOL,
         toolDirty: false,
         policy: POLICY,
         publicScan: null,
+        botUserId: 1001,
       },
       { commentOnly: false },
     );

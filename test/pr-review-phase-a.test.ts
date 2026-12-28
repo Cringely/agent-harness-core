@@ -3,33 +3,33 @@
 // the real GitHubClient over a fake fetch, so what they check about the token holds for the real path.
 
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { UsageError, main, parseCliArgs } from "../tools/pr-review/cli";
-import { syntheticCiEvidence } from "../tools/pr-review/local-source";
 import { MAX_ARTIFACT_BYTES, MAX_ARTIFACT_REASON_CHARS, readArtifactFile, validateModelRunArtifact, type ModelRunArtifact } from "../tools/pr-review/model-run";
 import { runModelPhase, writeArtifactFile, type ModelPhaseDeps } from "../tools/pr-review/phase-a";
 import { CLAUDE_CLI_VERSION, ClaudeCliRunner, EXPECTED_TOOLS, REVIEWER_MODEL } from "../tools/pr-review/runner";
-import { HARNESS_STANDARDS_PATHS } from "../tools/pr-review/standards";
 import { REPO_ROOT } from "../tools/pr-review/tool-state";
 import { RefusalError, type PrSnapshot, type PromptPair, type RunnerResult } from "../tools/pr-review/types";
-import { fakeListings, job, run } from "./pr-review-ci-fixtures";
-import { EXAMPLE_POLICY, entry } from "./pr-review-policy-fixture";
-
-const HEAD = "a".repeat(40);
-const BASE = "b".repeat(40);
-const TOOL = "c".repeat(40);
-const OTHER = "d".repeat(40);
-const POLICY = {
-  ...EXAMPLE_POLICY,
-  repo: "owner/example",
-  ciWorkflowPath: ".github/workflows/ci.yml",
-  requiredChecks: [{ name: "build", appSlug: "github-actions" }],
-  powershellSuiteCoverage: false,
-};
-const CLEAN_OUTPUT = { summary: "s", findings: [], observed_instructions: [] };
-const IDENTITY = { names: ["Fixture Person"], emails: ["fixture@example.test"], username: "fixtureuser", hostname: "fixturehost" };
+import {
+  BASE,
+  CLEAN_OUTPUT,
+  HEAD,
+  IDENTITY,
+  OTHER,
+  POLICY,
+  TOKEN,
+  TOOL,
+  childInput,
+  copiedReviewer,
+  expectNoToken,
+  fakeGitHub,
+  json,
+  snapshot,
+  type Answer,
+} from "./pr-review-phase-fixtures";
+import { entry } from "./pr-review-policy-fixture";
 
 const ROOT = mkdtempSync(join(tmpdir(), "pr-review-phase-a-"));
 afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -54,36 +54,6 @@ beforeEach(() => {
   runner.calls = 0;
   runner.prompts = [];
   runner.result = null;
-});
-
-const snapshot = (overrides: Partial<PrSnapshot> = {}): PrSnapshot => ({
-  repo: "owner/example",
-  number: 5,
-  title: "t",
-  body: "b",
-  baseSha: BASE,
-  headSha: HEAD,
-  isOpen: true,
-  diff: "diff --git a/a.ts b/a.ts",
-  changedFiles: ["a.ts"],
-  changedFilesComplete: true,
-  uncoveredDiffPaths: [],
-  commitMessages: ["m"],
-  headFiles: [],
-  omittedFiles: [],
-  linkedIssues: [],
-  harnessStandards: [],
-  projectStandards: [],
-  livingDocs: [],
-  missingLivingDocs: [],
-  repoId: 1,
-  isPublic: false,
-  headRef: "feat/x",
-  defaultBranch: "main",
-  workflowText: "jobs:\n  build:\n    name: build\n",
-  ciPinProblems: [],
-  ci: syntheticCiEvidence("passed", POLICY, { repoId: 1, prNumber: 5, headSha: HEAD, headRef: "feat/x", defaultBranch: "main" }),
-  ...overrides,
 });
 
 interface Overrides extends Partial<Omit<ModelPhaseDeps, "source" | "runner" | "policy">> {
@@ -285,8 +255,6 @@ describe("writeArtifactFile()", () => {
   });
 });
 
-// Synthetic. The letters and digits make any eight in a row unlike anything else in the output.
-const TOKEN = "fixtureTOKEN_0123456789abcdefghij";
 const ABS_OUT = join(ROOT, "unused.json");
 const PHASE_ARGS = ["phase-a", "--repo", "owner/example", "--pr", "5", "--expect-head", HEAD];
 
@@ -307,74 +275,6 @@ describe("parseCliArgs(): phase-a", () => {
     ["a flag that would hold a token", [...PHASE_ARGS, "--out", ABS_OUT, "--token", TOKEN]],
     ["a flag that would post", [...PHASE_ARGS, "--out", ABS_OUT, "--post"]],
   ])("%s is a usage error", (_name, argv) => expect(() => parseCliArgs(argv)).toThrow(UsageError));
-});
-
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-const DIFF = "diff --git a/a.ts b/a.ts\nindex 1111111..2222222 100644\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
-
-type Answer = (path: string) => Response | undefined;
-
-// What GitHub answers for one pull request. `answer` replaces the answer to a path it returns one for.
-function fakeGitHub(answer: Answer = () => undefined) {
-  const requests: Array<{ method: string; url: string; body: unknown; headers: Headers }> = [];
-  const pull = {
-    state: "open",
-    title: "T",
-    body: "Closes #9",
-    changed_files: 1,
-    head: { sha: HEAD, ref: "feat/x", repo: { id: 1, full_name: "owner/example" } },
-    base: { sha: BASE, ref: "main" },
-  };
-  const listings = fakeListings({
-    runs: [
-      {
-        id: 101,
-        event: "pull_request",
-        path: run().path,
-        head_sha: HEAD,
-        head_branch: "feat/x",
-        head_repository: { id: 1 },
-        created_at: run().createdAt,
-        run_attempt: 1,
-        status: "completed",
-        pull_requests: [],
-      },
-    ],
-    jobs: {
-      101: [
-        { id: job().id, run_id: 101, run_attempt: 1, check_run_url: "https://api.example.test/check-runs/301", name: "build", status: "completed", conclusion: "success", runner_id: 7, steps: [{}] },
-      ],
-    },
-    checkRuns: [{ id: 301, name: "build", app: { slug: "github-actions" }, status: "completed", conclusion: "success", head_sha: HEAD }],
-    pulls: [{ id: 50, number: 5, head: { ref: "feat/x", repo: { id: 1 } } }],
-  });
-  const impl = (async (input: string | URL | Request, init: RequestInit = {}) => {
-    const url = new URL(String(input));
-    requests.push({ method: init.method ?? "GET", url: String(input), body: init.body, headers: new Headers(init.headers) });
-    const path = url.pathname.replace("/repos/owner/example", "");
-    const replaced = answer(path);
-    if (replaced !== undefined) return replaced;
-    if (path === "") return json({ id: 1, private: false, default_branch: "main" });
-    if (path === "/pulls/5") return json(pull);
-    if (path.startsWith("/compare/")) return new Response(DIFF);
-    if (path === "/pulls/5/files") return json([{ filename: "a.ts", status: "modified", additions: 1, deletions: 1 }]);
-    if (path === "/pulls/5/commits") return json([{ commit: { message: "m" } }]);
-    if (path === "/issues/9") return json({ title: "I", body: "b" });
-    if (path === "/issues/9/comments") return json([]);
-    if (path === "/contents/.github/workflows/ci.yml") return new Response("jobs:\n  build:\n    name: build\n");
-    if (path.startsWith("/contents/")) return new Response("text");
-    return json(await listings.get(`${url.pathname}${url.search}`));
-  }) as unknown as typeof fetch;
-  return { impl, requests };
-}
-
-const childInput = (overrides: Record<string, unknown> = {}) => ({
-  token: TOKEN,
-  identity: { names: ["Fixture Person"], emails: [] },
-  entry: entry(),
-  botUserId: 1001,
-  publicScan: null,
-  ...overrides,
 });
 
 type CliIo = NonNullable<Parameters<typeof main>[1]>;
@@ -416,10 +316,6 @@ describe("the phase-a command", () => {
   }
 
   const start = (over: CliIo, args: string[] = [...PHASE_ARGS, "--out", out]) => main(args, over);
-  const expectNoToken = (text: string) => {
-    for (let i = 0; i + 8 <= TOKEN.length; i++) expect(text).not.toContain(TOKEN.slice(i, i + 8));
-  };
-
   test("writes an artifact the reader accepts, and prints one status line", async () => {
     const github = fakeGitHub();
     expect(await start(io(github))).toBe(0);
@@ -657,46 +553,16 @@ describe("the phase-a command", () => {
     expect(readdirSync(cwd)).toEqual([]);
   });
 
-  // No seam at all, because a test that replaces a check cannot see the real one go missing. The process
-  // runs from a copy of the reviewer in a repository of its own, so this checkout's state does not
-  // matter, and finds a fake claude first on its PATH. In each case one thing is wrong and the check that
-  // looks for it has to refuse. Should it not, the proxy, a port nothing listens on, keeps the process
-  // off the network.
+  // No seam at all, because a test that replaces a check cannot see the real one go missing. In each case
+  // one thing is wrong and the check that looks for it has to refuse.
   test.each<[string, string, { email?: string; untracked?: boolean; version?: string }]>([
     ["identity", "no account email", { email: "" }],
     ["tool-dirty", "uncommitted changes", { untracked: true }],
     ["cli-version", "not the pinned version", { version: "0.0.1" }],
   ])("the real process makes its own %s check", (code, message, { email = "account@example.test", untracked = false, version = CLAUDE_CLI_VERSION }) => {
-    const checkout = freshDir();
-    for (const path of ["tools/pr-review", ...HARNESS_STANDARDS_PATHS]) cpSync(join(REPO_ROOT, path), join(checkout, path), { recursive: true });
-    for (const args of [["init", "-q"], ["config", "user.name", "Fixture Person"], ["config", "user.email", "fixture@example.test"], ["add", "-A"], ["commit", "-q", "-m", "fixture"]]) {
-      expect(Bun.spawnSync(["git", "-C", checkout, ...args]).exitCode).toBe(0);
-    }
+    const { checkout, launch } = copiedReviewer(freshDir, { email, version });
     if (untracked) writeFileSync(join(checkout, "new.txt"), "fixture");
-
-    const bin = freshDir();
-    if (process.platform === "win32") writeFileSync(join(bin, "claude.cmd"), `@echo ${version} (Claude Code)\r\n`);
-    else {
-      writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "${version} (Claude Code)"\n`);
-      chmodSync(join(bin, "claude"), 0o755);
-    }
-    const config = freshDir();
-    writeFileSync(join(config, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: email } }));
-
-    const proc = Bun.spawnSync([process.execPath, join(checkout, "tools", "pr-review", "cli.ts"), ...PHASE_ARGS, "--out", out], {
-      cwd: freshDir(),
-      env: {
-        ...process.env,
-        PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
-        CLAUDE_CONFIG_DIR: config,
-        // The operator's session may point git elsewhere, and the check of the checkout must not follow it.
-        GIT_DIR: join(ROOT, "missing.git"),
-        HTTPS_PROXY: "http://127.0.0.1:9",
-      },
-      stdin: Buffer.from(JSON.stringify(childInput())),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    const proc = launch([...PHASE_ARGS, "--out", out], JSON.stringify(childInput()));
     expect([proc.exitCode, proc.stdout.toString().trim()]).toEqual([2, JSON.stringify({ status: "refused", code })]);
     expect(proc.stderr.toString()).toContain(message);
   }, 30_000);

@@ -307,14 +307,23 @@ export function loadHubConfig(path: string, fs: Partial<PolicyFsOps> = {}): HubC
   return parseHubConfig(raw);
 }
 
-// The policy for one review, or a RefusalError. Lookup is exact, case included, the same as
-// github.ts's head-repository check.
-export function resolvePolicy(repo: string, configPath: string, load: (path: string) => HubConfigLoad = (path) => loadHubConfig(path)): RepoPolicy {
+// The policy for one review and the bot user id of the App that posts it, or a RefusalError. Lookup is
+// exact, case included, the same as github.ts's head-repository check.
+export function resolveReviewer(
+  repo: string,
+  configPath: string,
+  load: (path: string) => HubConfigLoad = (path) => loadHubConfig(path),
+): { policy: RepoPolicy; botUserId: number } {
   const loaded = load(configPath);
   if (!loaded.ok) throw new RefusalError(`refusing to review: the hub config is invalid (${loaded.reason}). Nothing was read or posted`);
   const policy = loaded.config.repos.find((candidate) => candidate.repo === repo);
   if (policy === undefined) {
     throw new RefusalError("refusing to review: the hub config has no entry for this repository (lookup is exact, case included). Nothing was read or posted");
   }
-  return policy;
+  // The file is refused unless every entry's app is one it declares.
+  return { policy, botUserId: loaded.config.apps[policy.app]!.botUserId };
+}
+
+export function resolvePolicy(...args: Parameters<typeof resolveReviewer>): RepoPolicy {
+  return resolveReviewer(...args).policy;
 }

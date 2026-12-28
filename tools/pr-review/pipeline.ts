@@ -1,13 +1,15 @@
 // One review, end to end. The order is the contract:
 //   posting preconditions (when posting: an account email to scan for, a clean reviewer checkout)
 //   -> snapshot -> verification (code) -> model run (tool-less) -> validation (code)
-//   -> event (code, from severities and verification only) -> optional lowering to COMMENT
+//   -> event (code, from severities and verification only) -> lowering to COMMENT, when the caller or
+//      the policy's mode asks for it
 //   -> refusal when the model's own prose reads like the body's provenance line (render.ts)
 //   -> rendered body -> identity scan (rendered body and every untruncated model-written string)
 //   -> for a public repository, the public-repository scan of the same text (public-scan.ts)
-//   -> head re-check -> post pinned to the reviewed head.
+//   -> head re-check -> refusal when the App already reviewed this head -> post pinned to it.
 // Nothing here reads a model-written string except to hand it to the renderer, which fences it, to
-// scan it for identifying strings, and to return the validated findings in the outcome.
+// scan it for identifying strings, and to return the validated findings in the outcome. The reason of
+// a failed run is held to the same scans, because in phase B it comes from a file (model-run.ts).
 
 import { findDocsVerdictLine } from "./docs-verdict";
 import { validateReviewerOutput } from "./findings";
@@ -17,7 +19,6 @@ import { buildPrompt } from "./prompt";
 import { findPublicScanHits, type PublicScan } from "./public-scan";
 import { hasProvenanceForm, renderReviewBody } from "./render";
 import {
-  MAX_DIFF_BYTES,
   RefusalError,
   type Finding,
   type PostedReview,
@@ -49,6 +50,8 @@ export interface ReviewDeps {
   // #146: what a review of a public repository is scanned for before it is posted. Null when the
   // caller was given none, and then a public repository is refused.
   publicScan: PublicScan | null;
+  // #146: the App's own account, whose earlier review of a head stops a second one. Used only when posting.
+  botUserId: number;
 }
 
 export interface ReviewOptions {
@@ -98,10 +101,11 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   if (deps.poster !== null && (deps.accountEmail !== true || deps.identity.emails.length === 0)) {
     throw new RefusalError(
       "refusing to post: the identity scan has no account email to scan for; log in to the claude CLI so its account state names an email address",
+      "identity",
     );
   }
   if (deps.poster !== null && deps.toolDirty !== false) {
-    throw new RefusalError("refusing to post: the reviewer's checkout has uncommitted changes, so the review would not trace to committed code");
+    throw new RefusalError("refusing to post: the reviewer's checkout has uncommitted changes, so the review would not trace to committed code", "tool-dirty");
   }
   const snapshot = await deps.source.snapshot();
 
@@ -112,6 +116,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   if (options.expectHead != null && options.expectHead !== snapshot.headSha) {
     throw new RefusalError(
       `refusing to review: the pull request's head is ${snapshot.headSha}, not the expected ${options.expectHead}; nothing was posted, so re-check and run again`,
+      "expect-head",
     );
   }
 
@@ -126,6 +131,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   if (!(deps.poster === null && deps.source instanceof LocalGitSource) && snapshot.repo !== deps.policy.repo) {
     throw new RefusalError(
       "refusing to review: the verification policy is not the one for the repository this pull request is in; nothing was posted",
+      "wrong-repo",
     );
   }
 
@@ -146,7 +152,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     reviewerFailure = "the repository is public and no term list was given, so no model review ran";
   } else if (snapshot.diff === null) {
     reviewerFailure = "the pull request diff was unavailable, so no model review ran";
-  } else if (Buffer.byteLength(snapshot.diff, "utf8") > MAX_DIFF_BYTES) {
+  } else if (Buffer.byteLength(snapshot.diff, "utf8") > deps.policy.maxDiffBytes) {
     reviewerFailure = "the diff exceeds the review size cap, so no model review ran";
   } else {
     const run = await deps.runner.run(buildPrompt(snapshot));
@@ -173,8 +179,9 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
 
   // The only adjustment, and it can only lower the event. Strict on commentOnly (A8.3/I4): anything
   // other than the literal `false` takes the safer COMMENT branch, the same reasoning as the
-  // toolDirty and isOpen checks below.
-  const event: ReviewEvent = options.commentOnly === false ? computed.event : "COMMENT";
+  // toolDirty and isOpen checks below. The policy's mode is read here as well, whatever the caller
+  // passed, so no caller can post more than a COMMENT for a repository the operator has not set to "post".
+  const event: ReviewEvent = options.commentOnly === false && deps.policy.mode === "post" ? computed.event : "COMMENT";
   const eventNote = event !== computed.event ? "this run was limited to COMMENT reviews (--comment-only, or the repository's comment-only mode)" : null;
 
   const observedInstructionCount = output?.observed_instructions.length ?? 0;
@@ -187,6 +194,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     outFindings: Finding[],
     outDiagnostic: string | null,
     outVerification: Verification = verification,
+    outFailure: string | null = reviewerFailure,
   ): ReviewOutcome => ({
     status,
     refusal: refused?.reason ?? null,
@@ -199,7 +207,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     findings: outFindings,
     observedInstructionCount,
     reviewerOk: output !== null,
-    reviewerFailure,
+    reviewerFailure: outFailure,
     reviewerDiagnostic: outDiagnostic,
     headSha: snapshot.headSha,
     body: outBody,
@@ -211,13 +219,12 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   // republishing what it caught. reviewerDiagnostic is blanked on every such refusal, not
   // only when it was itself the hit, for the same reason body and findings are: any of them
   // could be the one that leaked. The verification reasons go too, because they quote file names the
-  // pull request's author chose. Only hit-class labels, severities, counts, event names and the
-  // verification state remain.
-  const refuseBlanked = (code: RefusalCode, reason: string): ReviewOutcome =>
-    outcome("refused", { code, reason }, null, "", findings.map((finding) => ({ ...finding, path: "", title: "", detail: "" })), null, {
-      state: verification.state,
-      reasons: [],
-    });
+  // pull request's author chose, and so does the reason of a failed run. Only hit-class labels,
+  // severities, counts, event names and the verification state remain.
+  const refuseBlanked = (code: RefusalCode, reason: string): ReviewOutcome => {
+    const blanked = findings.map((finding) => ({ ...finding, path: "", title: "", detail: "" }));
+    return outcome("refused", { code, reason }, null, "", blanked, null, { state: verification.state, reasons: [] }, null);
+  };
 
   if (scanMissing) {
     return refuseBlanked("public-scan-unavailable", "the repository is public and no term list was given to check the review against; nothing was posted");
@@ -240,7 +247,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   // #146: a deployer reads which head and base were reviewed from the body's last line, so no prose the
   // model wrote may read like that line. Checked on the whole strings, before they are cut and rendered. A
   // finding's path and the observed instructions repeat the pull request's own text, so render.ts marks them.
-  const prose = output === null ? [] : [output.summary, ...output.findings.flatMap((finding) => [finding.title, finding.detail])];
+  const prose = output === null ? [reviewerFailure ?? ""] : [output.summary, ...output.findings.flatMap((finding) => [finding.title, finding.detail])];
   if (prose.some(hasProvenanceForm)) {
     return refuseBlanked("provenance-form", "text the reviewer wrote reads like the review's provenance line; nothing was posted");
   }
@@ -265,6 +272,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     docsVerdictEnabled: deps.policy.docsVerdictLine,
   });
 
+  if (reviewerFailure !== null) modelStrings.push(reviewerFailure);
   if (reviewerDiagnostic !== null) modelStrings.push(reviewerDiagnostic);
   const hits = [...new Set([...findIdentityHits(body, deps.identity), ...modelStrings.flatMap((text) => findIdentityHits(text, deps.identity))])];
   if (hits.length > 0) {
@@ -277,7 +285,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     }
   }
   if (deps.poster === null) return outcome("dry-run", null, null, body, findings, reviewerDiagnostic);
-  if (snapshot.isOpen !== true && options.commentOnly !== true) {
+  if (snapshot.isOpen !== true && options.commentOnly !== true && deps.policy.mode !== "comment-only") {
     const reason = "the pull request is not open; only a run limited to COMMENT reviews may post to it";
     return outcome("refused", { code: "not-open", reason }, null, body, findings, reviewerDiagnostic);
   }
@@ -286,6 +294,14 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   if ((await deps.poster.currentHeadSha()) !== snapshot.headSha) {
     const reason = "the head commit moved while the review ran; nothing was posted, so run the review again";
     return outcome("refused", { code: "head-moved", reason }, null, body, findings, reviewerDiagnostic);
+  }
+  // #146: one App review per head, so a run repeated by a second hub, or after a post whose answer was
+  // lost, adds none. A COMMENT counts like any other review: a head that got one, for a failed model run
+  // too, is reviewed again only after a new push, as the design has it. Only a literal false lets the
+  // review through. Two runs that ask at the same moment can still both post.
+  if ((await deps.poster.appReviewExistsOnHead(deps.botUserId, snapshot.headSha)) !== false) {
+    const reason = "the App already has a review on this head commit, and a head gets one; nothing was posted";
+    return outcome("refused", { code: "already-reviewed", reason }, null, body, findings, reviewerDiagnostic);
   }
   const posted = await deps.poster.postReview({ commitId: snapshot.headSha, event, body });
   return outcome("posted", null, posted, body, findings, reviewerDiagnostic);

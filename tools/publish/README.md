@@ -77,7 +77,7 @@ Exit codes:
 - **0** means done.
 - **2** means refused, with nothing new published. The message names a class of problem and never the text that tripped it.
 - **1** means a usage or runtime error.
-- **4** means `review-merge` stopped, by a refusal or an error, after it had already written to GitHub. The message opens with `already written to GitHub:` and lists each write in order (the App review, the bypass reason comment, the merge), then the cause. Look at the pull request before running again.
+- **4** means `review-merge` stopped, by a refusal or an error, after it had already written to GitHub. The message opens with `already written to GitHub:` and lists each write in order (the App review, the bypass reason comment, the merge), then the cause. Look at the pull request before running again. When the App's review is on the list, a second run on the same head stops at step 7, because the reviewer gives a head one review (`tools/pr-review/README.md`, "One review per head"). Push a new commit first, or finish the merge by hand under the rules in CONTRIBUTING.md.
 
 The reviewer posts its review at step 7 below. Its own exit 2 means it refused with nothing posted, and that stop exits 2 here. Any other end of the reviewer's run may have posted a review, so every `review-merge` stop from there exits 4, never 2 or 1: a reviewer that exited 1 or ran out of time, output that cannot be read, a key command that failed beside a reviewer that exited 0, and an unexpected throw included. When the reviewer reported no URL for its review, the list names it as one that may be posted.
 
@@ -158,7 +158,7 @@ Then poll the log with a bounded wait until the exit line appears. Do not wait o
 - Forks are refused.
 - Closing keywords inside code spans and fences count.
 - A merge that changes 300 files or more is refused, with or without `--allow-admin`. GitHub's compare endpoint lists at most 300 files and gives no total, so a list that long may be cut off.
-- When the default branch moves and GitHub has not rebuilt its test merge yet, the tool refuses. Run it again.
+- When the default branch moves and GitHub has not rebuilt its test merge yet, the tool refuses. Run it again, unless the message says the App's review was already written. Then the head needs a new commit first (exit code 4, above).
 - A short time, the length of a few `gh` calls, passes between the last reads and the merge. A review, rule, check, title, body or CODEOWNERS change in that time is not seen. `--match-head-commit` pins the head only, so a new commit on the default branch in that time is not seen either.
 - A pull request with more commits than GitHub's commits endpoint returns (250) is refused, since an unread commit message could still close an issue.
 - Only a `SUCCESS` conclusion counts as a passing check. `SKIPPED` and `NEUTRAL` block.

@@ -671,6 +671,9 @@ class FakeSource implements PrSource, ReviewPoster {
   async currentHeadSha(): Promise<never> {
     throw new Error("must not be called: every #167 fixture case refuses before a post's head re-check");
   }
+  async appReviewExistsOnHead(): Promise<never> {
+    throw new Error("must not be called: every #167 fixture case refuses before a post");
+  }
   async postReview(): Promise<never> {
     throw new Error("must not be called: every #167 fixture case refuses before a post");
   }
@@ -684,6 +687,9 @@ class RefusingSnapshotSource implements PrSource, ReviewPoster {
     throw new RefusalError("the pull request comes from a fork or a deleted repository; this tool reviews branches of the repository itself");
   }
   async currentHeadSha(): Promise<never> {
+    throw new Error("must not be called: this fixture refuses at snapshot(), before any post could be considered");
+  }
+  async appReviewExistsOnHead(): Promise<never> {
     throw new Error("must not be called: this fixture refuses at snapshot(), before any post could be considered");
   }
   async postReview(): Promise<never> {
@@ -1046,6 +1052,31 @@ describe("main(): the repository policy (#146)", () => {
       "owner/example": ["dry-run", "APPROVE", "APPROVE"],
       "owner/quiet": ["dry-run", "APPROVE", "COMMENT"],
     });
+  });
+
+  // The id comes from the config, so a posting run looks for the reviews of the App that would post this one.
+  test.each<[boolean, number, string | undefined, number]>([
+    [false, 0, undefined, 1],
+    [true, 2, "already-reviewed", 0],
+  ])("a posting run asks whether the entry's App already reviewed the head, and an answer of %p exits %d", async (exists, code, refusalCode, posts) => {
+    const asked: unknown[][] = [];
+    let posted = 0;
+    const { io } = spyIo();
+    const buildSource = (): PrSource & ReviewPoster => ({
+      snapshot: async () => ({ ...fixtureSnapshot("a".repeat(40)), repo: "owner/example" }),
+      currentHeadSha: async () => "a".repeat(40),
+      appReviewExistsOnHead: async (...args) => (asked.push(args), exists),
+      postReview: async () => (posted++, { id: 1, htmlUrl: "https://example.test/review/1" }),
+    });
+    const over = {
+      ...io,
+      buildSource,
+      loadIdentity: () => ({ ok: true as const, decl: { ...FIXTURE_IDENTITY, emails: ["account@example.test"] }, declared: true, accountEmail: true }),
+      toolState: () => ({ revision: "c".repeat(40), dirty: false }),
+    };
+    const result = await capture(["review", ...base, "--post", "--json", "--repo", "owner/example", "--config", listed], over);
+    expect([result.code, JSON.parse(result.out).refusalCode ?? undefined, posted]).toEqual([code, refusalCode, posts]);
+    expect(asked).toEqual([[1001, "a".repeat(40)]]);
   });
 
   // #146: the operator's term list, which a public repository's review is checked against.

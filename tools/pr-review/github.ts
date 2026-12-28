@@ -65,7 +65,7 @@ interface PullData {
   body?: string | null;
   changed_files?: number;
   head?: { sha?: string; ref?: unknown; repo?: { id?: unknown; full_name?: string } | null };
-  base?: { sha?: string; ref?: string };
+  base?: { sha?: string; ref?: string; repo?: { private?: unknown } | null };
 }
 
 interface FileData {
@@ -295,7 +295,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
   // the post, and retargeting a pull request to another base needs no new commit, so a head-only
   // check let an approval computed against the old base's diff post pinned to a commit whose actual
   // base had already changed.
-  private baseline: { baseRef: string; baseSha: string; changedFiles: number | undefined } | null = null;
+  private baseline: { baseRef: string; baseSha: string; changedFiles: number | undefined; isPublic: boolean } | null = null;
 
   // The policy names every path read at the base commit: the repository's own CI workflow (#318), the
   // per-check workflows beside it (#349), its project standards and its living documents (#146). Each
@@ -365,7 +365,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
     }
     // R11-2: recorded once the base has passed the default-branch check, so currentHeadSha() has
     // something to compare a later read against.
-    this.baseline = { baseRef: defaultBranch, baseSha, changedFiles: pull.changed_files };
+    this.baseline = { baseRef: defaultBranch, baseSha, changedFiles: pull.changed_files, isPublic };
 
     // A11.2 (1/2): pinned to these exact commits via compare, not the pull request's own moving
     // diff view. A 406 is GitHub's answer for a diff it will not render, a fact about the pull request
@@ -495,12 +495,40 @@ export class GitHubClient implements PrSource, ReviewPoster {
         pull.base?.sha !== this.baseline.baseSha ||
         pull.changed_files !== this.baseline.changedFiles
       ) {
-        throw new RefusalError("the pull request's base changed after it was reviewed; nothing was posted, so run the review again");
+        throw new RefusalError("the pull request's base changed after it was reviewed; nothing was posted, so run the review again", "base-changed");
+      }
+      // #146: only a public repository's review is checked against the operator's term list, so one made
+      // public since would get a review nothing checked. Its visibility comes with this same answer. A
+      // change after it, while the post is on its way, is not seen.
+      if (pull.base?.repo?.private !== !this.baseline.isPublic) {
+        throw new RefusalError("the repository's visibility changed after it was read, or GitHub did not say; nothing was posted, so run the review again", "visibility-changed");
       }
     }
     return pull.head?.sha ?? "";
   }
 
+  // #146: told by the bot's user id and account type, never its login, which can be changed. A dismissed
+  // review counts. If it did not, anyone who can dismiss one could have the same commit reviewed again
+  // until a run approved it. A failed read, or a listing that cannot be read whole, is an error.
+  async appReviewExistsOnHead(botUserId: number, headSha: string): Promise<boolean> {
+    // No account has such an id, so every review would read as someone else's.
+    if (!Number.isSafeInteger(botUserId) || botUserId < 1) throw new Error("the App's bot user id must be a positive whole number");
+    const path = `/repos/${this.options.repo}/pulls/${this.options.pr}/reviews`;
+    const reviews = await plainListing((page) => this.json<unknown>("GET", page), path, "review", (value) => {
+      const review = objectOf(value, "a review");
+      const user = nullOr(review.user, "a review's author", objectOf);
+      const author = user === null ? null : { id: positiveOf(user.id, "a review's author"), type: textOf(user.type, "a review's author") };
+      return {
+        id: positiveOf(review.id, "a review's id"),
+        byApp: author !== null && author.id === botUserId && author.type === "Bot",
+        commitId: nullOr(review.commit_id, "a review's commit", textOf),
+      };
+    });
+    return reviews.some((review) => review.byApp && review.commitId === headSha);
+  }
+
+  // Sent once and never again, whatever comes back. GitHub may have kept a review whose answer was lost,
+  // and the next run finds it through appReviewExistsOnHead().
   async postReview(input: { commitId: string; event: ReviewEvent; body: string }): Promise<PostedReview> {
     const data = await this.json<{ id?: unknown; html_url?: unknown; commit_id?: unknown; state?: unknown }>(
       "POST",

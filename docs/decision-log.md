@@ -304,3 +304,13 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Flips if: GitHub mints a token with another character in it. The phase then refuses its input, and nothing is posted.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`.
 - Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: a head commit gets one review from the App (#146)
+
+- Choice: a posting run refuses with `already-reviewed` when the App has any review on the head commit. A `COMMENT` counts, and so does a dismissed review. It applies to `phase-b` and, until it is retired, to `review --post`.
+- Why: the design reviews a head once, and an approval after `comment-only` mode needs a fresh push. A run after a post whose answer was lost must not add a second review. If a dismissed review did not count, anyone who can dismiss one could repeat the model on the same commit until it approved.
+- Rejected: leaving `review` out until it is retired. The stage 1 plan puts the check in the pipeline both use, and an exception would leave the second review possible on the only path in use today.
+- Cost: `review-merge` runs `review --post`, so a run that stops after the review was posted cannot be repeated on that head. It needs a new commit or a merge by hand.
+- Flips if: that cost shows up often before the hub replaces `review`.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Topology and Failure modes that must fail closed.
+- Drafted by: the agent that built it. Decided by: that agent, following the approved plan, as a logged reversible default the coordinator or operator may overturn.
