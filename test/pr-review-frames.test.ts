@@ -125,12 +125,14 @@ describe("what refuses", () => {
     ["carriage returns", "\r\n"],
     ["half markers", "hub-fram\n"],
     ["one long line", "h"],
-  ])("a full-size input of %s is judged in well under a second", (_name, unit) => {
+  ])("a full-size input of %s takes time in proportion to its size", (_name, unit) => {
     const raw = `HUB-FRAME identity\n${unit.repeat(Math.floor((MAX_FRAMES_BYTES - 100) / unit.length))}`;
     const started = performance.now();
     expect(parse(raw, ["identity"]).ok).toBe(false);
-    expect(performance.now() - started).toBeLessThan(1_000);
-  });
+    // Some tens of milliseconds here. Work that grows with the square of the size takes minutes, so the limit
+    // leaves a busy machine plenty of room.
+    expect(performance.now() - started).toBeLessThan(15_000);
+  }, 120_000);
 });
 
 describe("readSecretFrames()", () => {

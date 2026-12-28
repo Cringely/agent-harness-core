@@ -162,7 +162,7 @@ describe("CandidateReader", () => {
     const { github, reader: subject } = reader([{ number: 5 }]);
     await subject.listOpenPulls(await subject.defaultBranch());
     await subject.facts(5, POLICY, BOT_USER_ID);
-    expect(new Set(github.requests.map(({ method, authorization }) => `${method} ${authorization}`))).toEqual(new Set([`GET Bearer ${TOKEN}`]));
+    expect(new Set(github.requests.map(({ method, authorization, redirect }) => `${method} ${authorization} ${redirect}`))).toEqual(new Set([`GET Bearer ${TOKEN} error`]));
   });
 });
 

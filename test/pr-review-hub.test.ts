@@ -3,8 +3,8 @@
 // of what it was handed.
 
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { allowlistedEnv } from "../tools/pr-review/child-env";
@@ -15,10 +15,11 @@ import { LOCK_FILE, STORE_FILE, initStore, openStore } from "../tools/pr-review/
 import { main } from "../tools/pr-review/cli";
 import { readArtifactFile } from "../tools/pr-review/model-run";
 import { CLAUDE_CLI_VERSION, EXPECTED_TOOLS, REVIEWER_MODEL, RUN_TIMEOUT_MS } from "../tools/pr-review/runner";
+import { HARNESS_STANDARDS_PATHS } from "../tools/pr-review/standards";
 import { HIDDEN_FILES_NOTE, REPO_ROOT } from "../tools/pr-review/tool-state";
 import { DETERMINISTIC_REFUSAL_CODES, RefusalError, SEVERITY_SET, type HubConfig } from "../tools/pr-review/types";
 import { appReview, fakeHubGitHub, shaOf, type FakePull } from "./pr-review-hub-fixtures";
-import { CLEAN_OUTPUT, IDENTITY, fakeGitHub, json } from "./pr-review-phase-fixtures";
+import { CLEAN_OUTPUT, IDENTITY, copiedReviewer, fakeGitHub, json } from "./pr-review-phase-fixtures";
 import { configWith, entry } from "./pr-review-policy-fixture";
 
 const TMP = mkdtempSync(join(tmpdir(), "pr-review-hub-"));
@@ -362,6 +363,50 @@ describe("pass and pr", () => {
       for (const secret of ["PRIVATE KEY", PEM.split("\n")[1]!, "1234567"]) expect(stdin + args.join() + JSON.stringify(env)).not.toContain(secret);
       expect(args.join() + JSON.stringify(env)).not.toContain(input.token);
     }
+  });
+
+  // With one App every lookup by name finds the same thing, so a lookup of the wrong App would not show.
+  test("with two Apps each repository is read, reviewed and told apart by its own", async () => {
+    const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }) as string;
+    const byOther = { ...appReview(6), user: { id: 2002, login: "second[bot]", type: "Bot" } };
+    const { github, phases } = hub({ repos: { [REPO]: [{ number: 5 }], [OTHER_REPO]: [{ number: 6, reviews: [byOther] }, { number: 7 }] } });
+    const parsed = JSON.parse(CONFIG_TEXT);
+    parsed.apps.second = { appIdRef: "op://vault/second/id", keyRef: "op://vault/second/key", botUserId: 2002 };
+    parsed.repos = [entry(), entry({ repo: OTHER_REPO, app: "second" })];
+    const frames = `${FRAMES}HUB-FRAME app-id:second\n7654321\nHUB-FRAME-END app-id:second\nHUB-FRAME app-key:second\n${pem}\nHUB-FRAME-END app-key:second\n`;
+    const over = { fetch: github.impl, spawn: phases.spawn, stdin: { isTTY: false, read: async () => frames } };
+    const { out } = await run(["pass", "--config", writeConfig(JSON.stringify(parsed)), "--state", state], io(over));
+    expect(out.split("\n").map((line) => JSON.parse(line))).toEqual([
+      postedLine(5),
+      lineOf({ repo: OTHER_REPO, pr: 6, head: shaOf(6), status: "skipped", code: "already-reviewed" }),
+      postedLine(7, OTHER_REPO),
+    ]);
+    expect(phases.children.map(({ pr, input }) => [pr, input.botUserId])).toEqual([[5, 1001], [5, 1001], [7, 2002], [7, 2002]]);
+    // The App's own token names the App and is signed with its key.
+    const asked = github.requests.filter(({ path }) => path.endsWith("/installation"));
+    expect(new Set(asked.map(({ path }) => path)).size).toBe(2);
+    for (const { path, authorization } of asked) {
+      const [header, payload, signature] = authorization.replace("Bearer ", "").split(".") as [string, string, string];
+      const [id, key] = path.includes(OTHER_REPO) ? ["7654321", pem] : ["1234567", PEM];
+      expect(String(JSON.parse(Buffer.from(payload, "base64url").toString()).iss)).toBe(id);
+      expect(verify("sha256", Buffer.from(`${header}.${payload}`), createPublicKey(key), Buffer.from(signature, "base64url"))).toBe(true);
+    }
+  });
+
+  test("a link in place of the runs directory refuses, and nothing is started or written through it", async () => {
+    const elsewhere = freshDir();
+    symlinkSync(elsewhere, join(state, "runs"), process.platform === "win32" ? "junction" : "dir");
+    const { pass, phases } = hub();
+    const { code, lines, err } = await pass();
+    expect([code, lines]).toEqual([2, []]);
+    expect(err).toBe("refused: the runs directory in the hub's state directory is a symbolic link");
+    expect([phases.children, readdirSync(elsewhere)]).toEqual([[], []]);
+  });
+
+  test("no request of the hub follows a redirect", async () => {
+    const { pass, github } = hub();
+    await pass();
+    expect(new Set(github.requests.map(({ redirect }) => redirect))).toEqual(new Set(["error"]));
   });
 
   test("each phase gets the pull request, the policy and the identity, and only phase B the term list", async () => {
@@ -917,6 +962,51 @@ console.log(${JSON.stringify(`${CLAUDE_CLI_VERSION} (Claude Code)`)});\n`,
     expect(child.stdout.toString()).toHaveLength(41);
   }, 20_000);
 
+  // The program itself, from a checkout of its own and started in another directory, with nothing injected. In
+  // each case one thing is wrong, and in the last none is: that run gets as far as its first request, which
+  // the dead proxy stops.
+  const REFUSED: Array<[string, string, { version?: string; standard?: string; untracked?: boolean }]> = [
+    ["an uncommitted file", "the hub's checkout has uncommitted changes", { untracked: true }],
+    ["a missing harness standard", "one of the harness standards is missing", { standard: HARNESS_STANDARDS_PATHS[1] }],
+    ["another claude release", "the claude CLI is version 9.9.9", { version: "9.9.9" }],
+    ["nothing wrong", "", {}],
+  ];
+  test.each(REFUSED)("the real pass makes its own checks: %s", (_name, says, { version = CLAUDE_CLI_VERSION, standard, untracked = false }) => {
+    const { checkout, launch } = copiedReviewer(freshDir, { version });
+    const git = (...args: string[]) => Bun.spawnSync(["git", "-C", checkout, ...args], { env: allowlistedEnv(process.env), stdout: "pipe" });
+    if (standard !== undefined) {
+      rmSync(join(checkout, standard));
+      expect(git("commit", "-q", "-a", "-m", "fixture").exitCode).toBe(0);
+    }
+    const pin = git("rev-parse", "HEAD").stdout.toString().trim();
+    if (untracked) writeFileSync(join(checkout, "new.txt"), "fixture");
+    initStore(state);
+    const config = writeConfig(CONFIG_TEXT.replace(PIN, pin));
+    const proc = launch(["pass", "--config", config, "--state", state], FRAMES, "hub.ts");
+    const [out, err] = [proc.stdout.toString().trim(), proc.stderr.toString().trim()];
+    if (says !== "") {
+      expect([proc.exitCode, out]).toEqual([2, ""]);
+      expect(err).toStartWith(`refused: ${says}`);
+    } else {
+      expect([proc.exitCode, err, JSON.parse(out)]).toEqual([1, "", lineOf({ pr: null, head: null, status: "error", code: "installation" })]);
+      expect(JSON.parse(readFileSync(join(state, "runs", "hub.log"), "utf8")).message).not.toBe("");
+    }
+    expect(existsSync(join(state, LOCK_FILE))).toBe(false);
+  }, 60_000);
+
+  // No test process has a console, so the child says it has one before it loads the hub.
+  test("the real stdin knows a console", () => {
+    const caller = join(freshDir(), "caller.ts");
+    writeFileSync(
+      caller,
+      `if (process.argv[2] === "console") Object.defineProperty(process.stdin, "isTTY", { value: true });
+const { REAL_IO } = await import(${JSON.stringify(join(REPO_ROOT, "tools", "pr-review", "hub"))});
+console.log(REAL_IO.stdin.isTTY);\n`,
+    );
+    const seen = ["console", "pipe"].map((kind) => Bun.spawnSync([process.execPath, caller, kind], { stdin: Buffer.from("x"), stdout: "pipe" }).stdout.toString().trim());
+    expect(seen).toEqual(["true", "false"]);
+  }, 20_000);
+
   test("the real spawn hands a child its directory, environment and stdin, and brings back its output and exit code", async () => {
     const cwd = freshDir();
     const script = join(freshDir(), "child.ts");
@@ -983,6 +1073,8 @@ setInterval(() => {}, 1000);\n`,
     const child = Bun.spawnSync([process.execPath, join(REPO_ROOT, "tools", "pr-review", "hub.ts"), "pass"], { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" });
     expect([child.exitCode, child.stdout.toString()]).toEqual([2, ""]);
     expect(child.stderr.toString()).toStartWith("refused: ");
+    // Named, because a pass with no flags ends in an error without this check as well.
+    expect(child.stderr.toString()).toContain("bunfig.toml");
     expect(child.stderr.toString().trim().split("\n")).toHaveLength(1);
   }, 20_000);
 });

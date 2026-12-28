@@ -157,7 +157,7 @@ export function fakeGitHub(answer: Answer = () => undefined, { isPrivate = false
 }
 
 // The reviewer copied into a clean repository of its own, so this checkout's state does not matter, with a
-// fake claude first on PATH. launch() starts its cli.ts as a real process with nothing injected. Should a
+// fake claude first on PATH. launch() starts its cli.ts, or hub.ts, as a real process with nothing injected. Should a
 // check a test expects not stop it, the proxy, a port nothing listens on, keeps it off the network.
 export function copiedReviewer(freshDir: () => string, { email = "account@example.test", version = CLAUDE_CLI_VERSION } = {}) {
   const checkout = freshDir();
@@ -175,8 +175,8 @@ export function copiedReviewer(freshDir: () => string, { email = "account@exampl
   const config = freshDir();
   writeFileSync(join(config, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: email } }));
 
-  const launch = (args: string[], stdin: string) =>
-    Bun.spawnSync([process.execPath, join(checkout, "tools", "pr-review", "cli.ts"), ...args], {
+  const launch = (args: string[], stdin: string, program: "cli.ts" | "hub.ts" = "cli.ts") =>
+    Bun.spawnSync([process.execPath, join(checkout, "tools", "pr-review", program), ...args], {
       cwd: freshDir(),
       env: {
         ...process.env,
@@ -185,6 +185,7 @@ export function copiedReviewer(freshDir: () => string, { email = "account@exampl
         // The operator's session may point git elsewhere, and the check of the checkout must not follow it.
         GIT_DIR: join(checkout, "missing.git"),
         HTTPS_PROXY: "http://127.0.0.1:9",
+        NO_PROXY: "",
       },
       stdin: Buffer.from(stdin),
       stdout: "pipe",
