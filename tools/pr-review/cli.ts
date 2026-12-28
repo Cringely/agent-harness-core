@@ -413,6 +413,9 @@ interface CliIo {
   // #146: same optional-and-defaulted shape, so a test can hand runReview a chosen reviewer result
   // with no claude process, which is what proves the entry's mode reaches the event.
   buildRunner?: () => ReviewerRunner;
+  // #146: same optional-and-defaulted shape, so a test can make the load fail and see that the key
+  // was never read.
+  loadHarnessStandards?: () => FileText[];
   // #174: same optional-and-defaulted shape, so a test can hand premerge chosen facts with no gh call.
   buildPremergeSource?: (repo: string, pr: number) => PremergeSource;
 }
@@ -496,7 +499,7 @@ export async function main(argv: string[], io: CliIo = REAL_IO): Promise<number>
   }
 
   // Also before the key is read: with a harness standards file missing there is no review to run.
-  const harnessStandards = loadHarnessStandards();
+  const harnessStandards = (io.loadHarnessStandards ?? loadHarnessStandards)();
 
   const key = await readPrivateKey(io.stdin);
   if (!key.ok) {

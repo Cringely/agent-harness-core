@@ -904,7 +904,7 @@ describe("main(): the repository policy (#146)", () => {
     return { io, calls };
   }
 
-  async function capture(argv: string[], io: ReturnType<typeof spyIo>["io"]) {
+  async function capture(argv: string[], io: Parameters<typeof main>[1]) {
     const out: string[] = [];
     const err: string[] = [];
     const log = console.log;
@@ -976,6 +976,18 @@ describe("main(): the repository policy (#146)", () => {
     const summary = JSON.parse(result.out);
     expect(summary.verification.reasons.join(" ")).toContain('"build"');
     expect(summary.verification.reasons.join(" ")).not.toContain(EXAMPLE_POLICY.requiredChecks[0]!.name);
+  });
+
+  // Without its harness standards there is no review to run, so the App key must stay unread.
+  test.each(["review", "snapshot"])("%s stops before the key is read when the harness standards cannot be loaded", async (command) => {
+    const { io, calls } = spyIo();
+    const loadHarnessStandards = () => {
+      throw new Error("no harness standards");
+    };
+    const attempt = capture([command, ...base, "--repo", "owner/example", "--config", listed], { ...io, loadHarnessStandards });
+    await expect(attempt).rejects.toThrow("no harness standards");
+    expect(calls.stdin).toBe(0);
+    expect(calls.buildSource).toEqual([]);
   });
 
   // main() must hand runReview the resolved policy. With another entry's passed instead, the

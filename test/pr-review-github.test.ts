@@ -343,7 +343,8 @@ describe("GitHubClient.snapshot()", () => {
   test.each([
     ["a fork", { id: 2, full_name: "someone/fork" }],
     ["a deleted head repository", null],
-    // The name can match while the repository does not, so the id decides too.
+    // Either one can match while the repository does not, so the name and the id both decide.
+    ["a head repository with this id and another name", { id: REPO_ID, full_name: "owner/renamed" }],
     ["a head repository with this name and another id", { id: 2, full_name: "owner/name" }],
     ["a head repository with this name and no id", { full_name: "owner/name" }],
   ])("refuses %s", async (_label, repo) => {
