@@ -4,7 +4,8 @@
 // carries text from the files.
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { collectPinProblems, collectSidePinProblems, localTargets, parseUses, pinProblem } from "../tools/pr-review/ci-pins";
 import { EXAMPLE_POLICY } from "./pr-review-policy-fixture";
@@ -20,11 +21,20 @@ const NO_DIGEST = "a container image is not pinned to a digest";
 const UNFOLLOWABLE = "a local reference has a path this check cannot follow";
 const MISSING = "a workflow or local action file is missing";
 const UNREADABLE = "a file cannot be read as a workflow or an action";
+const TOO_SLOW = "the files take too long to parse";
 
 const reader = (files: Record<string, string>) => (path: string) => Promise.resolve(Object.hasOwn(files, path) ? files[path]! : null);
 const job = (...uses: string[]) => `jobs:\n  a:\n    steps:\n${uses.map((u) => `      - uses: ${JSON.stringify(u)}\n`).join("")}`;
 const composite = (...uses: string[]) => `runs:\n  using: composite\n  steps:\n${uses.map((u) => `    - uses: ${JSON.stringify(u)}\n`).join("")}`;
 const scan = (files: Record<string, string>, maxFiles?: number) => collectPinProblems(reader(files), CI, maxFiles);
+// Pinned and valid, and minutes of parsing at 48,000 characters: one wide mapping, merged over and over.
+const slowYaml = (mergeKey: string, chars = 48_000) => {
+  let text = "x: &a {";
+  for (let i = 0; text.length < chars / 2; i++) text += `k${i}: 1,`;
+  text += `}\njobs:\n  a:\n    ${mergeKey}: [`;
+  while (text.length < chars) text += "*a,";
+  return `${text}]\n`;
+};
 
 describe("pinProblem()", () => {
   test.each([
@@ -132,6 +142,19 @@ describe("parseUses()", () => {
     ["a docker image that is not a string", "runs: { using: docker, image: [x] }"],
     ["nesting too deep to parse", `jobs: ${"[".repeat(50_000)}`],
   ])("throws on %s", (_label, text) => expect(() => parseUses(text)).toThrow());
+
+  // The runner ends the comment at the first three and runs the step after them. A NUL shows a UTF-16
+  // file, which the runner decodes as one. Bun reads on, so the step would go unseen.
+  test.each([
+    ["a next line character", 0x0085],
+    ["a line separator", 0x2028],
+    ["a paragraph separator", 0x2029],
+    ["a NUL", 0x0000],
+  ])("throws on %s in a comment", (_label, code) => {
+    const hidden = (char: string) => `${composite(PINNED)}    # note${char}    - uses: x/y@v1\n`;
+    expect(parseUses(hidden(" "))).toEqual([PINNED]);
+    expect(() => parseUses(hidden(String.fromCharCode(code)))).toThrow();
+  });
 });
 
 describe("collectPinProblems()", () => {
@@ -144,6 +167,7 @@ describe("collectPinProblems()", () => {
       `${CI}: ${UNPINNED} (2 times)`,
       `${CI}: ${NO_DIGEST}`,
     ]);
+    expect(await scan({ [CI]: job("x/y@v1", "x/y@v1") })).toEqual([`${CI}: ${UNPINNED} (2 times)`]);
   });
 
   test("an unpinned reference inside a local reusable workflow is found", async () => {
@@ -216,7 +240,7 @@ describe("collectPinProblems()", () => {
     expect(await scan(withActions(20))).toEqual([`${CI}: there are more than 20 files to scan`]);
     expect(await scan(withActions(2), 3)).toEqual([]);
     expect(await scan(withActions(3), 3)).toEqual([`${CI}: there are more than 3 files to scan`]);
-  });
+  }, 60_000);
 
   test("more text than the cap is a problem, across all files, and is not parsed", async () => {
     const pad = `# ${"x".repeat(40_000)}\n`;
@@ -224,6 +248,35 @@ describe("collectPinProblems()", () => {
     expect(await scan({ [CI]: pad + job(PINNED) })).toEqual([]);
     expect(await scan({ [CI]: pad + job("./setup"), "setup/action.yml": pad + composite("x/y@v1") })).toEqual([tooLong]);
     expect(await scan({ [CI]: pad + pad + job("x/y@v1") })).toEqual([tooLong]);
+  });
+
+  test.each(["<<", '"<<"', '"\\x3c<"'])("a file that parses too slowly is stopped and is a problem, merge key %s", async (mergeKey) => {
+    expect(await scan({ [CI]: slowYaml(mergeKey, 1_000) })).toEqual([]);
+    const started = performance.now();
+    expect(await collectPinProblems(reader({ [CI]: slowYaml(mergeKey) }), CI, 20, { remainingMs: 1_000 })).toEqual([`${CI}: ${TOO_SLOW}`]);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  }, 60_000);
+
+  // Bun loads a preload named in BUN_OPTIONS, or in a bunfig.toml where it starts. This one ends the
+  // process, so a parse that got either would report the file as unreadable.
+  test("parsing takes nothing from the caller's environment or directory", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pr-review-pins-test-"));
+    const cwd = process.cwd();
+    const options = process.env.BUN_OPTIONS;
+    try {
+      writeFileSync(join(dir, "exit.ts"), "process.exit(7);\n");
+      writeFileSync(join(dir, "bunfig.toml"), 'preload = ["./exit.ts"]\n');
+      process.chdir(dir);
+      expect(await scan({ [CI]: job(PINNED) })).toEqual([]);
+      process.chdir(cwd);
+      process.env.BUN_OPTIONS = `--preload=${join(dir, "exit.ts").replaceAll("\\", "/")}`;
+      expect(await scan({ [CI]: job(PINNED) })).toEqual([]);
+    } finally {
+      process.chdir(cwd);
+      if (options === undefined) delete process.env.BUN_OPTIONS;
+      else process.env.BUN_OPTIONS = options;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("a read that fails is an error, not a missing file", async () => {
@@ -277,4 +330,10 @@ describe("collectSidePinProblems()", () => {
     const head = { ...good, [CI]: "jobs:\n  a:\n    uses: ./.github/workflows/new.yml\n", ".github/workflows/new.yml": job("x/y@v1") };
     expect(await collectSidePinProblems(policy, { base: reader(good), head: reader(head) })).toEqual([`head: ${CI}: ${UNPINNED}`]);
   });
+
+  test("one slow file at the head uses up the time for the rest of the head, and never the base's", async () => {
+    const head = { ...good, [CI]: slowYaml("<<") };
+    const problems = await collectSidePinProblems(policy, { base: reader(good), head: reader(head) }, { remainingMs: 4_000 });
+    expect(problems).toEqual([`head: ${CI}: ${TOO_SLOW}`, `head: ${DOCS}: ${TOO_SLOW}`]);
+  }, 60_000);
 });

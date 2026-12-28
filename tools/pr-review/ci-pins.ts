@@ -9,14 +9,21 @@
 // Not covered: a job's `container` and `services` images, a Dockerfile's base image, what a `run`
 // line downloads, and what a pinned external action or workflow itself refers to.
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { allowlistedEnv } from "./child-env";
 import { extraWorkflowPaths, repoPathProblem, workflowPathProblem } from "./repo-policy";
 import type { RepoPolicy } from "./types";
 
 const MAX_FILES = 20;
-// Over all the files of one scan. A file built from YAML merge keys costs Bun 1.3.14 about seven
-// times as long for twice the size: 32 KB took 5 seconds, 64 KB took 35 seconds and over 4 GB of
-// memory, and 128 KB took more than a minute.
+// Over all the files of one scan. It limits the memory a parse can take and what the child prints. It
+// does not limit the time: a merge key that lists one wide mapping over and over took Bun 1.3.14
+// 5 seconds at 16 KB and up to 37 at 32 KB, and this repository's own test.yml is 19 KB.
 const MAX_SCAN_CHARS = 64_000;
+// For all the parsing of one snapshot, process starts included. An ordinary file takes about a tenth
+// of a second.
+const PARSE_BUDGET_MS = 20_000;
 
 const SEGMENT = "[A-Za-z0-9_.-]+";
 const PINNED_ACTION_RE = new RegExp(`^${SEGMENT}(?:/${SEGMENT})+@[0-9a-f]{40}$`);
@@ -59,10 +66,17 @@ function mapping(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+// The characters the runner and Bun read differently, so that one can hide a step from the other. Next
+// line, line separator and paragraph separator end a line, and so a comment, in the runner's YAML
+// parser (YamlDotNet) and not in Bun's. A NUL is in every UTF-16 file: .NET honors its byte-order
+// mark, and this tool decodes all text as UTF-8, where the same bytes can be a comment.
+const READ_DIFFERENTLY = [0x0000, 0x0085, 0x2028, 0x2029].map((code) => String.fromCharCode(code));
+
 // Every reference in a workflow or in an action's metadata file. Throws on anything that is not
 // shaped like either, since a reference in a shape this does not know would otherwise go unseen. That
 // includes a file of several YAML documents, which parses to a list.
 export function parseUses(yamlText: string): string[] {
+  if (READ_DIFFERENTLY.some((char) => yamlText.includes(char))) throw new Error("expected no character the runner reads differently");
   const found: string[] = [];
   const add = (uses: unknown) => {
     if (typeof uses !== "string") throw new Error("expected a reference to be a string");
@@ -91,15 +105,53 @@ export function parseUses(yamlText: string): string[] {
   return found;
 }
 
+// The parsing time left. Every scan of one snapshot spends from the same one.
+export interface ParseBudget {
+  remainingMs: number;
+}
+
+type Parsed = { kind: "read"; uses: [uses: string, count: number][] } | { kind: "unreadable" } | { kind: "out of time" };
+
+// parseUses in a child process, because Bun's parser runs to its end once called and only ending its
+// process stops it. The child is this file, see the end. It gets no token (allowlistedEnv) and an
+// empty directory, since bun reads a bunfig.toml and .env from the one it starts in.
+async function parseInChild(text: string, budget: ParseBudget): Promise<Parsed> {
+  if (budget.remainingMs <= 0) return { kind: "out of time" };
+  const started = performance.now();
+  const cwd = mkdtempSync(join(tmpdir(), "pr-review-pins-"));
+  try {
+    const child = Bun.spawn([process.execPath, import.meta.path], {
+      cwd,
+      env: allowlistedEnv(process.env),
+      stdin: new Blob([text]),
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    let killed = false;
+    const timer = setTimeout(() => {
+      killed = true;
+      child.kill("SIGKILL");
+    }, budget.remainingMs);
+    const [output, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    clearTimeout(timer);
+    if (killed) return { kind: "out of time" };
+    return exitCode === 0 ? { kind: "read", uses: JSON.parse(output) } : { kind: "unreadable" };
+  } finally {
+    budget.remainingMs -= performance.now() - started;
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
 // Scans the workflow and, breadth first, every local file it reaches. `read` answers null for a path
 // that does not exist. Each problem is one kind of thing found, with a count.
 export async function collectPinProblems(
   read: (path: string) => Promise<string | null>,
   workflowPath: string,
   maxFiles: number = MAX_FILES,
+  budget: ParseBudget = { remainingMs: PARSE_BUDGET_MS },
 ): Promise<string[]> {
   const counts = new Map<string, number>();
-  const note = (reason: string) => counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  const note = (reason: string, times = 1) => counts.set(reason, (counts.get(reason) ?? 0) + times);
 
   const paths = new Set([workflowPath]);
   let scanned = 0;
@@ -123,30 +175,46 @@ export async function collectPinProblems(
       note("there is more text to scan than this check reads");
       break;
     }
-    let uses: string[];
-    try {
-      uses = parseUses(text);
-    } catch {
+    const parsed = await parseInChild(text, budget);
+    if (parsed.kind === "out of time") {
+      note("the files take too long to parse");
+      break;
+    }
+    if (parsed.kind === "unreadable") {
       note("a file cannot be read as a workflow or an action");
       continue;
     }
-    for (const reason of uses.map(pinProblem)) if (reason !== null) note(reason);
-    for (const target of localTargets(uses)) paths.add(target);
+    for (const [uses, count] of parsed.uses) {
+      const reason = pinProblem(uses);
+      if (reason !== null) note(reason, count);
+      for (const target of localTargets([uses])) paths.add(target);
+    }
   }
   return [...counts].map(([reason, count]) => `${workflowPath}: ${reason}${count > 1 ? ` (${count} times)` : ""}`);
 }
 
 // PrSnapshot.ciPinProblems: every workflow that carries a required check (#349), at both commits. The
-// pull request's checks run a merge of the two, so a reference in either can be one they ran.
+// pull request's checks run a merge of the two, so a reference in either can be one they ran. The base
+// goes first, so an author's file cannot use up the time the base needs.
 export async function collectSidePinProblems(
   policy: RepoPolicy,
   sides: Record<"base" | "head", (path: string) => Promise<string | null>>,
+  budget: ParseBudget = { remainingMs: PARSE_BUDGET_MS },
 ): Promise<string[]> {
   const problems: string[] = [];
   for (const side of ["base", "head"] as const) {
     for (const path of [policy.ciWorkflowPath, ...extraWorkflowPaths(policy)]) {
-      for (const problem of await collectPinProblems(sides[side], path)) problems.push(`${side}: ${problem}`);
+      for (const problem of await collectPinProblems(sides[side], path, MAX_FILES, budget)) problems.push(`${side}: ${problem}`);
     }
   }
   return problems;
+}
+
+// The child parseInChild starts: the file's text on stdin, each distinct reference with its count on
+// stdout. Counted here because aliases can turn 64 KB into millions of references. A file parseUses
+// refuses ends the process with an error code.
+if (import.meta.main) {
+  const counts = new Map<string, number>();
+  for (const uses of parseUses(await Bun.stdin.text())) counts.set(uses, (counts.get(uses) ?? 0) + 1);
+  await Bun.write(Bun.stdout, JSON.stringify([...counts]));
 }
