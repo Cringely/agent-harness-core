@@ -298,7 +298,7 @@ describe("parseHubLine()", () => {
     ["an object over several lines", JSON.stringify(posted(), null, 2)],
     ["an extra key", posted({ title: "x" })],
     ["a missing key", { ...posted(), code: undefined }],
-    ["a repeated key", JSON.stringify(posted()).replace("{", '{"event":"COMMENT",')],
+    ["a repeated key", `{"event":"COMMENT",${JSON.stringify(posted()).slice(1)}`],
     ["another repository", posted({ repo: "owner/other" })],
     ["the repository in another letter case", posted({ repo: "Owner/example" })],
     ["another pull request", posted({ pr: 6 })],

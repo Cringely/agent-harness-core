@@ -21,7 +21,7 @@
 // config a refusal quotes at most an App's name, which the README has the operator pick fit to print.
 
 import type { KeyObject } from "node:crypto";
-import { appendFileSync, lstatSync, mkdirSync, mkdtempSync } from "node:fs";
+import { appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 import { AppTokenMinter, GITHUB_API, NotInstalledError, parsePrivateKey, type TokenProfile } from "./app-auth";
@@ -240,6 +240,23 @@ function newRunDir(hub: Hub): string {
   return mkdtempSync(join(runsDir(hub), `${hub.io.now().toISOString().slice(0, 19).replace(/[-:]/g, "")}Z-`));
 }
 
+// Appends through one handle, and only when the path itself is a regular file and the one the handle has
+// open. That refuses a link on Windows too, which has no O_NOFOLLOW. There, opening a link whose target is
+// missing has by then created the target, empty. O_NONBLOCK makes the open of a named pipe that nothing
+// reads fail instead of wait. The ids are bigints, because a number cannot hold every Windows file id.
+function appendToRegularFile(path: string, text: string): void {
+  const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = constants;
+  const fd = openSync(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600);
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    const atPath = lstatSync(path, { bigint: true });
+    if (!opened.isFile() || !atPath.isFile() || atPath.dev !== opened.dev || atPath.ino !== opened.ino) throw new Error("not a regular file");
+    appendFileSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // The message behind a line about something that could not be read, one JSON object a line. It can hold text
 // GitHub sent, so it goes to this file and never to the hub's own output. The repository's name and
 // GitHub's address are left out of the search for a secret: the hub wrote them there itself, and an email
@@ -249,9 +266,7 @@ function logReason(hub: Hub, { repo, pr, head }: Target, code: string, error: un
   const searched = text.replaceAll(GITHUB_API, " ").replaceAll(repo, " ");
   const message = [...hub.secrets].some((secret) => holdsPartOf(searched, secret)) ? "(message withheld: it held part of a secret)" : text;
   try {
-    const path = join(runsDir(hub), "hub.log");
-    if (lstatSync(path, { throwIfNoEntry: false })?.isFile() === false) throw new Error("not a regular file");
-    appendFileSync(path, `${JSON.stringify({ at: hub.io.now().toISOString(), repo, pr, head, code, message })}\n`, { mode: 0o600 });
+    appendToRegularFile(join(runsDir(hub), "hub.log"), `${JSON.stringify({ at: hub.io.now().toISOString(), repo, pr, head, code, message })}\n`);
   } catch {
     console.error("warning: the reason for a line could not be written to hub.log");
   }

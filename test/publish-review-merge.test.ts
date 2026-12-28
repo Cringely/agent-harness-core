@@ -1135,7 +1135,7 @@ Thanks, Fixture Person.
     ["another repository", hubLine({ repo: "fixture-owner/other" })],
     ["another pull request", hubLine({ pr: 8 })],
     ["another head", hubLine({ head: "c".repeat(40) })],
-    ["a repeated key", APPROVE_OUTPUT.replace("{", '{"event":"COMMENT",')],
+    ["a repeated key", `{"event":"COMMENT",${APPROVE_OUTPUT.slice(1)}`],
     ["a value nested too deeply to walk", APPROVE_OUTPUT.replace('"code":null', `"code":${"[".repeat(100_000)}${"]".repeat(100_000)}`)],
     ["a review without an id", hubLine({ reviewId: null })],
     ["counts with one left out", hubLine({ counts: { security: 0 } })],

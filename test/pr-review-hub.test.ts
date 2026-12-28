@@ -843,6 +843,14 @@ describe("pass and pr", () => {
       expect((await pass()).err).toBe("warning: the reason for a line could not be written to hub.log");
       expect(readFileSync(elsewhere, "utf8")).toBe("as it was");
     });
+
+    // Nothing reads the pipe, so an open that waits for a reader would never return.
+    test.skipIf(process.platform === "win32")("a named pipe in place of the log is refused without waiting for a reader (skipped on Windows, which has no mkfifo)", async () => {
+      mkdirSync(join(state, "runs"));
+      expect(Bun.spawnSync(["mkfifo", LOG()]).exitCode).toBe(0);
+      const { pass } = hub({ answer: on(`/repos/${REPO}/pulls`, () => json({ message: "zebra" }, 503)) });
+      expect((await pass()).err).toBe("warning: the reason for a line could not be written to hub.log");
+    });
   });
 
   // The phases themselves, in this process: they accept what the hub hands them, and it accepts what they print.
