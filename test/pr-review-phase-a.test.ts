@@ -536,6 +536,7 @@ describe("the phase-a command", () => {
     ["child-input", "a console stdin", () => ({ stdin: { isTTY: true, read: async () => JSON.stringify(childInput()) } })],
     ["child-input", "an invalid input", () => ({ stdin: { isTTY: false, read: async () => JSON.stringify(childInput({ extra: 1 })) } })],
     ["identity", "an identity that cannot be built", () => ({ hubIdentity: () => ({ ok: false, reason: "no" }) })],
+    ["identity", "no account email to scan for", () => ({ hubIdentity: () => ({ ok: true, declared: true, accountEmail: false, decl: IDENTITY }) })],
     ["tool-dirty", "a dirty checkout", () => ({ toolState: () => ({ revision: TOOL, dirty: true }) })],
     ["cli-version", "another claude release", () => ({ checkCli: () => "the claude CLI is not the pinned version" })],
   ];
@@ -611,6 +612,14 @@ describe("the phase-a command", () => {
     expect(stdout).toEqual([]);
     expect(stderr).toEqual(["error: GitHub GET /repos/owner/example/pulls/5 returned 502: upstream is down"]);
     expect(existsSync(out)).toBe(false);
+  });
+
+  test("a failed read of the diff is such an error, and a diff GitHub will not render is a file with no review", async () => {
+    const diffAnswers = (status: number) => fakeGitHub((path) => (path.startsWith("/compare/") ? json({ message: "no diff" }, status) : undefined));
+    expect(await start(io(diffAnswers(502)))).toBe(1);
+    expect([stdout, existsSync(out)]).toEqual([[], false]);
+    expect(await start(io(diffAnswers(406)))).toBe(0);
+    expect([readArtifactFile(out).result.ok, runner.calls]).toEqual([false, 0]);
   });
 
   // GitHubClient cuts a response message to 200 characters, so an echoed token may arrive cut short.

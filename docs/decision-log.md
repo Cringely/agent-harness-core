@@ -291,6 +291,7 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Why: the hub reads any exit but 0 and 2 as a failed phase. An outage reported as a refusal would look like a decision about the pull request.
 - Rejected: following the word in the spec's table, which lists a snapshot API error as a refusal. What the table requires, that no review happens, holds either way, and `review` already exits 1 for the same failure.
 - Exception: a 403 on a linked issue stays a refusal with its own code, `issue-forbidden`.
+- Exception: a 406 on the compare diff is GitHub saying it will not render that diff, not a failed read. It still ends in a file, or a `COMMENT` from `review`, that says no model review ran. `review` used to treat every failed read of the diff that way, and now exits 1 on the others.
 - Flips if: the hub needs to tell an outage apart from a defect. It would then get a code of its own.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Failure modes that must fail closed.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.

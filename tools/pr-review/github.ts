@@ -368,8 +368,12 @@ export class GitHubClient implements PrSource, ReviewPoster {
     this.baseline = { baseRef: defaultBranch, baseSha, changedFiles: pull.changed_files };
 
     // A11.2 (1/2): pinned to these exact commits via compare, not the pull request's own moving
-    // diff view.
-    const diffResponse = await this.request("GET", `/repos/${repo}/compare/${baseSha}...${headSha}`, "application/vnd.github.diff");
+    // diff view. A 406 is GitHub's answer for a diff it will not render, a fact about the pull request
+    // that a review can report. Any other failure says nothing about it, so it is an error like every
+    // other failed read, and an outage is never reported as a missing diff.
+    const diffPath = `/repos/${repo}/compare/${baseSha}...${headSha}`;
+    const diffResponse = await this.request("GET", diffPath, "application/vnd.github.diff");
+    if (!diffResponse.ok && diffResponse.status !== 406) throw new Error(await describeFailure("GET", diffPath, diffResponse));
     const diff = diffResponse.ok ? await diffResponse.text() : null;
 
     const listing: ListedFile[] = [];

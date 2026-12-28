@@ -501,6 +501,11 @@ describe("GitHubClient.snapshot()", () => {
     expect((await client(fakeGitHub({ diffStatus: 406 })).snapshot()).diff).toBeNull();
   });
 
+  // An outage says nothing about the diff, so it must not read as one GitHub will not render.
+  test.each([401, 403, 404, 429, 500, 502])("a %d on the compare read is an error, not a missing diff", async (status) => {
+    await expect(client(fakeGitHub({ diffStatus: status })).snapshot()).rejects.toThrow(`returned ${status}`);
+  });
+
   test.each([
     ["a fork", { id: 2, full_name: "someone/fork" }],
     ["a deleted head repository", null],

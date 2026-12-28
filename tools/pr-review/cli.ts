@@ -556,6 +556,11 @@ async function runPhaseA(parsed: Extract<CliCommand, { command: "phase-a" }>, io
     const policy = input.value.entry;
     const identity = (io.hubIdentity ?? hubIdentity)(input.value.identity);
     if (!identity.ok) throw new RefusalError(identity.reason, "identity");
+    // The claude CLI gives the model the account's email, so without it the check of the model's answer
+    // would miss the one identifying string the model is known to see. As in runReview().
+    if (identity.accountEmail !== true) {
+      throw new RefusalError("the identity scan has no account email to scan for; log in to the claude CLI so its account state names an email address", "identity");
+    }
     const tool = (io.toolState ?? (() => toolState(REPO_ROOT, allowlistedEnv(process.env))))();
     const artifact = await runModelPhase(
       {
