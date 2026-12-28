@@ -61,6 +61,8 @@ Five commands. `review` and `snapshot` take the key on stdin and mint an install
 
 The working directory matters, and it is why each command names the script by its absolute path. Bun loads `bunfig.toml` and any file whose name starts with `.env` from the current working directory before the tool runs, from that directory only and not from its parents or the script's own directory (measured live on Bun 1.3.14). Run from inside a checkout, a pull request that had merged either file at the repository root would run code in, or redirect the network of, the very process holding the App key, and a refusal issued afterwards cannot undo a preload that already ran. So the working directory must be outside every checkout of this repository, the main clone and any worktree alike, and must contain no `bunfig.toml` and no `.env` file of any suffix. An empty directory kept for the purpose is the simple choice. Both commands check this before reading the key and refuse otherwise, comparing paths after symlinks and junctions are resolved, so a checkout reached through a junction does not slip past. Every repository path the tool needs is resolved from the script's own location, never from where you ran it.
 
+`BUN_CONFIG_VERBOSE_FETCH` must not be set. With it Bun prints the headers of every request to stderr, tokens included. `review`, `snapshot`, both phases and the hub's `pass` and `pr` refuse before they read stdin when it is set to anything, in any letter case.
+
 Posting runs come from a clean, up-to-date `master` checkout. `--post` refuses when that checkout has any uncommitted change, untracked files included, and it sees through `assume-unchanged` and `skip-worktree` index bits that would hide an edit from `git status`. An untracked file passes only when the root `.gitignore` covers it. One that `.git/info/exclude`, your own `core.excludesFile` or another `.gitignore` hides still refuses, although `git status` calls the checkout clean, because Bun could load it in place of a reviewer file. `git ls-files --others --exclude-from=.gitignore` lists such files. Every review body's last line records the commit the reviewer ran from, so a posted review traces to committed code.
 
 Exit codes: 0 reviewed or snapshotted, 2 refused with nothing posted, 1 usage or runtime error, including any HTTP failure from GitHub. One exit 1 may have posted; see the end of "Refusals".
@@ -112,7 +114,7 @@ The message behind a refusal or an error goes to stderr. It can hold text GitHub
 
 **Refusals.** Each stops before the model runs, except an `--out` file that appears during the run. The codes, in the order they are checked:
 
-- `working-directory`: the same rule as for `review`.
+- `working-directory` and `verbose-fetch`: the same rules as for `review` (see "Commands").
 - `out-path`: `--out` exists already, or its directory is missing, is a link or sits inside a git checkout.
 - `child-input`: stdin is a console, stays open for 60 seconds, or holds anything but a valid input. More than 1,000,000 bytes or a repeated key refuses too.
 - `identity`: the identity check cannot be built, or there is no account email to scan for (see "Refusals").
@@ -143,7 +145,7 @@ The title, the description and the linked issues come from that second read too,
 
 A usage error or anything unexpected, such as a failed GitHub read, prints no line and exits 1. The post is sent once and never tried again. When its answer is lost, that is such an exit 1 with a review that may exist, and the next run finds it and refuses with `already-reviewed`. A `botUserId` that is not the account GitHub posted the review under is an exit 1 too, with the line `{"status":"error","code":"wrong-bot-user-id"}`, and there the next run would post a second review (see "One review per head"). The message behind a refusal or an error goes to stderr, under the same rules as for `phase-a`.
 
-**Refusals.** `working-directory`, `child-input`, `identity`, `tool-dirty`, `project-standards`, `issue-forbidden`, `wrong-repo` and `refused` mean what they do for `phase-a`. The rest, roughly in the order they are checked:
+**Refusals.** `working-directory`, `verbose-fetch`, `child-input`, `identity`, `tool-dirty`, `project-standards`, `issue-forbidden`, `wrong-repo` and `refused` mean what they do for `phase-a`. The rest, roughly in the order they are checked:
 
 - `artifact-invalid`: the file is missing, is not a regular file, or does not hold exactly what `phase-a` writes.
 - `artifact-mismatch`: the file is for another repository, pull request, head or tool revision than the ones asked for. Nothing has been read from GitHub at this point.
@@ -276,6 +278,7 @@ A refusal exits 2 and posts nothing. The reasons, roughly in the order the tool 
 - The working directory is inside the checkout the script lives in, compared after symlinks and junctions are resolved, or it contains a `bunfig.toml` or a file whose name starts with `.env`, in any letter case. This is checked before the key is read, and `premerge` and `phase-a` check it too.
 - No policy covers the repository. That happens when the hub config is invalid anywhere, in this repository's entry or another's, or when it has no entry for the repository. This is also checked before the key is read. The message names neither the file's path nor any repository in it.
 - `--terms` names a list that is missing, unreadable, malformed or empty, holds a blank entry, or repeats a key, or that has no `staleIds` list or one holding anything but commit ids. This is checked before the key is read too, and the message names neither the path nor a term.
+- `BUN_CONFIG_VERBOSE_FETCH` is set (see "Commands"). This is checked before the key is read too.
 - A console terminal on stdin, refused before anything is read so a key is never typed or echoed. Under Git Bash's mintty a native program sees stdin as a pipe even when the `op read |` was left off, so that case is caught differently: a missing pipe times out after 60 seconds instead of waiting forever. Empty stdin, or text that is not an RSA private key, refuses the same way.
 - The App holds a permission outside the allowlist, holds a write where the list grants read, or lacks `pull_requests: write`. The installation's `repository_selection` is not `selected`. The minted token does not hold exactly the permissions its profile asked for, or is not scoped to exactly this repository. A missing `issues: read` or `actions: read` fails earlier, with a 422 and exit code 1 (see "Setup, once").
 - The pull request comes from a fork or a deleted repository, or targets a branch other than the repository's default. The head repository must match by name and by id.

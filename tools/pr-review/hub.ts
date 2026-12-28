@@ -25,7 +25,7 @@ import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 import { AppTokenMinter, NotInstalledError, parsePrivateKey, type TokenProfile } from "./app-auth";
 import { decideCandidate, formatHubLine, parsePhaseA, parsePhaseB, type CandidateFacts, type ChildEnd, type HubLine } from "./candidates";
-import { allowlistedEnv } from "./child-env";
+import { allowlistedEnv, requireQuietFetch } from "./child-env";
 import { StaticTokenMinter, type ChildInput } from "./child-input";
 import { UsageError, requireNeutralCwd, stripControlChars } from "./cli";
 import { frameNames, frameRefs, readSecretFrames } from "./frames";
@@ -331,6 +331,7 @@ async function* oneLine(hub: Hub, policy: RepoPolicy, pr: number, expectHead: st
 // The secrets, the checks before a review, then the lines, each printed as soon as it is known. The store
 // stays open, and so locked, from the first request to the last.
 async function reviewWith(io: HubIo, config: HubConfig, stateDir: string, lines: (hub: Hub) => AsyncGenerator<HubLine>): Promise<number> {
+  requireQuietFetch();
   const secrets = await readSecretFrames(io.stdin, frameNames(config));
   if (!secrets.ok) throw new RefusalError(secrets.reason);
   const ready = preflight(config, secrets.frames, stateDir, io);

@@ -503,6 +503,20 @@ describe("main(): BUN-CWD", () => {
   });
 });
 
+// Both send the App key's own token, which Bun would then print.
+test.each(["review", "snapshot"])("main(): %s refuses under BUN_CONFIG_VERBOSE_FETCH, before the key is read", async (command) => {
+  let reads = 0;
+  const stdin = { isTTY: false, read: async () => (reads++, "") };
+  process.env.BUN_CONFIG_VERBOSE_FETCH = "curl";
+  try {
+    const refused = await main([command, ...ARGV.slice(1)], { cwd: () => NEUTRAL_DIR, exit: fakeExit, stdin }).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(RefusalError);
+    expect([(refused as RefusalError).code, reads]).toEqual(["verbose-fetch", 0]);
+  } finally {
+    delete process.env.BUN_CONFIG_VERBOSE_FETCH;
+  }
+});
+
 describe("main(): stdin-refusal process.exit carry-forward", () => {
   test("exits immediately on a stdin refusal rather than only returning a code", async () => {
     const stdin = { isTTY: false, read: async () => "" };

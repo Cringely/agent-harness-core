@@ -52,7 +52,7 @@ import { readdirSync, realpathSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AppTokenMinter, readPrivateKey } from "./app-auth";
-import { allowlistedEnv } from "./child-env";
+import { allowlistedEnv, requireQuietFetch } from "./child-env";
 import { StaticTokenMinter, readChildInput, type ChildInput } from "./child-input";
 import { GitHubClient } from "./github";
 import { resolveReviewer } from "./hub-config";
@@ -593,6 +593,7 @@ async function runPhase<Checked>(
   };
   try {
     requireNeutralCwd(io);
+    requireQuietFetch();
     const checked = phase.checkFile();
     const harnessStandards = loadHarnessStandards();
     const input = await readChildInput(io.stdin);
@@ -709,6 +710,9 @@ export async function main(argv: string[], io: CliIo = REAL_IO): Promise<number>
   // #174: premerge holds no App key, but its environment carries a GitHub token that can merge, so
   // it shares the working-directory refusal above.
   if (parsed.command === "premerge") return runPremerge(parsed, io);
+
+  // premerge is above this: gh sends its requests, not Bun.
+  requireQuietFetch();
 
   // Before the key is read, so a repository with no valid policy entry costs no key read, no
   // token and no network call. resolveReviewer throws only RefusalError for a refusal, and its

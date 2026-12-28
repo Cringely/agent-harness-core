@@ -293,6 +293,7 @@ export const PHASE_REFUSAL_CODES = [
   ...REFUSAL_CODES,
   "refused",
   "working-directory",
+  "verbose-fetch",
   "out-path",
   "child-input",
   "identity",

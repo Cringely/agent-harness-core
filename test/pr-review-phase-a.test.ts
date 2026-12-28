@@ -479,6 +479,20 @@ describe("the phase-a command", () => {
     expect([stdout, reads]).toEqual([[JSON.stringify({ status: "refused", code })], 0]);
   });
 
+  // Set to anything, it would have Bun print the token of every request.
+  test.each(["phase-a", "phase-b"])("%s refuses under BUN_CONFIG_VERBOSE_FETCH, before stdin is read", async (command) => {
+    let reads = 0;
+    const stdin = { isTTY: false, read: async () => (reads++, JSON.stringify(childInput())) };
+    const github = fakeGitHub();
+    process.env.BUN_CONFIG_VERBOSE_FETCH = "false";
+    try {
+      expect(await start(io(github, { stdin }), [command, ...PHASE_ARGS.slice(1), command === "phase-a" ? "--out" : "--artifact", out])).toBe(2);
+    } finally {
+      delete process.env.BUN_CONFIG_VERBOSE_FETCH;
+    }
+    expect([stdout.length, JSON.parse(stdout[0]!).code, reads, github.requests.length]).toEqual([1, "verbose-fetch", 0, 0]);
+  });
+
   test("an --out whose directory is a link refuses", async () => {
     const link = join(ROOT, `link${++dirs}`);
     symlinkSync(freshDir(), link, process.platform === "win32" ? "junction" : "dir");

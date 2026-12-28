@@ -631,6 +631,22 @@ describe("pass and pr", () => {
     }
   });
 
+  // Set to anything, it would have Bun print the App's own token and every one it mints.
+  test("pass and pr refuse under BUN_CONFIG_VERBOSE_FETCH, before the secrets are read", async () => {
+    process.env.BUN_CONFIG_VERBOSE_FETCH = "false";
+    try {
+      const { pass, pr, github } = hub();
+      for (const start of [pass, () => pr()]) {
+        const { code, lines, err } = await start();
+        expect([code, lines]).toEqual([2, []]);
+        expect(err).toContain("BUN_CONFIG_VERBOSE_FETCH");
+      }
+      expect([calls.stdin, github.requests]).toEqual([0, []]);
+    } finally {
+      delete process.env.BUN_CONFIG_VERBOSE_FETCH;
+    }
+  });
+
   // The phases themselves, in this process: they accept what the hub hands them, and it accepts what they print.
   test("the real phase commands run on what the hub hands them, and nothing the model wrote is printed", async () => {
     const github = fakeGitHub((path, method) => {
