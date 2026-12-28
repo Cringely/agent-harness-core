@@ -68,6 +68,7 @@ describe("parseCliArgs(): review", () => {
       json: true,
       expectHead: null,
       configPath: HUB_CONFIG,
+      termsPath: null,
     });
   });
 
@@ -82,6 +83,12 @@ describe("parseCliArgs(): review", () => {
     expect(parseCliArgs(["review", "--pr", "132", "--app-id", "123456", "--key-stdin", "--expect-head", sha, ...HUB_ARGS], NO_ENV)).toMatchObject({
       expectHead: sha,
     });
+  });
+
+  // #146
+  test("parses --terms", () => {
+    const terms = join(CONFIG_DIR, "terms.json");
+    expect(parseCliArgs(["review", "--pr", "132", "--app-id", "1", "--key-stdin", "--terms", terms, ...HUB_ARGS], NO_ENV)).toMatchObject({ termsPath: terms });
   });
 
   test("takes the App id from the environment when the flag is absent", () => {
@@ -111,6 +118,8 @@ describe("parseCliArgs(): review", () => {
     [["snapshot", "--pr", "7", "--app-id", "1", "--key-stdin", "--repo", "owner/name"]],
     [["snapshot", "--pr", "7", "--app-id", "1", "--key-stdin", "--config", HUB_CONFIG]],
     [["review", "--pr", "7", "--app-id", "1", "--key-stdin"]],
+    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--terms", "terms.json", ...HUB_ARGS]],
+    [["review", "--pr", "7", "--app-id", "1", "--key-stdin", "--terms", "", ...HUB_ARGS]],
     [["no-such-command"]],
   ])("rejects %p", (argv) => {
     expect(() => parseCliArgs(argv, NO_ENV)).toThrow(UsageError);
@@ -133,6 +142,7 @@ describe("parseCliArgs(): snapshot", () => {
       json: true,
       expectHead: null,
       configPath: HUB_CONFIG,
+      termsPath: null,
     });
   });
 
@@ -148,7 +158,8 @@ describe("parseCliArgs(): snapshot", () => {
   test.each([
     [["snapshot", "--pr", "132", "--app-id", "1", "--key-stdin", "--post", ...HUB_ARGS]],
     [["snapshot", "--pr", "132", "--app-id", "1", "--key-stdin", "--comment-only", ...HUB_ARGS]],
-  ])("rejects a posting flag %p", (argv) => {
+    [["snapshot", "--pr", "132", "--app-id", "1", "--key-stdin", "--terms", join(CONFIG_DIR, "terms.json"), ...HUB_ARGS]],
+  ])("rejects a flag only review takes %p", (argv) => {
     expect(() => parseCliArgs(argv, NO_ENV)).toThrow(UsageError);
   });
 });
@@ -1034,6 +1045,64 @@ describe("main(): the repository policy (#146)", () => {
     expect(events).toEqual({
       "owner/example": ["dry-run", "APPROVE", "APPROVE"],
       "owner/quiet": ["dry-run", "APPROVE", "COMMENT"],
+    });
+  });
+
+  // #146: the operator's term list, which a public repository's review is checked against.
+  describe("--terms", () => {
+    const writeTerms = (name: string, content: string): string => {
+      const path = join(CONFIG_DIR, name);
+      writeFileSync(path, content);
+      return path;
+    };
+    const review = ["review", ...base, "--repo", "owner/example", "--config", listed];
+    const withDiff = { diff: "diff --git a/a.ts b/a.ts" };
+    const terms = writeTerms("terms.json", JSON.stringify({ terms: ["Private Project"] }));
+
+    // Whatever carries the term, nothing the run prints may repeat it or name the list.
+    test.each([[[]], [["--json"]]])("a listed term in a public repository's review refuses and is printed nowhere, flags %p", async (flags) => {
+      const { io } = spyIo({ ...withDiff, isPublic: true, changedFiles: [".github/private project.yml"] });
+      const buildRunner = (): ReviewerRunner => ({ run: async () => ({ ok: false, reason: "the reviewer run failed", diagnostic: "private project" }) });
+      const result = await capture([...review, ...flags, "--terms", terms], { ...io, buildRunner });
+      expect(result.code).toBe(2);
+      expect(result.out + result.err).toContain("personal term #1");
+      expect(result.out + result.err).not.toMatch(/private.project|terms\.json/i);
+    });
+
+    test("a clean review of a public repository goes ahead", async () => {
+      const { io } = spyIo({ ...withDiff, isPublic: true });
+      const result = await capture([...review, "--json", "--terms", terms], io);
+      expect([result.code, JSON.parse(result.out).status]).toEqual([0, "dry-run"]);
+    });
+
+    test("without it a public repository refuses and the model never runs", async () => {
+      const { io } = spyIo({ ...withDiff, isPublic: true });
+      const buildRunner = (): ReviewerRunner => ({
+        run: async () => {
+          throw new Error("must not be called: no list was given");
+        },
+      });
+      const result = await capture([...review, "--json"], { ...io, buildRunner });
+      expect(result.code).toBe(2);
+      expect(JSON.parse(result.out)).toMatchObject({ status: "refused", refusalCode: "public-scan-unavailable" });
+    });
+
+    // The last is an entry premerge's own matcher would find and this scan would look for as nothing.
+    test.each([
+      ["missing", null],
+      ["not JSON", "Private Project"],
+      ["an empty list", '{"terms":[]}'],
+      ["a blank entry", '{"terms":["Private Project"," "]}'],
+      ["an entry of only a soft hyphen", JSON.stringify({ terms: ["Private Project", String.fromCharCode(0xad)] })],
+    ])("a list that is %s refuses before the key is read, even for a private repository", async (_label, content) => {
+      const path = content === null ? join(CONFIG_DIR, "absent-list.json") : writeTerms("bad-list.json", content);
+      const { io, calls } = spyIo({ ...withDiff, isPublic: false });
+      const result = await capture([...review, "--json", "--terms", path], io);
+      expect(result.code).toBe(2);
+      expect(JSON.parse(result.out).status).toBe("refused");
+      expect(result.out + result.err).not.toMatch(/Private Project|-list\.json/);
+      expect(calls.stdin).toBe(0);
+      expect(calls.buildSource).toEqual([]);
     });
   });
 });

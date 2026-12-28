@@ -103,6 +103,7 @@ const deps = (overrides: Partial<ReviewDeps> = {}): ReviewDeps => ({
   toolRevision: "e".repeat(40),
   toolDirty: false,
   policy: POLICY,
+  publicScan: null,
   ...overrides,
 });
 
@@ -498,15 +499,15 @@ describe("runReview(): refusals post nothing", () => {
   // Verification section, but that path never touches output.summary, a finding, or an observed
   // instruction. Deleting the body-only scan term must fail this, since none of the model strings
   // carry the hit.
-  // Note: verification.reasons is not blanked (T8-2, parked this round; the text is a PR-controlled
-  // file path, already public in the source PR or the local commits Task 9 reviews), so this test
-  // checks only that the refusal fires, not that the outcome is scrubbed of the hit.
+  // The outcome goes to stdout under --json, so the reasons that quoted the path are blanked too.
   test("an identity hit that appears only in non-model body text, not in any model-written string", async () => {
     const poster = new FakePoster();
     const source = { snapshot: async () => snapshot({ changedFiles: [".github/workflows/fixture-host.yml"] }) };
     const outcome = await runReview(deps({ source, poster }), OPTIONS);
     expect(outcome.status).toBe("refused");
     expect(poster.posts).toEqual([]);
+    expect(outcome.verification.state).toBe("incomplete");
+    expect(JSON.stringify(outcome)).not.toContain("fixture-host");
   });
 
   // The pull request's author chose this name, and git allows every character in it.
@@ -564,6 +565,104 @@ describe("runReview(): refusals post nothing", () => {
     const outcome = await runReview(deps({ poster: null }), OPTIONS);
     expect(outcome.status).toBe("dry-run");
     expect(outcome.posted).toBeNull();
+  });
+});
+
+// #146: a public repository's review also passes the operator's term list before it is posted.
+describe("runReview(): the public-repository scan", () => {
+  const SCAN = { terms: ["Unrelated", "Private Quokka"], staleIds: ["abcdef1"] };
+  const visible = (isPublic: unknown, overrides: Partial<PrSnapshot> = {}) => ({
+    snapshot: async () => snapshot({ isPublic: isPublic as boolean, ...overrides }),
+  });
+  const said = (part: Record<string, unknown>) =>
+    new FakeRunner({ ok: true, output: { summary: "s", findings: [], observed_instructions: [], ...part }, model: "claude-opus-5-5", tools: ["StructuredOutput"] });
+
+  test("a public repository's clean review posts", async () => {
+    const poster = new FakePoster();
+    const outcome = await runReview(deps({ source: visible(true), poster, publicScan: SCAN }), OPTIONS);
+    expect([outcome.status, outcome.event, poster.posts.length]).toEqual(["posted", "APPROVE", 1]);
+  });
+
+  const plain = finding("naming");
+  const term = "about private quokka here";
+  test.each([
+    ["the summary", { summary: term }],
+    ["a finding's path", { findings: [{ ...plain, path: term }] }],
+    ["a finding's title", { findings: [{ ...plain, title: term }] }],
+    ["a finding's detail", { findings: [{ ...plain, detail: term }] }],
+    ["an observed instruction's path", { observed_instructions: [{ path: term, excerpt: "e" }] }],
+    ["an observed instruction's excerpt", { observed_instructions: [{ path: "a.ts", excerpt: term }] }],
+    ["a finding past the rendered cap", { findings: [...Array.from({ length: 25 }, () => plain), { ...plain, title: term }] }],
+    ["text past the rendered field length", { summary: `${"x".repeat(1600)} ${term}` }],
+    ["a title and the detail the body puts after it", { findings: [{ ...plain, title: "about Private", detail: "Quokka here" }] }],
+  ])("a listed term in %s refuses, nothing posted and nothing repeated, on a dry run too", async (_label, part) => {
+    const poster = new FakePoster();
+    for (const p of [poster, null]) {
+      const outcome = await runReview(deps({ source: visible(true), runner: said(part), poster: p, publicScan: SCAN }), OPTIONS);
+      expect([outcome.status, outcome.refusalCode, outcome.body, outcome.reviewerDiagnostic]).toEqual(["refused", "public-scan-hit", "", null]);
+      expect(outcome.refusal).toContain("(personal term #2)");
+      expect(JSON.stringify(outcome)).not.toMatch(/private|quokka/i);
+    }
+    expect(poster.posts).toEqual([]);
+  });
+
+  test("a stale commit id refuses", async () => {
+    const outcome = await runReview(deps({ source: visible(true), runner: said({ summary: "see ABCDEF1234" }), publicScan: SCAN }), OPTIONS);
+    expect([outcome.refusalCode, outcome.refusal?.includes("(stale commit id #1)")]).toEqual(["public-scan-hit", true]);
+    expect(JSON.stringify(outcome)).not.toMatch(/abcdef1/i);
+  });
+
+  // Text the pull request's author chose, which no model string carries.
+  test("a term only in a changed file's name refuses, and the outcome does not repeat it", async () => {
+    const poster = new FakePoster();
+    const source = visible(true, { changedFiles: [".github/workflows/private quokka.yml"] });
+    const outcome = await runReview(deps({ source, poster, publicScan: SCAN }), OPTIONS);
+    expect([outcome.refusalCode, poster.posts.length]).toEqual(["public-scan-hit", 0]);
+    expect(JSON.stringify(outcome)).not.toContain("private quokka");
+  });
+
+  test("a term only in the reviewer's diagnostic refuses and is blanked", async () => {
+    const runner = new FakeRunner({ ok: false, reason: "the reviewer process ended unexpectedly", diagnostic: "at /home/private quokka/x" });
+    const outcome = await runReview(deps({ source: visible(true), runner, publicScan: SCAN }), OPTIONS);
+    expect(outcome.refusalCode).toBe("public-scan-hit");
+    expect(JSON.stringify(outcome)).not.toContain("private quokka");
+  });
+
+  test("a private repository skips the scan, with a list or without one", async () => {
+    for (const publicScan of [SCAN, null]) {
+      const outcome = await runReview(deps({ source: visible(false), runner: said({ summary: term }), publicScan }), OPTIONS);
+      expect(outcome.status).toBe("posted");
+    }
+  });
+
+  test.each([null, undefined])("a public repository with a scan that is %p refuses before the model runs, on a dry run too", async (publicScan) => {
+    const poster = new FakePoster();
+    const runner = runnerWith([]);
+    for (const p of [poster, null]) {
+      const outcome = await runReview(deps({ source: visible(true), runner, poster: p, publicScan: publicScan as null }), OPTIONS);
+      expect([outcome.status, outcome.refusalCode, outcome.body]).toEqual(["refused", "public-scan-unavailable", ""]);
+    }
+    expect(runner.calls).toBe(0);
+    expect(poster.posts).toEqual([]);
+  });
+
+  // Only a literal false from GitHub says private. Anything else gets the scan.
+  test.each([undefined, null, "false", 0])("an isPublic of %p is treated as public", async (isPublic) => {
+    const poster = new FakePoster();
+    const codes = [];
+    for (const publicScan of [null, SCAN]) {
+      codes.push((await runReview(deps({ source: visible(isPublic), runner: said({ summary: term }), poster, publicScan }), OPTIONS)).refusalCode);
+    }
+    expect(codes).toEqual(["public-scan-unavailable", "public-scan-hit"]);
+    expect(poster.posts).toEqual([]);
+  });
+
+  test("a scan that looks for nothing stops the run, nothing posted", async () => {
+    const poster = new FakePoster();
+    for (const terms of [[], [" "]]) {
+      await expect(runReview(deps({ source: visible(true), poster, publicScan: { terms, staleIds: [] } }), OPTIONS)).rejects.toBeInstanceOf(RefusalError);
+    }
+    expect(poster.posts).toEqual([]);
   });
 });
 

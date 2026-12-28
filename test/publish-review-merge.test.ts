@@ -289,9 +289,11 @@ describe("review-merge: merges", () => {
       HEAD,
       "--config",
       POLICY,
+      "--terms",
+      TERMS,
     ]);
-    // The reviewer accepts --config only beside --repo, so the whole command line has to parse.
-    expect(parseCliArgs(consumer.argv.slice(4), consumer.env)).toMatchObject({ command: "review", repo: REPO, configPath: POLICY, post: true });
+    // The reviewer refuses a public repository without --terms, and the whole command line has to parse.
+    expect(parseCliArgs(consumer.argv.slice(4), consumer.env)).toMatchObject({ command: "review", repo: REPO, configPath: POLICY, termsPath: TERMS, post: true });
     expect(consumer.cwd).toBe(WORK);
     expect(consumer.env.PR_REVIEW_APP_ID).toBe("1");
     expect(consumer.env.GH_TOKEN).toBeUndefined();

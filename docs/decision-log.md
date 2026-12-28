@@ -262,3 +262,12 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Accepted: an author can still try to get the model to quote such a line, which refuses the review. Nothing is posted, so the pull request gets no approval.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Approval enforcement.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: where the review command gets its public-repository term list (#146)
+
+- Choice: `review` takes an optional `--terms`, the personal-term file `premerge` already reads, and `review-merge` passes the one its config names. A public repository with no list is refused before the model runs. No flag or environment variable turns the check off.
+- Why: the spec's `publicScanRef` is read by the hub, which is not built yet. Without a source today, the check would refuse every review of this repository, which is public.
+- Rejected: reading the git config `harness.personalTermsFile`, because the command runs outside every checkout and would find no value. Making `--terms` required, because a private repository is not checked against it.
+- Cost: the file lists no stale commit ids, so those are not checked until the hub supplies its own list. Any other script that runs `review` on a public repository must add `--terms`.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Coordinator calls.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.

@@ -4,6 +4,7 @@
 //   -> event (code, from severities and verification only) -> optional lowering to COMMENT
 //   -> refusal when a model-written string reads like the body's provenance line (render.ts)
 //   -> rendered body -> identity scan (rendered body and every untruncated model-written string)
+//   -> for a public repository, the public-repository scan of the same text (public-scan.ts)
 //   -> head re-check -> post pinned to the reviewed head.
 // Nothing here reads a model-written string except to hand it to the renderer, which fences it, to
 // scan it for identifying strings, and to return the validated findings in the outcome.
@@ -13,6 +14,7 @@ import { validateReviewerOutput } from "./findings";
 import { findIdentityHits, type IdentityDecl } from "./identity";
 import { LocalGitSource } from "./local-source";
 import { buildPrompt } from "./prompt";
+import { findPublicScanHits, type PublicScan } from "./public-scan";
 import { hasProvenanceForm, renderReviewBody } from "./render";
 import {
   MAX_DIFF_BYTES,
@@ -44,6 +46,9 @@ export interface ReviewDeps {
   toolDirty: boolean;
   // #318: the reviewed repository's own required checks and workflow path (hub-config.ts).
   policy: RepoPolicy;
+  // #146: what a review of a public repository is scanned for before it is posted. Null when the
+  // caller was given none, and then a public repository is refused.
+  publicScan: PublicScan | null;
 }
 
 export interface ReviewOptions {
@@ -126,12 +131,20 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
 
   const verification = verificationOf(snapshot, deps.policy);
 
+  // #146: only a literal false says private (the strict-boolean rule above).
+  const isPublic = snapshot.isPublic !== false;
+  const publicScan = deps.publicScan ?? null;
+  const scanMissing = isPublic && publicScan === null;
+
   let output: ReviewerOutput | null = null;
   let reviewerFailure: string | null = null;
   let reviewerDiagnostic: string | null = null;
   let model = "none";
   let tools: string[] = [];
-  if (snapshot.diff === null) {
+  if (scanMissing) {
+    // Refused below. The model does not run for a review that cannot be posted.
+    reviewerFailure = "the repository is public and no term list was given, so no model review ran";
+  } else if (snapshot.diff === null) {
     reviewerFailure = "the pull request diff was unavailable, so no model review ran";
   } else if (Buffer.byteLength(snapshot.diff, "utf8") > MAX_DIFF_BYTES) {
     reviewerFailure = "the diff exceeds the review size cap, so no model review ran";
@@ -173,6 +186,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     outBody: string,
     outFindings: Finding[],
     outDiagnostic: string | null,
+    outVerification: Verification = verification,
   ): ReviewOutcome => ({
     status,
     refusal: refused?.reason ?? null,
@@ -180,7 +194,7 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     event,
     computedEvent: computed.event,
     basis: computed.basis,
-    verification,
+    verification: outVerification,
     severities,
     findings: outFindings,
     observedInstructionCount,
@@ -196,10 +210,18 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   // refused run stays reportable (--json, a results file, a status message) without
   // republishing what it caught. reviewerDiagnostic is blanked on every such refusal, not
   // only when it was itself the hit, for the same reason body and findings are: any of them
-  // could be the one that leaked. Only hit-class labels, severities, counts and event names
-  // remain.
+  // could be the one that leaked. The verification reasons go too, because they quote file names the
+  // pull request's author chose. Only hit-class labels, severities, counts, event names and the
+  // verification state remain.
   const refuseBlanked = (code: RefusalCode, reason: string): ReviewOutcome =>
-    outcome("refused", { code, reason }, null, "", findings.map((finding) => ({ ...finding, path: "", title: "", detail: "" })), null);
+    outcome("refused", { code, reason }, null, "", findings.map((finding) => ({ ...finding, path: "", title: "", detail: "" })), null, {
+      state: verification.state,
+      reasons: [],
+    });
+
+  if (scanMissing) {
+    return refuseBlanked("public-scan-unavailable", "the repository is public and no term list was given to check the review against; nothing was posted");
+  }
 
   // A8.4/T8-1: render.ts truncates every field to MAX_FIELD_CHARS, keeps only the first
   // MAX_RENDERED_FINDINGS findings, and can omit whole optional sections once the body nears its
@@ -245,6 +267,12 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   const hits = [...new Set([...findIdentityHits(body, deps.identity), ...modelStrings.flatMap((text) => findIdentityHits(text, deps.identity))])];
   if (hits.length > 0) {
     return refuseBlanked("identity-hit", `the review body carries identifying strings (${hits.join(", ")}); nothing was posted`);
+  }
+  if (isPublic && publicScan !== null) {
+    const publicHits = [...new Set([body, ...modelStrings].flatMap((text) => findPublicScanHits(text, publicScan)))];
+    if (publicHits.length > 0) {
+      return refuseBlanked("public-scan-hit", `the review carries text the public-repository scan refuses (${publicHits.join(", ")}); nothing was posted`);
+    }
   }
   if (deps.poster === null) return outcome("dry-run", null, null, body, findings, reviewerDiagnostic);
   if (snapshot.isOpen !== true && options.commentOnly !== true) {
