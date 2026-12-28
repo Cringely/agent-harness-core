@@ -236,6 +236,56 @@ describe("refusals", () => {
   });
 });
 
+// One lost entry is a fresh cap for a repository, or a model run on a head already refused, and
+// nothing else would show it.
+describe("what a write leaves alone", () => {
+  const TWIN = "owner/example-2";
+  const SECOND_HEAD = "b".repeat(40);
+  const full = () => ({
+    version: 1,
+    refusals: {
+      [`${REPO}@${HEAD}`]: "identity-hit",
+      [`${REPO}@${SECOND_HEAD}`]: "public-scan-hit",
+      [`${TWIN}@${HEAD}`]: "provenance-form",
+    } as Record<string, string>,
+    runs: { [REPO]: { "2026-11-12": 7, [DAY]: 3 }, [TWIN]: { "2026-11-12": 1, [DAY]: 5 } } as Record<string, Record<string, number>>,
+  });
+  type Full = ReturnType<typeof full>;
+
+  test.each<[string, (store: HubStore) => unknown, (expected: Full) => void]>([
+    ["counting a run", (s) => s.reserveModelRun(REPO, 9), (e) => (e.runs[REPO]![DAY] = 4)],
+    ["counting a repository's first run", (s) => s.reserveModelRun("owner/new", 9), (e) => (e.runs["owner/new"] = { [DAY]: 1 })],
+    ["refusing a run at the cap", (s) => s.reserveModelRun(TWIN, 5), () => {}],
+    ["recording a refusal", (s) => s.recordRefusal(TWIN, SECOND_HEAD, "identity-hit"), (e) => (e.refusals[`${TWIN}@${SECOND_HEAD}`] = "identity-hit")],
+    ["recording another code for a head", (s) => s.recordRefusal(REPO, HEAD, "provenance-form"), (e) => (e.refusals[`${REPO}@${HEAD}`] = "provenance-form")],
+    ["clearing a refusal", (s) => s.clearRefusal(REPO, HEAD), (e) => delete e.refusals[`${REPO}@${HEAD}`]],
+    ["clearing one that is not there", (s) => s.clearRefusal("owner/new", HEAD), () => {}],
+  ])("%s changes its own entry and keeps every other refusal and count", (_name, act, change) => {
+    writeStore(full());
+    withStore((s) => act(s));
+    const expected = full();
+    change(expected);
+    expect(onDisk()).toEqual(expected);
+  });
+
+  test("several writes through one open store all stay", () => {
+    writeStore(full());
+    withStore((s) => {
+      s.recordRefusal("owner/new", HEAD, "identity-hit");
+      s.reserveModelRun("owner/new", 9);
+      s.reserveModelRun(REPO, 9);
+      s.clearRefusal(TWIN, HEAD);
+      s.reserveModelRun("owner/new", 9);
+    });
+    const expected = full();
+    expected.refusals[`owner/new@${HEAD}`] = "identity-hit";
+    delete expected.refusals[`${TWIN}@${HEAD}`];
+    expected.runs["owner/new"] = { [DAY]: 2 };
+    expected.runs[REPO]![DAY] = 4;
+    expect(onDisk()).toEqual(expected);
+  });
+});
+
 describe("repository names and heads", () => {
   // GitHub treats both spellings as one repository, so a second spelling must not get a second cap.
   test("names that differ only in case are one repository", () => {

@@ -78,10 +78,11 @@ export const RUN_TIMEOUT_MS = 20 * 60 * 1000;
 // A session still loading built-ins after that is refused rather than chased.
 export const MAX_ATTEMPTS = 3;
 
-// The claude release the reviewer is meant to run. The phase-a command enforces it (#146), and review
-// does not. A new release can
-// change what a flag means, or make --bare the default for -p, which skips the stored login. Before raising
-// this, check that claudeArgs() still passes no --bare and that the login still works.
+// The claude release the reviewer is meant to run (#146). The phase-a command enforces it, and so does
+// preflight() in hub.ts, which the hub's review commands will run before they mint a token. review does
+// not. A new release can change what a flag means, or make --bare the default for -p, which skips the
+// stored login. Before raising this, check that claudeArgs() still passes no --bare and that the login
+// still works.
 export const CLAUDE_CLI_VERSION = "2.1.358";
 
 // The root of the filesystem holding the temp directory: the drive root on Windows, "/" elsewhere.
@@ -369,6 +370,14 @@ async function runAttempt(proc: Bun.Subprocess<"pipe", "pipe", "pipe">, userProm
   return { kind: "finished", result: parsed.ok ? parsed : { ...parsed, diagnostic: stderr.slice(0, 2_000) } };
 }
 
+// The one lookup behind the version check and the model run, so the release that was checked is the one
+// that runs. It takes the first claude on the PATH this process started with, and PATHEXT decides between
+// two in one directory on Windows. PATH is on the child allowlist, so a phase the hub starts looks through
+// the same directories.
+function findClaude(): string | null {
+  return Bun.which("claude");
+}
+
 export class ClaudeCliRunner implements ReviewerRunner {
   private readonly command: string[];
   private readonly timeoutMs: number;
@@ -376,7 +385,7 @@ export class ClaudeCliRunner implements ReviewerRunner {
   // `command` is a test seam. cli.ts never passes it, and nothing on the command line or in the
   // environment reaches it, so it cannot swap the reviewer for another program in production.
   constructor(options: { command?: string[]; timeoutMs?: number } = {}) {
-    const claude = Bun.which("claude");
+    const claude = findClaude();
     this.command = options.command ?? (claude ? [claude] : []);
     this.timeoutMs = options.timeoutMs ?? RUN_TIMEOUT_MS;
   }
@@ -477,7 +486,7 @@ export function parseClaudeVersion(stdout: string): string | null {
 // Started like every other child: the allowlisted environment and a fresh empty directory, so no
 // file in the caller's directory can configure it.
 function runClaudeVersion(): { exitCode: number; stdout: string } {
-  const claude = Bun.which("claude");
+  const claude = findClaude();
   if (!claude) return { exitCode: 1, stdout: "" };
   const cwd = mkdtempSync(join(tmpdir(), "pr-review-version-"));
   try {
@@ -494,16 +503,19 @@ function runClaudeVersion(): { exitCode: number; stdout: string } {
   }
 }
 
-// Null when the installed CLI is the pinned release, otherwise what to tell the operator. Neither
-// message quotes the CLI's output or an error, which can carry a path.
+// Null when the installed CLI is the pinned release, otherwise what to tell the operator. The version
+// found is the only part of the CLI's output a message holds. The rest, like an error, can carry a path.
 export function checkClaudeVersion(run: () => { exitCode: number; stdout: string } = runClaudeVersion): string | null {
+  const notRun = `claude --version could not be run, so the pinned version ${CLAUDE_CLI_VERSION} was not found`;
   let outcome: { exitCode: number; stdout: string };
   try {
     outcome = run();
   } catch {
-    return "claude --version could not be run";
+    return notRun;
   }
-  if (outcome.exitCode !== 0) return "claude --version could not be run";
-  if (parseClaudeVersion(outcome.stdout) !== CLAUDE_CLI_VERSION) return `the claude CLI is not the pinned version ${CLAUDE_CLI_VERSION}`;
-  return null;
+  if (outcome.exitCode !== 0) return notRun;
+  const found = parseClaudeVersion(outcome.stdout);
+  if (found === CLAUDE_CLI_VERSION) return null;
+  const what = found === null ? "the claude CLI does not give a release version, so it is" : `the claude CLI is version ${found},`;
+  return `${what} not the pinned version ${CLAUDE_CLI_VERSION}`;
 }

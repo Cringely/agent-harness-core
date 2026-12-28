@@ -71,22 +71,34 @@ function parseOrRefuse(raw: string): Loaded {
   }
 }
 
-// A console is refused before it is read, so nobody types a token into one. The time limit ends a run
+// A console is refused before it is read, so nobody types a secret into one. The time limit ends a run
 // whose sender never closes its end, as in app-auth.ts's readPrivateKey().
+export async function readPiped(
+  stdin: { isTTY: boolean; read: () => Promise<string> },
+  timeoutMs: number = READ_TIMEOUT_MS,
+): Promise<{ ok: true; text: string } | { ok: false; reason: string }> {
+  if (stdin.isTTY) return { ok: false, reason: "stdin is a console, and the input has to be piped in" };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<{ ok: false; reason: string }>((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false, reason: "no input arrived on stdin in time" }), timeoutMs);
+  });
+  const read = stdin.read().then(
+    (text) => ({ ok: true, text }) as const,
+    () => ({ ok: false, reason: "the input on stdin could not be read" }) as const,
+  );
+  try {
+    return await Promise.race([read, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function readChildInput(
   stdin: { isTTY: boolean; read: () => Promise<string> },
   options: { timeoutMs?: number } = {},
 ): Promise<Loaded> {
-  if (stdin.isTTY) return { ok: false, reason: "stdin is a console, and the input has to be piped in" };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<Loaded>((resolve) => {
-    timer = setTimeout(() => resolve({ ok: false, reason: "no input arrived on stdin in time" }), options.timeoutMs ?? READ_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([stdin.read().then(parseOrRefuse, () => refused("could not be read")), timedOut]);
-  } finally {
-    clearTimeout(timer);
-  }
+  const piped = await readPiped(stdin, options.timeoutMs);
+  return piped.ok ? parseOrRefuse(piped.text) : piped;
 }
 
 // The token a phase was handed, for GitHubClient, which asks a minter. The field is private at run time

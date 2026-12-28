@@ -10,7 +10,8 @@
 // The file holds private repository names, so it is refused inside any checkout, and no refusal
 // quotes a path or anything read from it.
 //
-// Not wired yet: nothing opens the store until the hub's passes land (#146).
+// hub.ts creates the store and clears a refusal from it, and its preflight() opens it. No hub command
+// records a refusal or counts a run yet, so nothing is capped today (#146).
 
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

@@ -91,7 +91,7 @@ Exit codes: 0 every channel passed, 2 blocked, 1 usage or runtime error.
 
     bun <absolute path>/tools/pr-review/cli.ts phase-a --repo owner/name --pr <n> --expect-head <sha40> --out <absolute path>
 
-A review is being split in two (#146), so that the process reading pull request text never holds a key or a token that can change anything. `phase-a` is the first half. It reads the pull request, runs the model and writes one file, the model-run artifact (`tools/pr-review/model-run.ts`). It sends GitHub nothing but reads. `phase-b`, below, is the second half, which reads that file and posts. The hub that will start both does not exist yet. Until it does, `review` is how a pull request gets reviewed, and it still does both halves in one process.
+A review is being split in two (#146), so that the process reading pull request text never holds a key or a token that can change anything. `phase-a` is the first half. It reads the pull request, runs the model and writes one file, the model-run artifact (`tools/pr-review/model-run.ts`). It sends GitHub nothing but reads. `phase-b`, below, is the second half, which reads that file and posts. The hub will start both, and its commands for that are not built yet (see "The hub"). Until they are, `review` is how a pull request gets reviewed, and it still does both halves in one process.
 
 **Input.** One JSON object on stdin, with exactly these keys (`tools/pr-review/child-input.ts`):
 
@@ -117,7 +117,7 @@ The message behind a refusal or an error goes to stderr. It can hold text GitHub
 - `child-input`: stdin is a console, stays open for 60 seconds, or holds anything but a valid input. More than 1,000,000 bytes or a repeated key refuses too.
 - `identity`: the identity check cannot be built, or there is no account email to scan for (see "Refusals").
 - `tool-dirty`: the reviewer's checkout has uncommitted changes.
-- `cli-version`: the installed `claude` CLI is not the release pinned in `tools/pr-review/runner.ts`. `review` does not check this.
+- `cli-version`: the installed `claude` CLI is not the release pinned in `tools/pr-review/runner.ts` (see "The pinned CLI" under "The hub"). `review` does not check this.
 - `project-standards`, `issue-forbidden` and `refused`: the pull request could not be read as described under "Refusals". The first two are a missing project standards file and a linked issue GitHub will not show. `refused` is any other, such as a fork.
 - `expect-head`: the pull request's head is not `--expect-head`.
 - `wrong-repo`: `entry` is for another repository than `--repo`.
@@ -151,6 +151,48 @@ A usage error or anything unexpected, such as a failed GitHub read, prints no li
 - `public-scan-unavailable`, `provenance-form`, `identity-hit`, `public-scan-hit` and `not-open`: see "Refusals". `not-open` is for any pull request that is closed or merged, before the run or during it, in `comment-only` mode too. A rerun on the same head would end in `provenance-form`, `identity-hit` or `public-scan-hit` again, so the hub will record those three and not run the model on that head again.
 - `visibility-changed`: the repository was made public or private while the run was going, or GitHub did not say which it is.
 - `already-reviewed`: the App already has a review on this head (see "One review per head").
+
+## The hub
+
+The hub (#146, `tools/pr-review/hub.ts`) is the process that will hold the App key and start the two phases, so that neither of them ever sees it. It is not finished. The three commands below work. `pass`, `pr`, `guard-config` and `enroll` refuse as not available yet, so no hub command reads a secret or calls GitHub today, and `review` is still how a pull request gets reviewed.
+
+    bun <absolute path>/tools/pr-review/hub.ts refs --config <absolute path>
+    bun <absolute path>/tools/pr-review/hub.ts init-store --state <absolute path>
+    bun <absolute path>/tools/pr-review/hub.ts clear-refusal --state <absolute path> --repo owner/name --head <sha40>
+
+All three are the operator's. They read no stdin, and like every other command they refuse in a working directory Bun could load code from (see "Commands"). Exit codes: 0 done, 2 refused, 1 a usage error or anything unexpected. An unexpected error prints one fixed line, and no message repeats an argument, a path, a reference or a line of the config.
+
+- `refs` prints one line for each secret the hub needs, its frame name, a tab and its 1Password reference. A reference is not a secret, but it names your vault and items, so do not paste the output into an issue, a pull request or any other public place.
+- `init-store` creates an empty store in a directory that already exists, outside every checkout. It never replaces a store.
+- `clear-refusal` removes the recorded refusal of one head, so that the model may run on it again. It says so and still exits 0 when there was none, so read the line after a mistyped repository or commit.
+
+**The store.** `hub-store.json` in the state directory holds the heads `phase-b` refused for a reason a rerun would repeat, and the number of model runs of each repository on each UTC day. A missing or damaged store refuses, because an empty one would give every repository a fresh cap. While a command has the store open, `hub-store.lock` sits beside it and any other command refuses. A crash leaves that file behind on purpose, because nothing can tell a crashed run from a slow one. Delete it by hand once no hub process is running.
+
+**The secrets.** The commands still to come take them on stdin, from a script of the operator's that runs `op read` once for each line `refs` prints. Each secret stands in a frame (`tools/pr-review/frames.ts`):
+
+    HUB-FRAME <name>
+    <what op read printed>
+    HUB-FRAME-END <name>
+
+- The content is every byte after the line break that ends the first line and before the line break in front of the end line. A line break is LF or CRLF. `op read` adds one after the secret, and that is the one in front of the end line. A key that itself ends in a line break keeps its own. Nothing else is trimmed or changed, but a byte order mark at the very start of the input is dropped when Bun decodes it.
+- Every name `refs` prints must be there exactly once, in any order. Only blank lines may stand outside a frame.
+- Any other line that holds the text `hub-frame`, in any letter case, refuses the whole input, inside a secret too. So does an empty frame, a carriage return that is not part of a line break, text that is not UTF-8, and more than 1,000,000 bytes. A console on stdin refuses before it is read, and so does a stdin that stays open for 60 seconds.
+- The script's shell must pass the bytes on unchanged. One that decodes and re-encodes them can turn an accented name into other valid text, which nothing here can notice, and the identity scan would then look for the wrong name.
+
+**Before a review.** Those commands will start with `preflight()`, which refuses before any request to GitHub when one of these fails, checked in this order:
+
+- The hub's checkout is at exactly the commit `harness.pin` names, with no uncommitted change, untracked files included.
+- Every harness standards file is there.
+- The `claude` CLI is the pinned release (below).
+- Each App has an id of 1 to 12 digits and an RSA key, the identity declares at least a name or an email, and the public scan has terms.
+- The store opens.
+
+**The pinned CLI.** `CLAUDE_CLI_VERSION` in `tools/pr-review/runner.ts` is the one release the reviewer may run, because a new one can change what a flag means. The installed CLI updates itself, often several times a week, and then `phase-a` refuses with `cli-version`. Its message names the version it found and the version it needs. Keep a private copy of the pinned release:
+
+1. Copy that release's program file into a folder of its own, under the name `claude` (`claude.exe` on Windows). The native installer keeps recent releases as single files named by version in `~/.local/share/claude/versions`.
+2. Put the full path of that folder first on `PATH` for the hub's process only.
+
+The version check and the model run look `claude` up in the same way, and `PATH` is one of the variables a child of the hub gets, so both use that copy. An update replaces the installed CLI and is not expected to touch the copy. If it did, the version check would refuse. When the pin is raised, replace the copy.
 
 ## What each event means
 
@@ -293,7 +335,7 @@ Verification reads the reviewed repository's own required checks and CI workflow
 **What is only validated today.** Later tasks of #146 will read the remaining fields. For now a value here must be valid but changes nothing:
 
 - In an entry: `mergeGuard` and `dailyModelRuns`. So `dailyModelRuns` caps nothing and `mergeGuard: "on"` guards nothing.
-- At the top level: `harness`, `pollSeconds`, `modelCredentialRef`, `identityRef`, `publicScanRef`, `guardReadAccount` and the two references of each app. The App ID and key still arrive through `--app-id` and stdin.
+- At the top level: `harness`, `pollSeconds`, `modelCredentialRef` and `guardReadAccount`. `identityRef`, `publicScanRef` and the two references of each app are what the hub's `refs` prints, and no review uses them yet. The App ID and key still arrive through `--app-id` and stdin.
 
 Every key is required at every level. The one exception is `workflowPath` on a check (#349). How three of the check and path keys work:
 

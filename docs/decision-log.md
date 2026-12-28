@@ -344,3 +344,13 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Rejected: scanning both files. It costs the same one extra request for each folder and more code, and no folder needs both.
 - Cost: a repository whose CI calls such a folder at the base commit fails every review until the operator merges its removal by hand.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: the reviewer keeps its pinned CLI in a private folder on PATH (#146)
+
+- Choice: the `claude` release stays pinned in code. The operator keeps a copy of it in a folder that comes first on `PATH` for the hub's process, and the refusal names the version found and the version needed.
+- Why: the CLI on the operator's machine updates itself several times a week, so the installed copy soon fails the check. `PATH` is already handed to every child, so the version check and the model run use the same copy with no new setting.
+- Rejected: a hub config key for the program's path, because it is one more value that can point the reviewer at another program. Accepting any newer release, because a release can change what a flag means.
+- Cost: the operator replaces the copy each time the pin is raised.
+- Flips if: the stage 2 container installs the CLI by exact version and checksum, as the design says.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.

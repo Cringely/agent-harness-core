@@ -536,13 +536,13 @@ function runPremerge(parsed: Extract<CliCommand, { command: "premerge" }>, io: C
   return results.every((r) => r.ok) ? 0 : 2;
 }
 
-// BUN-CWD: the first thing every command does. R11-9: the message names the general policy, not the
-// absolute checkout path (which, under the user's own profile, would put the workstation username into
-// stderr that later tasks paste into reports).
-function requireNeutralCwd(io: CliIo): void {
+// BUN-CWD: the first thing every command does, the hub's (hub.ts) included. R11-9: the message names the
+// general policy, not the absolute checkout path (which, under the user's own profile, would put the
+// workstation username into stderr that later tasks paste into reports).
+export function requireNeutralCwd(io: Pick<CliIo, "cwd">): void {
   if (isCwdInsideRepo(io.cwd(), REPO_ROOT) || cwdHasAutoloadFile(io.cwd())) {
     throw new RefusalError(
-      "refusing to run: this command holds the App key or a GitHub token, and Bun auto-loads bunfig.toml and .env files from the working directory; the working directory is either inside a repository checkout or itself holds one of those files, so invoke it from a directory with neither, outside every checkout",
+      "refusing to run: a reviewer command can hold the App key or a GitHub token, and Bun auto-loads bunfig.toml and .env files from the working directory; the working directory is either inside a repository checkout or itself holds one of those files, so invoke it from a directory with neither, outside every checkout",
       "working-directory",
     );
   }
