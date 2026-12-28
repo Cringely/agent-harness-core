@@ -812,6 +812,37 @@ describe("main(): snapshot's own refusals reach the same JSON shape as review's 
   });
 });
 
+// #146: main()'s real client, with only the network faked. Every other case here replaces
+// buildSource, so without this one a wrong or missing profile in cli.ts would first fail live.
+describe("main(): the token profile (#146)", () => {
+  test.each(["review", "snapshot"])("%s mints with the post profile", async (command) => {
+    const requested: unknown[] = [];
+    const realFetch = globalThis.fetch;
+    const log = console.log;
+    globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/app") return Response.json({ permissions: { pull_requests: "write" } });
+      if (path === "/repos/owner/name/installation") return Response.json({ id: 42, repository_selection: "selected" });
+      if (path === "/app/installations/42/access_tokens") requested.push(JSON.parse(String(init.body)).permissions);
+      return Response.json({ message: "stop here" }, { status: 422 });
+    }) as unknown as typeof fetch;
+    console.log = () => {};
+    try {
+      const { buildSource: _real, ...io } = fixtureIo("a".repeat(40));
+      const buildRunner = (): ReviewerRunner => ({
+        run: async () => {
+          throw new Error("must not be called: the mint fails first");
+        },
+      });
+      await expect(main([command, "--pr", "9", "--app-id", "1", "--key-stdin", ...HUB_ARGS], { ...io, buildRunner })).rejects.toThrow("422");
+    } finally {
+      globalThis.fetch = realFetch;
+      console.log = log;
+    }
+    expect(requested).toEqual([{ pull_requests: "write", contents: "read", checks: "read", issues: "read", actions: "read" }]);
+  });
+});
+
 // #146: a repository gets the policy its hub config entry gives it, and one with no entry gets no
 // review. main() resolves the policy after the BUN-CWD check and before the key is read, so a
 // refusal here never reads stdin, never builds a GitHub client, and never makes a network call.

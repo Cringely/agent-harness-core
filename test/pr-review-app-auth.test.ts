@@ -6,9 +6,10 @@ import { RefusalError } from "../tools/pr-review/types";
 import {
   APP_PERMISSION_ALLOWLIST,
   AppTokenMinter,
-  TOKEN_PERMISSIONS,
-  TOKEN_PERMISSION_ALLOWLIST,
+  TOKEN_PROFILES,
+  type TokenProfile,
   checkPermissions,
+  checkTokenPermissions,
   createAppJwt,
   parsePrivateKey,
   readPrivateKey,
@@ -119,13 +120,18 @@ describe("checkPermissions()", () => {
     expect(checkPermissions({ ...APP_PERMISSION_ALLOWLIST })).toBeNull();
   });
 
-  test("the allowlist is exactly #120's three permissions plus #314's checks: read", () => {
+  test("the allowlist is exactly #120's three permissions, #314's checks: read, and #146's issues and actions read", () => {
     // 2026-09-14: contents is write on the App (approval counting needs installation push access)
-    // and stays read on every token. #314: checks is read on both, because listing check runs on a
-    // private repository needs it.
-    expect(APP_PERMISSION_ALLOWLIST).toEqual({ pull_requests: "write", contents: "write", metadata: "read", checks: "read" });
-    expect(TOKEN_PERMISSION_ALLOWLIST).toEqual({ pull_requests: "write", contents: "read", metadata: "read", checks: "read" });
-    expect(TOKEN_PERMISSIONS).toEqual({ pull_requests: "write", contents: "read", checks: "read" });
+    // and stays read on every token. #314 and #146: checks, issues and actions are read, because a
+    // private repository refuses those reads without them.
+    expect(APP_PERMISSION_ALLOWLIST).toEqual({
+      pull_requests: "write",
+      contents: "write",
+      metadata: "read",
+      checks: "read",
+      issues: "read",
+      actions: "read",
+    });
   });
 
   test("the App holding contents: write is accepted", () => {
@@ -136,28 +142,20 @@ describe("checkPermissions()", () => {
     expect(checkPermissions({ pull_requests: "write", contents: "write", metadata: "read", checks: "read" })).toBeNull();
   });
 
-  test("a token holding checks: read is accepted (#314)", () => {
-    expect(checkPermissions({ pull_requests: "write", contents: "read", metadata: "read", checks: "read" }, TOKEN_PERMISSION_ALLOWLIST, "the token")).toBeNull();
-  });
-
-  test.each([
-    ["contents write", { pull_requests: "write", contents: "write", metadata: "read" }],
-    ["metadata write", { pull_requests: "write", contents: "read", metadata: "write" }],
-    ["an unlisted write", { ...TOKEN_PERMISSION_ALLOWLIST, workflows: "write" }],
-    ["checks write", { pull_requests: "write", contents: "read", metadata: "read", checks: "write" }],
-  ])("the token allowlist refuses %s", (_label, permissions) => {
-    expect(checkPermissions(permissions, TOKEN_PERMISSION_ALLOWLIST, "the token")).not.toBeNull();
+  test("an App holding issues: read and actions: read passes the App allowlist", () => {
+    expect(checkPermissions({ pull_requests: "write", contents: "write", metadata: "read", checks: "read", issues: "read", actions: "read" })).toBeNull();
   });
 
   test.each([
     // #314: checks is allowed at read only, so write still refuses.
     ["checks write", { ...APP_PERMISSION_ALLOWLIST, checks: "write" }],
-    ["issues", { ...APP_PERMISSION_ALLOWLIST, issues: "read" }],
     ["administration", { ...APP_PERMISSION_ALLOWLIST, administration: "read" }],
     ["workflows", { ...APP_PERMISSION_ALLOWLIST, workflows: "write" }],
     // The App-side write outside the allowlist that is not an unlisted name: metadata stays read.
     ["metadata write", { ...APP_PERMISSION_ALLOWLIST, metadata: "write" }],
+    // #146: issues and actions are allowed at read only, so write still refuses.
     ["issues write", { ...APP_PERMISSION_ALLOWLIST, issues: "write" }],
+    ["actions write", { ...APP_PERMISSION_ALLOWLIST, actions: "write" }],
     ["no pull_requests write", { contents: "read", metadata: "read" }],
     ["an unknown level", { ...APP_PERMISSION_ALLOWLIST, contents: "admin" }],
     ["no permission set", null],
@@ -181,9 +179,70 @@ describe("checkPermissions()", () => {
   });
 });
 
+describe("checkTokenPermissions()", () => {
+  test("the profiles are exactly these, and differ only in pull_requests", () => {
+    expect(TOKEN_PROFILES).toEqual({
+      read: { contents: "read", pull_requests: "read", checks: "read", issues: "read", actions: "read" },
+      post: { contents: "read", pull_requests: "write", checks: "read", issues: "read", actions: "read" },
+    });
+  });
+
+  const BOTH = [["read"], ["post"]] as Array<[TokenProfile]>;
+
+  test.each(BOTH)("a granted set equal to the %s profile passes, with or without metadata: read", (profile) => {
+    expect(checkTokenPermissions({ ...TOKEN_PROFILES[profile] }, profile)).toBeNull();
+    expect(checkTokenPermissions({ ...TOKEN_PROFILES[profile], metadata: "read" }, profile)).toBeNull();
+  });
+
+  // One row per permission, so no single name can lose its check.
+  const NAMES = ["contents", "pull_requests", "checks", "issues", "actions"];
+  const EACH = BOTH.flatMap(([profile]) => NAMES.map((name) => [profile, name] as [TokenProfile, string]));
+
+  test.each(EACH)("the %s profile refuses a granted set missing %s", (profile, name) => {
+    const granted: Record<string, string> = { ...TOKEN_PROFILES[profile] };
+    delete granted[name];
+    expect(checkTokenPermissions(granted, profile)).toContain(name);
+  });
+
+  test.each(EACH)("the %s profile refuses %s at the other level, wider or narrower", (profile, name) => {
+    const granted: Record<string, string> = { ...TOKEN_PROFILES[profile] };
+    granted[name] = granted[name] === "read" ? "write" : "read";
+    expect(checkTokenPermissions(granted, profile)).toContain(name);
+  });
+
+  test.each(
+    BOTH.flatMap(([profile]) =>
+      (
+        [
+          ["metadata write", { ...TOKEN_PROFILES[profile], metadata: "write" }],
+          ["an unlisted read", { ...TOKEN_PROFILES[profile], pages: "read" }],
+          ["an unlisted write", { ...TOKEN_PROFILES[profile], workflows: "write" }],
+          ["an unknown level", { ...TOKEN_PROFILES[profile], contents: "admin" }],
+          // Same reason as the App-level row above: a profile is a plain object, so these names
+          // resolve through Object.prototype under a bracket lookup or an `in` test.
+          ["a prototype method name", { ...TOKEN_PROFILES[profile], constructor: "read" }],
+          ["its own __proto__ key", JSON.parse(JSON.stringify(TOKEN_PROFILES[profile]).replace("{", '{"__proto__":"read",'))],
+          ["an empty set", {}],
+          ["no permission set", null],
+          ["an array", ["contents"]],
+        ] as Array<[string, unknown]>
+      ).map(([label, granted]) => [profile, label, granted] as [TokenProfile, string, unknown]),
+    ),
+  )("the %s profile refuses %s", (profile, _label, granted) => {
+    expect(checkTokenPermissions(granted, profile)).not.toBeNull();
+  });
+
+  test("a refusal does not quote a permission name or level GitHub sent", () => {
+    expect(checkTokenPermissions({ ...TOKEN_PROFILES.read, "text from GitHub": "read" }, "read")).not.toContain("text from GitHub");
+    const problem = checkTokenPermissions({ ...TOKEN_PROFILES.read, checks: "text from GitHub" }, "read");
+    expect(problem).toContain("checks");
+    expect(problem).not.toContain("text from GitHub");
+  });
+});
+
 describe("AppTokenMinter", () => {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-  const GRANTED = { pull_requests: "write", contents: "read", metadata: "read", checks: "read" };
+  const GRANTED = { pull_requests: "write", contents: "read", metadata: "read", checks: "read", issues: "read", actions: "read" };
 
   function fakeFetch(routes: Record<string, (init: RequestInit) => Response>) {
     const calls: Array<{ key: string; init: RequestInit }> = [];
@@ -212,23 +271,78 @@ describe("AppTokenMinter", () => {
   });
 
   const minter = (impl: typeof fetch, repo = "owner/name", appId = "123456") =>
-    new AppTokenMinter({ appId, key: privateKey, repo, fetchImpl: impl, now: () => 1_700_000_000_000 });
+    new AppTokenMinter({ appId, key: privateKey, repo, profile: "post", fetchImpl: impl, now: () => 1_700_000_000_000 });
 
-  test("mints a token narrowed to one repository and three permissions", async () => {
+  // A minter for one profile, with the access_tokens answer chosen by the test and every
+  // access_tokens request body recorded.
+  function fakeMint(options: { profile: TokenProfile; granted?: Record<string, string>; accessTokensStatus?: number }) {
+    const requests = { accessTokens: [] as Array<{ repositories: string[]; permissions: Record<string, string> }> };
+    const { impl } = fakeFetch(
+      happyRoutes({
+        "POST /app/installations/42/access_tokens": (init) => {
+          requests.accessTokens.push(JSON.parse(String(init.body)));
+          const status = options.accessTokensStatus ?? 201;
+          if (status !== 201) return json({ message: "The permissions requested are not granted to this installation." }, status);
+          return json({ token: "ghs_fixture", expires_at: "2026-09-11T00:00:00Z", permissions: options.granted, repository_selection: "selected" }, status);
+        },
+      }),
+    );
+    return { minter: new AppTokenMinter({ appId: "123456", key: privateKey, repo: "owner/name", profile: options.profile, fetchImpl: impl }), requests };
+  }
+
+  test("a read-profile mint requests only read permissions", async () => {
+    const { minter, requests } = fakeMint({ profile: "read", granted: TOKEN_PROFILES.read });
+    await minter.mint();
+    expect(requests.accessTokens[0]!.permissions).toEqual({ contents: "read", pull_requests: "read", checks: "read", issues: "read", actions: "read" });
+  });
+
+  test("the phase A token carries no write permission: a granted write on a read mint refuses", async () => {
+    const { minter } = fakeMint({ profile: "read", granted: { ...TOKEN_PROFILES.read, pull_requests: "write" } });
+    await expect(minter.mint()).rejects.toBeInstanceOf(RefusalError);
+  });
+
+  test("a mint requesting issues: read fails when the installation lacks it (GitHub 422)", async () => {
+    const { minter, requests } = fakeMint({ profile: "read", accessTokensStatus: 422 });
+    await expect(minter.mint()).rejects.toThrow("422");
+    expect(requests.accessTokens.map((r) => r.permissions.issues)).toEqual(["read"]);
+  });
+
+  test("a granted set missing issues refuses", async () => {
+    const { issues: _issues, ...rest } = TOKEN_PROFILES.read;
+    await expect(fakeMint({ profile: "read", granted: rest }).minter.mint()).rejects.toBeInstanceOf(RefusalError);
+  });
+
+  test("a post-profile token with metadata: read added passes", async () => {
+    expect((await fakeMint({ profile: "post", granted: { ...TOKEN_PROFILES.post, metadata: "read" } }).minter.mint()).token).toBe("ghs_fixture");
+  });
+
+  // Nothing type-checks this repository in CI, and a request with no permissions key gets every
+  // permission the App holds, contents: write included.
+  test.each([undefined, "constructor", "admin"])("the unknown profile %p is refused before any GitHub call", async (profile) => {
+    const { impl, calls } = fakeFetch(happyRoutes());
+    const unknown = new AppTokenMinter({ appId: "123456", key: privateKey, repo: "owner/name", profile: profile as TokenProfile, fetchImpl: impl });
+    await expect(unknown.mint()).rejects.toThrow("profile");
+    expect(calls).toEqual([]);
+  });
+
+  test("mints a token narrowed to one repository and the profile's permissions", async () => {
     const { impl, calls } = fakeFetch(happyRoutes());
     expect(await minter(impl).mint()).toEqual({ token: "ghs_fixture", expiresAt: "2026-09-11T00:00:00Z" });
     expect(calls.map((c) => c.key)).toEqual(["GET /app", "GET /repos/owner/name/installation", "POST /app/installations/42/access_tokens"]);
     const auth = new Headers(calls[0]!.init.headers).get("Authorization")!;
     expect(auth.startsWith("Bearer ")).toBe(true);
     expect(auth.slice("Bearer ".length).split(".").length).toBe(3);
-    expect(JSON.parse(String(calls[2]!.init.body))).toEqual({ repositories: ["name"], permissions: TOKEN_PERMISSIONS });
+    expect(JSON.parse(String(calls[2]!.init.body))).toEqual({
+      repositories: ["name"],
+      permissions: { pull_requests: "write", contents: "read", checks: "read", issues: "read", actions: "read" },
+    });
   });
 
   test("the token request asks for checks: read, never write (#314)", async () => {
     // Listing check runs on a private repository returns 403 without it.
     const { impl, calls } = fakeFetch(happyRoutes());
     await minter(impl).mint();
-    expect(JSON.parse(String(calls[2]!.init.body)).permissions).toEqual({ pull_requests: "write", contents: "read", checks: "read" });
+    expect(JSON.parse(String(calls[2]!.init.body)).permissions.checks).toBe("read");
   });
 
   test("an App holding checks: write is refused before any installation lookup (#314)", async () => {

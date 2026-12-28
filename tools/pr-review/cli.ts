@@ -379,7 +379,9 @@ function realBuildSource(
   workflowPath: string,
   extraWorkflowPaths: readonly string[],
 ): PrSource & ReviewPoster {
-  return new GitHubClient({ repo, pr, workflowPath, extraWorkflowPaths, minter: new AppTokenMinter({ appId, key, repo }) });
+  // #146: one process still reads and posts, so both commands take the post profile until the hub
+  // splits the run in two.
+  return new GitHubClient({ repo, pr, workflowPath, extraWorkflowPaths, minter: new AppTokenMinter({ appId, key, repo, profile: "post" }) });
 }
 
 // A seam over process-level effects (the real stdin read, and process.exit itself), so main() can be
