@@ -3,14 +3,15 @@
 // the real GitHubClient over a fake fetch, so what they check about the token holds for the real path.
 
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { UsageError, main, parseCliArgs } from "../tools/pr-review/cli";
 import { syntheticCiEvidence } from "../tools/pr-review/local-source";
 import { MAX_ARTIFACT_BYTES, MAX_ARTIFACT_REASON_CHARS, readArtifactFile, validateModelRunArtifact, type ModelRunArtifact } from "../tools/pr-review/model-run";
 import { runModelPhase, writeArtifactFile, type ModelPhaseDeps } from "../tools/pr-review/phase-a";
-import { ClaudeCliRunner, EXPECTED_TOOLS, REVIEWER_MODEL } from "../tools/pr-review/runner";
+import { CLAUDE_CLI_VERSION, ClaudeCliRunner, EXPECTED_TOOLS, REVIEWER_MODEL } from "../tools/pr-review/runner";
+import { HARNESS_STANDARDS_PATHS } from "../tools/pr-review/standards";
 import { REPO_ROOT } from "../tools/pr-review/tool-state";
 import { RefusalError, type PrSnapshot, type PromptPair, type RunnerResult } from "../tools/pr-review/types";
 import { fakeListings, job, run } from "./pr-review-ci-fixtures";
@@ -655,4 +656,48 @@ describe("the phase-a command", () => {
     expectNoToken(proc.stderr.toString());
     expect(readdirSync(cwd)).toEqual([]);
   });
+
+  // No seam at all, because a test that replaces a check cannot see the real one go missing. The process
+  // runs from a copy of the reviewer in a repository of its own, so this checkout's state does not
+  // matter, and finds a fake claude first on its PATH. In each case one thing is wrong and the check that
+  // looks for it has to refuse. Should it not, the proxy, a port nothing listens on, keeps the process
+  // off the network.
+  test.each<[string, string, { email?: string; untracked?: boolean; version?: string }]>([
+    ["identity", "no account email", { email: "" }],
+    ["tool-dirty", "uncommitted changes", { untracked: true }],
+    ["cli-version", "not the pinned version", { version: "0.0.1" }],
+  ])("the real process makes its own %s check", (code, message, { email = "account@example.test", untracked = false, version = CLAUDE_CLI_VERSION }) => {
+    const checkout = freshDir();
+    for (const path of ["tools/pr-review", ...HARNESS_STANDARDS_PATHS]) cpSync(join(REPO_ROOT, path), join(checkout, path), { recursive: true });
+    for (const args of [["init", "-q"], ["config", "user.name", "Fixture Person"], ["config", "user.email", "fixture@example.test"], ["add", "-A"], ["commit", "-q", "-m", "fixture"]]) {
+      expect(Bun.spawnSync(["git", "-C", checkout, ...args]).exitCode).toBe(0);
+    }
+    if (untracked) writeFileSync(join(checkout, "new.txt"), "fixture");
+
+    const bin = freshDir();
+    if (process.platform === "win32") writeFileSync(join(bin, "claude.cmd"), `@echo ${version} (Claude Code)\r\n`);
+    else {
+      writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "${version} (Claude Code)"\n`);
+      chmodSync(join(bin, "claude"), 0o755);
+    }
+    const config = freshDir();
+    writeFileSync(join(config, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: email } }));
+
+    const proc = Bun.spawnSync([process.execPath, join(checkout, "tools", "pr-review", "cli.ts"), ...PHASE_ARGS, "--out", out], {
+      cwd: freshDir(),
+      env: {
+        ...process.env,
+        PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+        CLAUDE_CONFIG_DIR: config,
+        // The operator's session may point git elsewhere, and the check of the checkout must not follow it.
+        GIT_DIR: join(ROOT, "missing.git"),
+        HTTPS_PROXY: "http://127.0.0.1:9",
+      },
+      stdin: Buffer.from(JSON.stringify(childInput())),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect([proc.exitCode, proc.stdout.toString().trim()]).toEqual([2, JSON.stringify({ status: "refused", code })]);
+    expect(proc.stderr.toString()).toContain(message);
+  }, 30_000);
 });
