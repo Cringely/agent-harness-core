@@ -291,18 +291,26 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
   }
   // With dismiss_stale_reviews_on_push an approval on an old commit would not count anyway, but a
   // REQUEST_CHANGES on an old commit would still block. Refusing keeps both honest.
-  if ((await deps.poster.currentHeadSha()) !== snapshot.headSha) {
+  const { poster } = deps;
+  const headMoved = async (): Promise<ReviewOutcome | null> => {
+    if ((await poster.currentHeadSha()) === snapshot.headSha) return null;
     const reason = "the head commit moved while the review ran; nothing was posted, so run the review again";
     return outcome("refused", { code: "head-moved", reason }, null, body, findings, reviewerDiagnostic);
-  }
+  };
+  const movedDuringReview = await headMoved();
+  if (movedDuringReview !== null) return movedDuringReview;
   // #146: one App review per head, so a run repeated by a second hub, or after a post whose answer was
   // lost, adds none. A COMMENT counts like any other review: a head that got one, for a failed model run
   // too, is reviewed again only after a new push, as the design has it. Only a literal false lets the
   // review through. Two runs that ask at the same moment can still both post.
-  if ((await deps.poster.appReviewExistsOnHead(deps.botUserId, snapshot.headSha)) !== false) {
+  if ((await poster.appReviewExistsOnHead(deps.botUserId, snapshot.headSha)) !== false) {
     const reason = "the App already has a review on this head commit, and a head gets one; nothing was posted";
     return outcome("refused", { code: "already-reviewed", reason }, null, body, findings, reviewerDiagnostic);
   }
-  const posted = await deps.poster.postReview({ commitId: snapshot.headSha, event, body });
+  // #146: asked again, because the listing above takes a request for every hundred reviews, and anyone who
+  // can review can make it long. Nothing but the post follows this one.
+  const movedDuringListing = await headMoved();
+  if (movedDuringListing !== null) return movedDuringListing;
+  const posted = await poster.postReview({ commitId: snapshot.headSha, event, body });
   return outcome("posted", null, posted, body, findings, reviewerDiagnostic);
 }

@@ -175,6 +175,12 @@ describe("runPostPhase()", () => {
     expect(poster.calls).toContain(`exists ${BOT_USER_ID} ${HEAD}`);
   });
 
+  test("a head that moved is reported as such, whether or not the App reviewed the old one", async () => {
+    Object.assign(poster, { head: OTHER, exists: true });
+    const outcome = await post();
+    expect([outcome.status, outcome.refusalCode, poster.posts]).toEqual(["refused", "head-moved", []]);
+  });
+
   // The reason is text of the other phase, which read what an attacker wrote.
   const reasonCases: Array<[code: string, reason: string, overrides: Partial<PostPhaseDeps>]> = [
     ["identity-hit", "planted fixture@example.test", {}],
@@ -462,6 +468,24 @@ describe("the phase-b command", () => {
     expect(await start(io(github))).toBe(2);
     expect(report()).toEqual(refusedLine("already-reviewed", { event: "APPROVE", computedEvent: "APPROVE" }));
     expect(github.posts()).toHaveLength(1);
+  });
+
+  // The listing can run to many pages, so the pull request is looked at once more when it ends.
+  type Pull = ReturnType<typeof fakeGitHub>["pull"];
+  test.each<[string, (pull: Pull) => void]>([
+    ["base-changed", (pull) => void (pull.base.ref = "release")],
+    ["head-moved", (pull) => void (pull.head.sha = OTHER)],
+    ["visibility-changed", (pull) => void (pull.base.repo.private = false)],
+    ["not-open", (pull) => void (pull.state = "closed")],
+  ])("%s: a pull request that changed while its reviews were listed gets none", async (code, change) => {
+    const others = Array.from({ length: 150 }, (_, i) => review({ id: i + 1, user: { id: 7, login: "someone", type: "User" } }));
+    const github: ReturnType<typeof fakeGitHub> = privateRepo((path, method) => {
+      if (path === "/pulls/5/reviews" && method === "GET") change(github.pull);
+      return undefined;
+    }, others);
+    expect(await start(io(github))).toBe(2);
+    expect([report().status, report().code]).toEqual(["refused", code]);
+    expect(github.posts()).toEqual([]);
   });
 
   // GitHub took the review and the answer was lost. Nothing says so at the time, so only the next run can tell.

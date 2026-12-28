@@ -145,8 +145,8 @@ A usage error or anything unexpected, such as a failed GitHub read, prints no li
 
 - `artifact-invalid`: the file is missing, is not a regular file, or does not hold exactly what `phase-a` writes.
 - `artifact-mismatch`: the file is for another repository, pull request, head or tool revision than the ones asked for. Nothing has been read from GitHub at this point.
-- `head-moved` and `base-changed`: the pull request is no longer at the commits the model reviewed, or left them just before posting.
-- `public-scan-unavailable`, `provenance-form`, `identity-hit`, `public-scan-hit` and `not-open`: see "Refusals". A rerun on the same head would end in `provenance-form`, `identity-hit` or `public-scan-hit` again, so the hub will record those three and not run the model on that head again.
+- `head-moved` and `base-changed`: the pull request is no longer at the commits the model reviewed, or left them just before posting. That is checked before and again after the listing of reviews behind `already-reviewed` is read, so only the post itself follows it.
+- `public-scan-unavailable`, `provenance-form`, `identity-hit`, `public-scan-hit` and `not-open`: see "Refusals". `not-open` also covers a pull request closed or merged while the run was going, in `comment-only` mode too. A rerun on the same head would end in `provenance-form`, `identity-hit` or `public-scan-hit` again, so the hub will record those three and not run the model on that head again.
 - `visibility-changed`: the repository was made public or private while the run was going, or GitHub did not say which it is.
 - `already-reviewed`: the App already has a review on this head (see "One review per head").
 
@@ -187,7 +187,7 @@ A refusal exits 2 and posts nothing. The reasons, roughly in the order the tool 
 - The pull request comes from a fork or a deleted repository, or targets a branch other than the repository's default. The head repository must match by name and by id.
 - A file the entry lists in `projectStandards` is missing, empty or only whitespace at the base commit. The message does not name the file.
 - GitHub answers 403 for an issue the pull request closes, or 403 or 404 for that issue's comments. The review would otherwise run without the requirement or the owner's rulings on it. A 404 for the issue itself skips it.
-- The pull request changed under the tool: its head moved or its changed-file count changed while the tool was reading it; or, on a posting run, its head SHA, base branch, base SHA or changed-file count at post time differs from what was reviewed, or the repository was made public or private in between. Nothing is posted.
+- The pull request changed under the tool: its head moved or its changed-file count changed while the tool was reading it; or, on a posting run, its head SHA, base branch, base SHA or changed-file count at post time differs from what was reviewed, or the repository was made public or private or the pull request was closed or merged in between. Nothing is posted.
 - The identity scan cannot be built: the identity file exists but cannot be read or has no `names` key, `.claude.json` exists but is not JSON, or `CLAUDE_CONFIG_DIR` is set but empty or relative.
 - A posting run with no account email to scan for.
 - A posting run from a checkout with uncommitted changes.
@@ -199,7 +199,7 @@ A refusal exits 2 and posts nothing. The reasons, roughly in the order the tool 
 - A posting run when the App already has a review on the head commit (see "One review per head").
 - `--expect-head` was given and the fetched head does not match it. `snapshot` prints nothing, and `review` never reaches the model.
 
-Under `--json`, some refusals carry a fixed `refusalCode` beside their message. `public-scan-unavailable` is decided before the model step. The others come after it: `identity-hit`, `public-scan-hit`, `provenance-form`, `not-open`, `head-moved` and `already-reviewed`. Any other refusal before the model step has no code under `--json`, and neither has a changed base branch, changed-file count or visibility at post time.
+Under `--json`, some refusals carry a fixed `refusalCode` beside their message. `public-scan-unavailable` is decided before the model step. The others come after it: `identity-hit`, `public-scan-hit`, `provenance-form`, `not-open`, `head-moved` and `already-reviewed`. Any other refusal before the model step has no code under `--json`, and neither has a changed base branch, changed-file count or visibility at post time, or a pull request closed or merged after the tool read it.
 
 **The public-repository scan (#146).** It covers the rendered body and the same strings as the identity scan. The refusal names a hit by its number in the list, such as `personal term #3`, and no output carries the term. How a term is matched (`tools/pr-review/public-scan.ts`):
 

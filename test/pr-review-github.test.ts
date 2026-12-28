@@ -705,6 +705,22 @@ describe("GitHubClient as a poster", () => {
     test("a repository private at both reads passes", async () => expect(await postedInto(true, true)).toBe(HEAD));
   });
 
+  // #146: isOpen is read once, at the start of the snapshot.
+  describe("the pull request's state between snapshot and post", () => {
+    const postedInto = async (before: string, after: string | undefined) => {
+      const github = client(fakeGitHub({ pull: pullWith({ state: before }), pullThirdRead: pullWith({ state: after }) }));
+      await github.snapshot();
+      return github.currentHeadSha();
+    };
+
+    test.each<[string, string | undefined]>([["closed", "closed"], ["not said", undefined]])("open, then %s refuses with not-open", async (_name, after) => {
+      await expect(postedInto("open", after)).rejects.toMatchObject({ name: "RefusalError", code: "not-open" });
+    });
+
+    // Whether a review may go to one is runReview()'s decision.
+    test("closed at both reads passes", async () => expect(await postedInto("closed", "closed")).toBe(HEAD));
+  });
+
   // A11.4: a 2xx with a missing or mismatched shape read as posted before this check.
   test("refuses a posted-review response missing an integer id or an html_url", async () => {
     const fake = fakeGitHub();

@@ -295,7 +295,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
   // the post, and retargeting a pull request to another base needs no new commit, so a head-only
   // check let an approval computed against the old base's diff post pinned to a commit whose actual
   // base had already changed.
-  private baseline: { baseRef: string; baseSha: string; changedFiles: number | undefined; isPublic: boolean } | null = null;
+  private baseline: { baseRef: string; baseSha: string; changedFiles: number | undefined; isPublic: boolean; isOpen: boolean } | null = null;
 
   // The policy names every path read at the base commit: the repository's own CI workflow (#318), the
   // per-check workflows beside it (#349), its project standards and its living documents (#146). Each
@@ -365,7 +365,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
     }
     // R11-2: recorded once the base has passed the default-branch check, so currentHeadSha() has
     // something to compare a later read against.
-    this.baseline = { baseRef: defaultBranch, baseSha, changedFiles: pull.changed_files, isPublic };
+    this.baseline = { baseRef: defaultBranch, baseSha, changedFiles: pull.changed_files, isPublic, isOpen: pull.state === "open" };
 
     // A11.2 (1/2): pinned to these exact commits via compare, not the pull request's own moving
     // diff view. A 406 is GitHub's answer for a diff it will not render, a fact about the pull request
@@ -502,6 +502,11 @@ export class GitHubClient implements PrSource, ReviewPoster {
       // change after it, while the post is on its way, is not seen.
       if (pull.base?.repo?.private !== !this.baseline.isPublic) {
         throw new RefusalError("the repository's visibility changed after it was read, or GitHub did not say; nothing was posted, so run the review again", "visibility-changed");
+      }
+      // #146: the snapshot's isOpen is as old as its first request. A pull request that was already closed
+      // then is runReview()'s decision, since a COMMENT may still go to one.
+      if (this.baseline.isOpen && pull.state !== "open") {
+        throw new RefusalError("the pull request was closed or merged after it was read; nothing was posted", "not-open");
       }
     }
     return pull.head?.sha ?? "";
