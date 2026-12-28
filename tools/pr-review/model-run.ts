@@ -4,9 +4,10 @@
 // and tool revision are compared with what the poster was asked to review, and its head and base with
 // the poster's own snapshot. Then the recorded result goes through runReview() like a live run's.
 //
-// A result holds a finished run's output or a failed run's fixed reason. The runner's diagnostic is
-// for the operator's console and can carry a path, so it has no place in the file, and a result that
-// has one is refused.
+// A result holds a finished run's output or a failed run's reason. The phase that writes the file puts a
+// reason of its own or the runner's there, but the phase that reads it cannot tell, so to it the reason
+// is untrusted text of at most 500 characters. The runner's diagnostic is for the operator's console
+// and can carry a path, so it has no place in the file, and a result that has one is refused.
 //
 // Every refusal is fixed text that quotes nothing from the file and never names its path.
 //

@@ -360,6 +360,26 @@ describe("readArtifactFile()", () => {
     expect(refusal(written(repeated))).toContain("repeats a key");
   });
 
+  test("quotes, colons and backslashes inside strings are not keys", () => {
+    const backslash = String.fromCharCode(92);
+    const output = { 'a "key"': 1, text: 'one quote " and then "b": 2', slash: backslash, colon: ":", [`"${backslash}`]: [":", '":'] };
+    const quoted = artifact({ result: { ...OK, output } });
+    expect(readArtifactFile(written(JSON.stringify(quoted)))).toEqual(quoted as any);
+    expect(refusal(written(JSON.stringify(quoted).replace('"colon"', '"slash":1,"colon"')))).toContain("repeats a key");
+  });
+
+  // Longer than a pattern with a repeated group can match, which would throw the count of keys off.
+  describe("with a string of 1.5 million characters", () => {
+    const long = artifact({ result: { ...OK, output: { a: 1, long: "x".repeat(1_500_000) } } });
+
+    test("reads a file that repeats no key", () => expect(readArtifactFile(written(JSON.stringify(long)))).toEqual(long as any));
+
+    // As many repeats as there are keys after the string, so a count that stops there comes out even.
+    test("refuses a repeated key", () => {
+      expect(refusal(written(JSON.stringify(long).replace('"a":1', '"a":0,"a":0,"a":1')))).toContain("repeats a key");
+    });
+  });
+
   test.each([
     ["lists", "[", "]"],
     ["objects", '{"a":', "}"],

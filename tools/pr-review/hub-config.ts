@@ -210,14 +210,14 @@ function reposAt(value: unknown, apps: ReadonlySet<string>): RepoPolicy[] {
 
 // JSON.parse keeps the last of two duplicate keys without a word. Every string literal followed by
 // a colon is a key in valid JSON, so the raw text holding more keys than the parsed tree means a
-// duplicate collapsed somewhere.
+// duplicate collapsed somewhere. With the escapes gone, every quote left opens or closes a string, so
+// splitting there puts what follows each string at the even positions after the first. One pattern for a
+// whole string is not used, because its repeated group stops matching on a very long one.
 function rawKeyCount(raw: string): number {
-  let count = 0;
-  for (const match of raw.matchAll(/"(?:[^"\\]|\\.)*"/g)) {
-    const rest = raw.slice(match.index! + match[0].length);
-    if (/^\s*:/.test(rest)) count++;
-  }
-  return count;
+  return raw
+    .replace(/\\./g, "")
+    .split('"')
+    .filter((part, i) => i > 0 && i % 2 === 0 && /^\s*:/.test(part)).length;
 }
 
 function parsedKeyCount(value: unknown): number {
