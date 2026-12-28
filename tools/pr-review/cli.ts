@@ -383,7 +383,8 @@ export function isCwdInsideRepo(cwd: string, repoRoot: string): boolean {
 // so refusing whenever the cwd itself holds one of those files closes every one of those cases with
 // one readdir, regardless of how the cwd relates to REPO_ROOT. A cwd that cannot be listed (removed,
 // permission denied) refuses too: this function only ever reports a cwd as safe when it can prove
-// nothing is there.
+// nothing is there. Letter case is ignored, because Windows and macOS open BUNFIG.TOML and .ENV under
+// the lowercase names Bun asks for.
 export function cwdHasAutoloadFile(cwd: string): boolean {
   let entries: string[];
   try {
@@ -391,7 +392,10 @@ export function cwdHasAutoloadFile(cwd: string): boolean {
   } catch {
     return true;
   }
-  return entries.some((name) => name === "bunfig.toml" || name.startsWith(".env"));
+  return entries.some((entry) => {
+    const name = entry.toLowerCase();
+    return name === "bunfig.toml" || name.startsWith(".env");
+  });
 }
 
 // A11.7: the diagnostic is the claude child's raw stderr (runner.ts) and can quote a profile path or

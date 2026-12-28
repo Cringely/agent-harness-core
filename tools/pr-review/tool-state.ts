@@ -2,6 +2,7 @@
 // posting run refuses when the checkout has uncommitted changes (pipeline.ts), so a posted review
 // can be traced to the exact code that computed it.
 
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { SHA_RE } from "./types";
 
@@ -42,5 +43,13 @@ export function toolState(root: string = REPO_ROOT, env?: Record<string, string>
   const hiddenIndexBits =
     lsFiles.exitCode !== 0 || lsFiles.stdout.toString().split(/\r?\n/).some((line) => HIDDEN_INDEX_TAG_RE.test(line));
 
-  return { revision, dirty: statusDirty || hiddenIndexBits };
+  // status also leaves out a file ignored by a rule that no commit holds: .git/info/exclude, the user's
+  // core.excludesFile, or an untracked .gitignore that ignores itself. Bun loads an untracked frames.tsx
+  // in place of frames.ts, so such a file can be code this process runs. This listing obeys the root
+  // .gitignore alone, whose own edits the two checks above report.
+  const exclude = existsSync(join(root, ".gitignore")) ? ["--exclude-from=.gitignore"] : [];
+  const others = Bun.spawnSync(["git", "-C", root, "ls-files", "--others", ...exclude], { env, stdout: "pipe", stderr: "pipe" });
+  const locallyIgnored = others.exitCode !== 0 || others.stdout.toString().trim() !== "";
+
+  return { revision, dirty: statusDirty || hiddenIndexBits || locallyIgnored };
 }

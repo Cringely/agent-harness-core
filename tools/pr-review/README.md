@@ -61,7 +61,7 @@ Five commands. `review` and `snapshot` take the key on stdin and mint an install
 
 The working directory matters, and it is why each command names the script by its absolute path. Bun loads `bunfig.toml` and any file whose name starts with `.env` from the current working directory before the tool runs, from that directory only and not from its parents or the script's own directory (measured live on Bun 1.3.14). Run from inside a checkout, a pull request that had merged either file at the repository root would run code in, or redirect the network of, the very process holding the App key, and a refusal issued afterwards cannot undo a preload that already ran. So the working directory must be outside every checkout of this repository, the main clone and any worktree alike, and must contain no `bunfig.toml` and no `.env` file of any suffix. An empty directory kept for the purpose is the simple choice. Both commands check this before reading the key and refuse otherwise, comparing paths after symlinks and junctions are resolved, so a checkout reached through a junction does not slip past. Every repository path the tool needs is resolved from the script's own location, never from where you ran it.
 
-Posting runs come from a clean, up-to-date `master` checkout. `--post` refuses when that checkout has any uncommitted change, untracked files included, and it sees through `assume-unchanged` and `skip-worktree` index bits that would hide an edit from `git status`. Every review body's last line records the commit the reviewer ran from, so a posted review traces to committed code.
+Posting runs come from a clean, up-to-date `master` checkout. `--post` refuses when that checkout has any uncommitted change, untracked files included, and it sees through `assume-unchanged` and `skip-worktree` index bits that would hide an edit from `git status`. An untracked file passes only when the root `.gitignore` covers it. One that `.git/info/exclude`, your own `core.excludesFile` or another `.gitignore` hides still refuses, although `git status` calls the checkout clean, because Bun could load it in place of a reviewer file. `git ls-files --others --exclude-from=.gitignore` lists such files. Every review body's last line records the commit the reviewer ran from, so a posted review traces to committed code.
 
 Exit codes: 0 reviewed or snapshotted, 2 refused with nothing posted, 1 usage or runtime error, including any HTTP failure from GitHub. One exit 1 may have posted; see the end of "Refusals".
 
@@ -181,7 +181,7 @@ All three are the operator's. They read no stdin, and like every other command t
 
 **Before a review.** Those commands will start with `preflight()`, which refuses before any request to GitHub when one of these fails, checked in this order:
 
-- The hub's checkout is at exactly the commit `harness.pin` names, with no uncommitted change, untracked files included.
+- The hub's checkout is at exactly the commit `harness.pin` names, with no uncommitted change. Untracked files count, also one that only a local ignore rule hides (see "Commands").
 - Every harness standards file is there.
 - The `claude` CLI is the pinned release (below).
 - Each App has an id of 1 to 12 digits and an RSA key, the identity declares at least a name or an email, and the public scan has terms.
@@ -223,7 +223,7 @@ Whatever the event, the body lists findings below the floor under their own head
 
 A refusal exits 2 and posts nothing. The reasons, roughly in the order the tool checks them:
 
-- The working directory is inside the checkout the script lives in, compared after symlinks and junctions are resolved, or it contains a `bunfig.toml` or a file whose name starts with `.env`. This is checked before the key is read, and `premerge` and `phase-a` check it too.
+- The working directory is inside the checkout the script lives in, compared after symlinks and junctions are resolved, or it contains a `bunfig.toml` or a file whose name starts with `.env`, in any letter case. This is checked before the key is read, and `premerge` and `phase-a` check it too.
 - No policy covers the repository. That happens when the hub config is invalid anywhere, in this repository's entry or another's, or when it has no entry for the repository. This is also checked before the key is read. The message names neither the file's path nor any repository in it.
 - `--terms` names a list that is missing, unreadable, malformed or empty, holds a blank entry, or repeats a key, or that has no `staleIds` list or one holding anything but commit ids. This is checked before the key is read too, and the message names neither the path nor a term.
 - A console terminal on stdin, refused before anything is read so a key is never typed or echoed. Under Git Bash's mintty a native program sees stdin as a pipe even when the `op read |` was left off, so that case is caught differently: a missing pipe times out after 60 seconds instead of waiting forever. Empty stdin, or text that is not an RSA private key, refuses the same way.

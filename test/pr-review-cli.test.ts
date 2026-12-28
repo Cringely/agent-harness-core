@@ -325,7 +325,8 @@ describe("cwdHasAutoloadFile()", () => {
     });
   });
 
-  test.each([".env", ".env.local", ".env.production"])("a directory holding %s is unsafe", (name) => {
+  // Windows and macOS open a file under any letter case of its name, so the check ignores case.
+  test.each([".env", ".env.local", ".env.production", ".ENV", ".Env.local", "Bunfig.toml", "BUNFIG.TOML"])("a directory holding %s is unsafe", (name) => {
     withTempDir((dir) => {
       writeFileSync(join(dir, name), "");
       expect(cwdHasAutoloadFile(dir)).toBe(true);
