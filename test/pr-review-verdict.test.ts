@@ -887,6 +887,13 @@ describe("cannotVouchPaths(), the floor no repository's policy can lower (#146)"
     (path) => expect(cannotVouchPaths([path], withAdd(["deploy/"]))).toEqual([path]),
   );
 
+  // On a volume that folds case fully, as macOS can, a long s (U+017F) is an s, though lowercasing keeps
+  // it apart. The capital sharp s (U+1E9E) is one that lowercasing alone does bring together with its pair.
+  const LONG_S = String.fromCharCode(0x17f);
+  test.each([`.gitleak${LONG_S}.toml`, `sub/.gitattribute${LONG_S}`, `acce${LONG_S}s/x.ts`, `STRA${String.fromCharCode(0x1e9e)}E/x.ts`])("%s is on the floor under full case folding", (path) =>
+    expect(cannotVouchPaths([path], withAdd(["access/", `stra${String.fromCharCode(0xdf)}e/`]))).toEqual([path]),
+  );
+
   // The names Windows gave .claude, .github, the scan files and CONTRIBUTING.md on a volume with short
   // names on. CL59A6~1 is .claude again, where other names had taken CLAUDE~1 to CLAUDE~4.
   test.each(["CLAUDE~1/settings.json", "claude~1/settings.json", "CLAUDE~12/x", "CL59A6~1/settings.json", "GITHUB~1/workflows/x.yml", "GITLEA~1.TOM", "GITLEA~1", "GITATT~1", "sub/GITATT~1", "CONTRI~1.MD", "CLAUDE~1"])(

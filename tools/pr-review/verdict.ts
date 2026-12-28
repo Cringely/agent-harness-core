@@ -138,13 +138,19 @@ export function workflowJobMatch(workflowText: string, name: string): JobMatch {
   return count === 1 ? "declared" : "ambiguous";
 }
 
+// Lowercase and then uppercase, because lowercasing alone keeps a long s apart from an s, and a volume that
+// folds case fully, as macOS can, does not.
+function foldCase(text: string): string {
+  return text.toLowerCase().toUpperCase();
+}
+
 // #349: an entry ending in "/" is a directory prefix. Any other matches that exact path and everything
 // under it, since the loader cannot tell a slash-less directory from a file and reading it as a file
 // would silently withhold nothing for the directory's contents. Compared without case, which can only
 // withhold more: on a Windows or macOS clone .CLAUDE/settings.json lands in .claude/.
 function cannotVouchMatches(path: string, entry: string): boolean {
-  const folded = path.toLowerCase();
-  const rule = entry.toLowerCase();
+  const folded = foldCase(path);
+  const rule = foldCase(entry);
   if (rule.endsWith("/")) return folded.startsWith(rule);
   return folded === rule || folded.startsWith(`${rule}/`);
 }
@@ -172,8 +178,8 @@ export function cannotVouchPaths(changedFiles: readonly string[], policy: RepoPo
     ...POLICY_PATH_LISTS.flatMap((field) => policyPaths(policy, field) ?? []),
   ];
   return changedFiles.filter((path) => {
-    const segments = path.toLowerCase().split("/");
-    if (segments.at(-1) === ".gitattributes" || segments.some((segment) => SHORT_NAME_SEGMENT.test(segment))) return true;
+    const segments = path.split("/");
+    if (cannotVouchMatches(segments.at(-1)!, ".gitattributes") || segments.some((segment) => SHORT_NAME_SEGMENT.test(segment))) return true;
     return floor.some((entry) => cannotVouchMatches(path, entry));
   });
 }

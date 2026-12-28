@@ -203,6 +203,7 @@ export function loadTerms(path: string): TermsLoad {
 
   let raw: string;
   let parsed: unknown;
+  let repeatsKey: boolean;
   try {
     let fd: number;
     try {
@@ -222,12 +223,14 @@ export function loadTerms(path: string): TermsLoad {
     }
     if (Buffer.byteLength(raw, "utf8") > MAX_TERMS_FILE_BYTES) return { ok: false, reason: "the term file is too large" };
     parsed = JSON.parse(raw);
+    // In here because it walks the parsed value, and nesting deep enough overflows the stack.
+    repeatsKey = hasRepeatedKey(raw, parsed);
   } catch {
     return { ok: false, reason: "the term file cannot be read as JSON" };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, reason: "the term file is not a JSON object" };
   // JSON.parse keeps the last of two "terms" lists, and the first would go unchecked.
-  if (hasRepeatedKey(raw, parsed)) return { ok: false, reason: "the term file repeats a key" };
+  if (repeatsKey) return { ok: false, reason: "the term file repeats a key" };
   const { terms: list, staleIds } = parsed as Record<string, unknown>;
   if (!Array.isArray(list)) return { ok: false, reason: 'the term file has no "terms" array' };
   if (list.length === 0) return { ok: false, reason: "the term list is empty; a list naming nothing checks nothing" };

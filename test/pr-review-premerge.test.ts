@@ -308,6 +308,7 @@ describe("loadTerms()", () => {
     ["malformed JSON", "{ terms: "],
     ["an empty file", ""],
     ["a top-level array", JSON.stringify(["placeholder-project"])],
+    ["nesting too deep to walk", `{"terms":["placeholder-project"],"x":${"[".repeat(32_000)}${"]".repeat(32_000)}}`],
     ["the terms key twice, of which JSON.parse would keep one", '{"terms":["placeholder-project"],"terms":["Example Person"]}'],
   ];
   for (const [label, content] of refusals) {

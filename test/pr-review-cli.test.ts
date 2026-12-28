@@ -1096,7 +1096,7 @@ describe("main(): the repository policy (#146)", () => {
       const { io, calls } = spyIo({ ...withDiff, isPublic: true });
       const result = await capture([...review, "--json", "--terms", writeTerms("no-stale-ids.json", JSON.stringify(content))], io);
       expect(result.code).toBe(2);
-      expect(result.out).toContain("staleIds");
+      expect(JSON.parse(result.out).refusal).toContain('has no "staleIds" list');
       expect(result.out + result.err).not.toMatch(/Private Project|abcdef1|no-stale-ids/);
       expect(calls.stdin).toBe(0);
     });
