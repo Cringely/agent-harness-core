@@ -351,9 +351,9 @@ class GitHubRequests {
 // was counted.
 export class RepoNameError extends Error {}
 
-// What the hub reads to choose what to review (#146). Of the text an author wrote it uses only the names of
-// branches, and it hands on none of those but the base's. Anything it cannot read is an error, never a
-// fact, so a failed read ends as a pull request not reviewed.
+// What the hub reads to choose what to review (#146). Of the text an author can choose it uses only
+// names, of branches, workflow files, jobs and checks, and it hands on none of them but the base branch's.
+// Anything it cannot read is an error, never a fact, so a failed read ends as a pull request not reviewed.
 export class CandidateReader extends GitHubRequests {
   private readonly repo: string;
 

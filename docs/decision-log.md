@@ -411,3 +411,22 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Why: GitHub answers for a repository in any letter case, so selection passed. `phase-a` compares the exact name, so it refused on every pass and used a model run each time.
 - Rejected: taking GitHub's spelling in place of the config's. The config is the operator's, and other checks look entries up by the exact name.
 - Drafted by: coordinator. Decided by: the agent that built it, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: the hub starts `claude` for its version check (#146)
+
+- Choice: `pass` and `pr` start `claude --version` once, before the first request to GitHub, with the allowlisted environment, in an empty directory and with no pull request text. The spec's rule I2 says the process that holds the App key never starts `claude`, and the hub holds the key by then.
+- Why: a release other than the pinned one should stop a pass before a token is minted or a model run counted. The plan puts the check in `preflight()` for that reason. `phase-a` checks again for itself.
+- What I2 keeps apart is still apart. No model runs in the hub or on anything the hub holds, and the hub has read nothing from GitHub when the check runs.
+- Rejected: leaving the check to `phase-a` alone, because each pull request would then use up a counted run to find the same problem. Checking before the secrets are read would keep the rule to the letter, and is left out because the plan names `preflight()` for it.
+- Cost: the program found as `claude` on the operator's `PATH` runs under the same account while the hub holds the key. `phase-a` starts the same program, but holds no key.
+- Flips if: the spec's rule is to hold to the letter. The check then moves in front of the read of the secrets.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, I2.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: a hub refusal names an App by its key in the config (#146)
+
+- Choice: refusals about an App's id or key name the App as the config does, and `refs` prints the same name. The README has the operator pick names that are fit to print.
+- Why: with several Apps the operator has to know whose secret is wrong, and the secret frames carry that name anyway.
+- Rejected: the App's position in the file, as the config reader prints it. The operator's script knows the frames by name.
+- Cost: the plan says a refusal never quotes a config value, and this is the one exception.
+- Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.

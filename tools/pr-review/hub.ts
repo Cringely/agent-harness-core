@@ -17,8 +17,8 @@
 // Every command refuses first when the working directory is one Bun could load code from (BUN-CWD in
 // cli.ts). Exit codes: 0 done, 2 refused, 1 a usage error or anything unexpected. For pass and pr, 0 is
 // every line posted or skipped, 2 at least one refused, 1 at least one error, also when a refusal then stops
-// the command. No message on stderr quotes
-// an argument, a secret, a 1Password reference, a path or the config.
+// the command. No message on stderr quotes an argument, a secret, a 1Password reference or a path. Of the
+// config a refusal quotes at most an App's name, which the README has the operator pick fit to print.
 
 import type { KeyObject } from "node:crypto";
 import { appendFileSync, lstatSync, mkdirSync, mkdtempSync } from "node:fs";

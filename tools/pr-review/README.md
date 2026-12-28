@@ -8,7 +8,7 @@ A run has three parts, and only one of them is a model. The reviewing model (`cl
 
 **Standards.** The model is given the harness standards first, then the project standards.
 
-- The harness standards are the same for every repository: the guardrails template, `core/claude/rules/fix-quality.md`, and the account rules `bounded-review.md` and `security.md` (`HARNESS_STANDARDS_PATHS` in `tools/pr-review/standards.ts`). They are read from the checkout the reviewer runs from, so a pull request cannot change the copy it is reviewed against. For this repository that checkout is a clone of the same one, so a merged change reaches later reviews. A missing or empty one stops the run with exit code 1 before the key is read.
+- The harness standards are the same for every repository: the guardrails template, `core/claude/rules/fix-quality.md`, and the account rules `bounded-review.md` and `security.md` (`HARNESS_STANDARDS_PATHS` in `tools/pr-review/standards.ts`). They are read from the checkout the reviewer runs from, so a pull request cannot change the copy it is reviewed against. For this repository that checkout is a clone of the same one, so a merged change reaches later reviews. A missing or empty one stops the run before any request to GitHub, with exit code 2 from the hub and 1 from every other command.
 - The project standards are the files the repository's hub config entry lists in `projectStandards`, `CONTRIBUTING.md` for this one. They are read at the base commit, so a pull request that edits one is still held to the version it changes. A listed file that is missing, empty or only whitespace there refuses the review.
 
 Only the harness standards sit in the prompt's trusted part. The project standards follow in a block of their own at lower trust, because anyone who can push to the reviewed repository can change them. The prompt tells the model that they may add findings, never drop one or lower its severity, and that the harness standards win on any conflict.
@@ -32,7 +32,7 @@ The reviewer is `none` when no model ran or its session was rejected. A dry run 
 
 ## Setup, once
 
-The App needs exactly `pull_requests: write`, `contents: write`, `metadata: read`, `checks: read`, `issues: read` and `actions: read`. Contents is write because GitHub counts the App's `APPROVE` toward the default ruleset only when the App's installation holds `contents: write`, and it checks that live against the installation rather than the token that posted the review (measured 2026-09-14). Checks is read because listing a commit's check runs on a private repository answers 403 without it (#314). Issues is read for the linked issues a pull request names, and actions for the workflow runs and jobs behind a check. A public repository needs no grant for the check-run or issue reads. Every run reads the App's configured permissions before minting a token and refuses to continue if the App holds anything outside those six, holds a write where the list grants read, or lacks `pull_requests: write`. The installation must be set to selected repositories only: a run refuses before minting when the installation's `repository_selection` is anything but `selected`, so the App's push access never spreads to every repository on the account. Each token is requested under one of two profiles. `post` asks for `pull_requests: write`, and `read` asks for `pull_requests: read`. Both ask for `contents`, `checks`, `issues` and `actions` at read. `review` and `snapshot` use `post` today, because one process still reads the pull request and posts the review. `read` is for the token `phase-a` is handed (see "Phase A"). A token is refused unless it comes back with exactly the permissions its profile asked for, each at the level asked for (GitHub may add `metadata: read`), and scoped to this one repository. Widening the App in the GitHub UI later stops the tool rather than lending it the new reach. The App can read issues but not write them, so the operator files any below-floor finding that qualifies as an issue under "What each event means".
+The App needs exactly `pull_requests: write`, `contents: write`, `metadata: read`, `checks: read`, `issues: read` and `actions: read`. Contents is write because GitHub counts the App's `APPROVE` toward the default ruleset only when the App's installation holds `contents: write`, and it checks that live against the installation rather than the token that posted the review (measured 2026-09-14). Checks is read because listing a commit's check runs on a private repository answers 403 without it (#314). Issues is read for the linked issues a pull request names, and actions for the workflow runs and jobs behind a check. A public repository needs no grant for the check-run or issue reads. Every run reads the App's configured permissions before minting a token and refuses to continue if the App holds anything outside those six, holds a write where the list grants read, or lacks `pull_requests: write`. The installation must be set to selected repositories only: a run refuses before minting when the installation's `repository_selection` is anything but `selected`, so the App's push access never spreads to every repository on the account. Each token is requested under one of two profiles. `post` asks for `pull_requests: write`, and `read` asks for `pull_requests: read`. Both ask for `contents`, `checks`, `issues` and `actions` at read. `review` and `snapshot` use `post` today, because one process still reads the pull request and posts the review. `read` is for the token `phase-a` is handed (see "Phase A") and for the hub's own reads. The hub asks for `post` for the token of `phase-b` alone. A token is refused unless it comes back with exactly the permissions its profile asked for, each at the level asked for (GitHub may add `metadata: read`), and scoped to this one repository. Widening the App in the GitHub UI later stops the tool rather than lending it the new reach. The App can read issues but not write them, so the operator files any below-floor finding that qualifies as an issue under "What each event means".
 
 Every run fails while minting its token, with an HTTP 422 from GitHub and exit code 1, until the App holds `issues: read` and `actions: read` and the installation has accepted both. Add them to the App in the GitHub UI, then accept them on the installation. An App that already holds them is refused by versions of this tool from before the change that asked for them.
 
@@ -182,15 +182,15 @@ Exit codes: 0 when every line is `posted` or `skipped`, 2 when at least one is `
 
 For a tool that merges, exit code 0 is not enough. It has to run `pr` with `--expect-head` and find one line with `status` `posted`, `event` `APPROVE` and `head` equal to the head it will merge. A skipped pull request exits 0 as well.
 
-**Why a pull request is skipped.** The hub leaves such a pull request alone and counts no model run for it. The first of these that holds is the code:
+**Why a pull request is skipped.** The hub leaves such a pull request alone and counts no model run for it. A read that fails shows `unreadable`, whatever else holds. Otherwise the first of the others that holds is the code:
 
+- `unreadable`: the draft state, the checks, the runs behind them or the reviews could not be read. The next pass tries again. The checks and the reviews are not read for a pull request one of the next four codes fits.
 - `not-open`, `draft`, `base-not-default` and `fork`. A pull request from a deleted repository is a `fork` too. `pass` does not list a pull request into another branch at all.
 - `recorded-refusal`: `phase-b` refused this head for a reason a rerun would repeat (see "The store"). A refusal by `phase-a` is printed and never recorded.
 - `already-reviewed`: the App has a review on this head (see "One review per head").
 - `ci-failed`: a required check failed. Nothing is posted, and the next push is looked at again.
 - `ci-pending-or-unbound`: a required check has no result yet, or none that counts (see "Which check results count"). The rule is the one `phase-b` verifies with.
 - `daily-cap`: the repository's `dailyModelRuns` for this UTC day are used up.
-- `unreadable`: the draft state, the checks, the runs behind them or the reviews could not be read. The next pass tries again.
 
 **What refuses and what fails.** A phase that refuses gives a `refused` line with its code (see "Phase A" and "Phase B"). The hub's own codes:
 
@@ -215,7 +215,7 @@ For a tool that merges, exit code 0 is not enough. It has to run `pr` with `--ex
     bun <absolute path>/tools/pr-review/hub.ts init-store --state <absolute path>
     bun <absolute path>/tools/pr-review/hub.ts clear-refusal --state <absolute path> --repo owner/name --head <sha40>
 
-These three read no stdin and call nothing. Like every other command they refuse in a working directory Bun could load code from (see "Commands"). Exit codes: 0 done, 2 refused, 1 a usage error or anything unexpected. An unexpected error prints one fixed line, and no message repeats an argument, a path, a reference or a line of the config.
+These three read no stdin and call nothing. Like every other command they refuse in a working directory Bun could load code from (see "Commands"). Exit codes: 0 done, 2 refused, 1 a usage error or anything unexpected. An unexpected error prints one fixed line, and no message repeats an argument, a path or a reference. Of the config a refusal can name an App, by its key in `apps`, so give each one a name that is fit to print.
 
 - `refs` prints one line for each secret the hub needs, its frame name, a tab and its 1Password reference. A reference is not a secret, but it names your vault and items, so do not paste the output into an issue, a pull request or any other public place.
 - `init-store` creates an empty store in a directory that already exists, outside every checkout. It never replaces a store.
@@ -239,7 +239,7 @@ These three read no stdin and call nothing. Like every other command they refuse
 - The hub's checkout is at exactly the commit `harness.pin` names, with no uncommitted change. Untracked files count, also one that only a local ignore rule hides (see "Commands").
 - Every harness standards file is there.
 - The `claude` CLI is the pinned release (below).
-- Each App has an id of 1 to 12 digits and an RSA key, the identity declares at least a name or an email, and the public scan has terms.
+- Each App has an id of 1 to 12 digits and an RSA key, the identity has its `names` key and declares at least one name or email (`"names": []` with an email is enough), and the public scan has terms.
 - The store opens.
 
 **The pinned CLI.** `CLAUDE_CLI_VERSION` in `tools/pr-review/runner.ts` is the one release the reviewer may run, because a new one can change what a flag means. The installed CLI updates itself, often several times a week, and then `phase-a` refuses with `cli-version`. Its message names the version it found and the version it needs. Keep a private copy of the pinned release:
@@ -356,7 +356,7 @@ The public-repository scan misses a listed term that is broken inside a word by 
 
 Verification reads the reviewed repository's own required checks and CI workflow, never another repository's (#318). They come from the hub config (#146), one operator-only JSON file named with `--config`. `review` and `snapshot` always need `--repo owner/name --config <absolute path>`. No repository has a policy built in, this one included. When a repository's required jobs change, update its entry, because the reviewer demands only the checks the entry lists.
 
-`tools/pr-review/hub-config.example.json` is a complete, valid file. Its one entry is this repository's, and every reference, App and pin in it is a placeholder. To set up, copy it outside every checkout, fill in the placeholders and add an entry for each repository, such as this one:
+`tools/pr-review/hub-config.example.json` is a complete, valid file. Its one entry is this repository's, and every reference, App and pin in it is a placeholder. The App's name there, `reviewer`, shows the kind to pick. That key appears in the hub's refusals and in the output of `refs`, so it must be fit to print, never the name of a client or a private project. To set up, copy it outside every checkout, fill in the placeholders and add an entry for each repository, such as this one:
 
     {
       "repo": "owner/example",
