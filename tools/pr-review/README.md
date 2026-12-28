@@ -120,7 +120,7 @@ The message behind a refusal or an error goes to stderr. It can hold text GitHub
 - `out-path`: `--out` exists already, or its directory is missing, is a link or sits inside a git checkout.
 - `child-input`: stdin is a console, stays open for 60 seconds, or holds anything but a valid input. More than 1,000,000 bytes or a repeated key refuses too.
 - `identity`: the identity check cannot be built, or there is no account email to scan for (see "Refusals").
-- `tool-dirty`: the reviewer's checkout has uncommitted changes, (see "Commands").
+- `tool-dirty`: the reviewer's checkout has uncommitted changes (see "Commands").
 - `cli-version`: the installed `claude` CLI is not the release pinned in `tools/pr-review/runner.ts` (see "The pinned CLI" under "The hub").
 - `project-standards`, `issue-forbidden` and `refused`: the pull request could not be read as described under "Refusals". The first two are a missing project standards file and a linked issue GitHub will not show. `refused` is any other, such as a fork.
 - `expect-head`: the pull request's head is not `--expect-head`.
@@ -207,7 +207,7 @@ For a tool that merges, exit code 0 is not enough. It has to run `pr` with `--ex
 
 **The run directory.** Each review gets a directory of its own under `runs` in the state directory, named by its start time in UTC. It holds the model's answer (`model-run.json`), what each phase wrote to stderr (`phase-a.log`, `phase-b.log`) and the two empty directories the phases ran in. Look in the logs for the message behind a failed or refused phase. The hub never deletes any of it. It holds what the model wrote about repositories that may be private, and the logs can hold text GitHub sent, so keep it out of public places and delete old ones by hand. Nothing reads them again.
 
-**The hub's log.** `runs/hub.log` in the state directory says why a line has the code `installation`, `not-installed`, `repo-name` or `unreadable`. Each covers causes the code alone does not tell apart. The hub adds one JSON object a line, with the time in UTC, the line's `repo`, `pr`, `head` and `code`, and the `message`. Only the file's owner can read it (on Windows it has the permissions of the state directory). Control characters are taken out of the message. The whole message is withheld when it holds eight or more characters in a row, or the whole of something shorter, of anything the secret frames held or of a token the hub sent. The repository's own name and GitHub's address do not count for that. The hub never prints the message, and never shortens or deletes the file.
+**The hub's log.** `runs/hub.log` in the state directory says why a line has the code `installation`, `not-installed`, `repo-name` or `unreadable`. `installation` and `unreadable` each cover causes the code alone does not tell apart. The hub adds one JSON object a line, with the time in UTC, the line's `repo`, `pr`, `head` and `code`, and the `message`. Only the file's owner can read it (on Windows it has the permissions of the state directory). Control characters are taken out of the message. The whole message is withheld when it holds eight or more characters in a row, or the whole of something shorter, of anything the secret frames held or of a token the hub sent. The repository's own name and GitHub's address do not count for that. The hub never prints the message, and never shortens or deletes the file.
 
 **After a crash.** A phase that runs too long is stopped with everything it started, except a process whose own parent has already exited. When the hub itself is killed, its phase keeps running. Check that no `hub.ts` and no `cli.ts phase-a` or `phase-b` process is left, then delete `hub-store.lock` in the state directory and run again. If the crash came during `phase-b`, the review may be there, and the next run finds it and skips the head. The model run of the crashed review stays counted.
 
@@ -253,17 +253,21 @@ The version check and the model run look `claude` up in the same way, and `PATH`
 
 ### Moving the operator's setup to the hub
 
-No live run has gone through the hub yet, and a setup made for the reviewer before it does not work with it. `review-merge` refuses until every step here is done, so do them in one go. All of the files named here stay outside every checkout.
+No live run has gone through the hub yet, and a setup made for the reviewer before it does not work with it. Do every step here in one go, and before anyone runs `review-merge`, because it does not catch every missing one. All of the files named here stay outside every checkout.
+
+- Steps 2 to 8 are checked. While one is missing, `review-merge` refuses with exit 2 before the model runs, and nothing is posted. The check sees a value that is missing or has the wrong form. An App id or key that is only the wrong one ends like step 1, and a wrong `botUserId` shows only after the first post (see "One review per head").
+- Step 1 is not checked beforehand. Without it the hub ends in the error `installation`. Nothing is posted, but `review-merge` exits 4, its code for a run that may have posted.
+- Step 9 is not enforced by anything.
 
 1. **App permissions.** Add `issues: read` and `actions: read` to the App and accept them on each installation (see "Setup, once").
-2. **Checkout.** Bring the clone the reviewer runs from to the head of its default branch.
-3. **Hub config.** Copy `tools/pr-review/hub-config.example.json` and fill in the real references, each repository's entry, and the App's own numeric bot user id as `botUserId`. Set `harness.pin` to the commit the clone is at. Set it again each time the clone moves, because `review-merge` needs the clone at the head of the default branch and the hub needs it at the pin.
+2. **Checkout.** Bring the clone the reviewer runs from to the head of its default branch, and take `appId` out of the publish config at the same time (step 8). From the moment the clone moves, every publish command run from it refuses while a reviewer entry still holds `appId`, `issue create` and `pr create` included. The version from before the hub refuses an entry without it, so neither can go first. The rest of step 8 can wait, because only `review-merge` needs it.
+3. **Hub config.** Copy `tools/pr-review/hub-config.example.json` and fill in the real references, each repository's entry with `mode` set to `comment-only` (the example has `post`), and the App's own numeric bot user id as `botUserId`. Set `harness.pin` to the commit the clone is at. Set it again each time the clone moves, because `review-merge` needs the clone at the head of the default branch and the hub needs it at the pin.
 4. **`staleIds`.** Put a `staleIds` list, empty if there is nothing to list, beside `terms` in the term list the public scan uses. The hub takes that list from the secret `publicScanRef` names, and only with those two keys. A copy of a term file that other tools share refuses while it holds any other key.
 5. **State directory.** Create one and run `init-store` on it.
 6. **Frame script.** Write the script that runs `op read` once for each line `refs` prints and prints every secret in its frame (see "The secrets").
 7. **Pinned `claude`.** Put the folder with the pinned copy first on `PATH` for the process that starts the hub (see "The pinned CLI"). For a merge that process is `review-merge`, which hands the hub its own `PATH`.
 8. **Publish config.** In each reviewer entry of `~/.claude-publish/config.json`, remove `appId`, add `stateDir`, and point `keyCommand` at the frame script and `policyFile` at the hub config (`tools/publish/README.md`, "Setup").
-9. **First run.** Set the entry's `mode` to `comment-only`, run `pr` by hand on one open pull request, and read the review it posts. Then set `mode` to `post`, because `review-merge` never merges a `COMMENT`. That pull request needs a new commit before `review-merge` can take it (see "One review per head").
+9. **First run.** With the entry's `mode` still `comment-only`, run `pr` by hand on one open pull request, and read the review it posts. No command checks that this was done: with an entry left on `post` from the start, `review-merge` could merge a pull request on the hub's first live run. Then set `mode` to `post`, because `review-merge` never merges a `COMMENT`. That pull request needs a new commit before `review-merge` can take it (see "One review per head").
 
 ## What each event means
 
@@ -278,7 +282,7 @@ No live run has gone through the hub yet, and a setup made for the reviewer befo
 - A `COMMENT` counts, the one after a failed model run and the ones of a `comment-only` repository included. So a head reviewed while CI was still running, or before the entry was switched to `post`, gets no `APPROVE` until a new commit is pushed.
 - A dismissed review counts. Otherwise anyone who can dismiss one could have the same commit reviewed over and over until a run approved it.
 
-The App is recognized by the `botUserId` its hub config entry names, so a wrong number there finds nothing. The first post then ends in the error `wrong-bot-user-id`, because GitHub's answer names the account it posted under. Correct the id before the next run, which would otherwise post a second review. Every page of the pull request's reviews is read, and a listing that fails or runs past 900 stops the run with exit 1. Two runs that ask at the same moment can still both post.
+The App is recognized by the `botUserId` its hub config entry names, so a wrong number there finds nothing. The first post then ends in the error `wrong-bot-user-id`, because GitHub's answer names the account it posted under. Correct the id before the next run, which would otherwise post a second review. Every page of the pull request's reviews is read, and nothing is posted when the listing fails or runs past 900. The hub reads it first, before the model runs, and prints a `skipped` line with the code `unreadable`, which leaves its exit code at 0. Only `phase-b` exits 1 over it, when its own look just before posting fails, and the hub's line is then `phase-b-failed`. Two runs that ask at the same moment can still both post.
 
 **Which check results count.** Any workflow in a repository can report a check under any name, so a green check with the right name proves nothing by itself. A `github-actions` check counts only as a job of a workflow run that is this pull request's own CI:
 

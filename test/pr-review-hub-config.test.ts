@@ -310,7 +310,7 @@ describe("parseHubConfig(): refuses", () => {
   });
 
   // Deep nesting can overflow the stack in JSON.parse or in the key count. Any error must still
-  // come back as an invalid-file reason, so --json prints the structured refusal.
+  // come back as an invalid-file reason, so the hub refuses with it rather than on an error nobody expected.
   test("deeply nested arrays under an extra key, rather than throwing", () => {
     const depth = 200_000;
     const raw = `{"version": 1, "repos": [], "extra": ${"[".repeat(depth)}${"]".repeat(depth)}}`;

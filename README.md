@@ -769,9 +769,9 @@ a tripwire against the common direct forms, not enforcement. `gh api` writes, th
 subcommands and shell wrappers such as `bash -c` are not matched, and an agent shell that can mint
 the operator's token can still run `gh pr merge --admin` by one of those routes.
 The review itself runs through the reviewer's hub (`tools/pr-review/hub.ts`). No live run has gone
-through the hub yet, and `review-merge` refuses until the operator has made the changes
+through the hub yet. The operator first has to make the changes
 [`tools/pr-review/README.md`](tools/pr-review/README.md) lists under "Moving the operator's setup to
-the hub". It cannot merge a head the App reviewed in an earlier run.
+the hub", which also says which of them `review-merge` checks. It cannot merge a head the App reviewed in an earlier run.
 [`tools/publish/README.md`](tools/publish/README.md) has the commands and the merge rule.
 CONTRIBUTING.md carries the flow, and says when the administrator bypass is used instead.
 

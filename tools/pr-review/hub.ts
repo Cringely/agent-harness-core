@@ -240,7 +240,7 @@ function newRunDir(hub: Hub): string {
   return mkdtempSync(join(runsDir(hub), `${hub.io.now().toISOString().slice(0, 19).replace(/[-:]/g, "")}Z-`));
 }
 
-// The message behind a line whose code covers several causes, one JSON object a line. It can hold text
+// The message behind a line about something that could not be read, one JSON object a line. It can hold text
 // GitHub sent, so it goes to this file and never to the hub's own output. The repository's name and
 // GitHub's address are left out of the search for a secret: the hub wrote them there itself, and an email
 // address can share eight characters with them. A log that cannot be written stops nothing.

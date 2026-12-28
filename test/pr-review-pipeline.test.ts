@@ -477,8 +477,8 @@ describe("runReview(): refusals post nothing", () => {
   });
 
   // T8-1: reviewerDiagnostic is claude CLI stderr (runner.ts), not model-written, but it can carry
-  // a path and it reaches the outcome on every path, including Task 9's results files and Task 11's
-  // --json output. It is scanned and blanked the same way body and findings are.
+  // a path and it reaches the outcome on every path, including the acceptance
+  // harness's results files. It is scanned and blanked the same way body and findings are.
   test("a reviewer diagnostic carrying an identifying path and email refuses to post and is blanked", async () => {
     const poster = new FakePoster();
     const runner = new FakeRunner({
@@ -498,7 +498,7 @@ describe("runReview(): refusals post nothing", () => {
   // Verification section, but that path never touches output.summary, a finding, or an observed
   // instruction. Deleting the body-only scan term must fail this, since none of the model strings
   // carry the hit.
-  // The outcome goes to stdout under --json, so the reasons that quoted the path are blanked too.
+  // The outcome reaches the acceptance harness's results files, so the reasons that quoted the path are blanked too.
   test("an identity hit that appears only in non-model body text, not in any model-written string", async () => {
     const poster = new FakePoster();
     const source = { snapshot: async () => snapshot({ changedFiles: [".github/workflows/fixture-host.yml"] }) };

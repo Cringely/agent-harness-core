@@ -28,6 +28,14 @@ afterAll(() => {
   rmSync(TMP, { recursive: true, force: true });
 });
 const freshDir = () => mkdtempSync(join(TMP, "d-"));
+const CAN_LINK_FILES = ((): boolean => {
+  try {
+    symlinkSync(import.meta.path, join(freshDir(), "probe"), "file");
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 const PIN = "c".repeat(40);
 const HEAD = "a".repeat(40);
@@ -823,6 +831,17 @@ describe("pass and pr", () => {
         err: "warning: the reason for a line could not be written to hub.log",
         lines: [lineOf({ pr: null, head: null, status: "error", code: "unreadable" })],
       });
+    });
+
+    // Windows lets an account create a link to a file only with a privilege or in Developer Mode.
+    test.skipIf(!CAN_LINK_FILES)("a link in place of the log is not written through (skipped where the account may not create a link to a file)", async () => {
+      const elsewhere = join(freshDir(), "elsewhere.txt");
+      writeFileSync(elsewhere, "as it was");
+      mkdirSync(join(state, "runs"));
+      symlinkSync(elsewhere, LOG(), "file");
+      const { pass } = hub({ answer: on(`/repos/${REPO}/pulls`, () => json({ message: "zebra" }, 503)) });
+      expect((await pass()).err).toBe("warning: the reason for a line could not be written to hub.log");
+      expect(readFileSync(elsewhere, "utf8")).toBe("as it was");
     });
   });
 
