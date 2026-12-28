@@ -212,6 +212,14 @@ describe("parsePhaseB()", () => {
     }
   });
 
+  // What runReview does with a computed event in a comment-only repository.
+  test("takes a report whose event is COMMENT, whatever was computed", () => {
+    for (const computedEvent of ["APPROVE", "REQUEST_CHANGES", "COMMENT"]) {
+      const lowered = report({ event: "COMMENT", computedEvent });
+      expect(parsePhaseB(ended(0, lowered), HEAD)).toEqual(lowered as any);
+    }
+  });
+
   test("takes the error of a review posted under another account, with exit code 1 only", () => {
     const wrong = { status: "error", code: "wrong-bot-user-id" };
     expect(parsePhaseB(ended(1, wrong), HEAD)).toEqual(wrong as any);
@@ -247,6 +255,8 @@ describe("parsePhaseB()", () => {
     ["a count left out", 0, report({ counts: fewerCounts })],
     ["counts that are a list", 0, report({ counts: [] })],
     ["another head", 0, report({ headSha: OTHER })],
+    ["an approval the computed event does not carry", 0, report({ event: "APPROVE", computedEvent: "COMMENT" })],
+    ["an approval over computed requested changes", 0, report({ event: "APPROVE", computedEvent: "REQUEST_CHANGES" })],
   ])("%s is no report", (_name, exitCode, value) => expect(parsePhaseB(ended(exitCode, value), HEAD)).toBeNull());
 });
 

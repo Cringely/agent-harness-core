@@ -309,11 +309,12 @@ describe("review-merge: merges", () => {
     expect(said.join("\n")).toStartWith("refused: the hub config is invalid");
   });
 
-  // Cut short, the hub leaves its lock and perhaps a phase that still posts, so it has to end first.
-  test("gives the hub longer than both of its phases may take together", async () => {
+  // Cut short, the hub leaves its lock and perhaps a phase that still posts, so it has to end first. Its
+  // own checks and requests come on top of the phases, so a limit barely above them would still cut it short.
+  test("gives the hub minutes more than both of its phases may take together", async () => {
     const runner = withReviewer(scenario(), reviewerSays(APPROVE_OUTPUT));
     await reviewMerge(ctx(runner), ARGS);
-    expect(runner.piped[0]!.consumer.timeoutMs).toBeGreaterThan(PHASE_A_TIMEOUT_MS + PHASE_B_TIMEOUT_MS);
+    expect(runner.piped[0]!.consumer.timeoutMs).toBeGreaterThanOrEqual(PHASE_A_TIMEOUT_MS + PHASE_B_TIMEOUT_MS + 5 * 60_000);
   });
 
   test("names the configured identity and token helper on every git call", async () => {
@@ -1158,8 +1159,15 @@ Thanks, Fixture Person.
 
   test("a hub that exited 1 is an after-write stop, whatever its line, and names the line's code", async () => {
     await mayBePosted(reviewerSays("", 1), "exited with an error");
-    for (const code of ["phase-a-failed", "phase-b-failed", "installation", "wrong-bot-user-id"]) await mayBePosted(reviewerSays(unpostedLine("error", code), 1), `(${code})`);
+    for (const code of ["phase-a-failed", "phase-b-failed", "installation"]) await mayBePosted(reviewerSays(unpostedLine("error", code), 1), `(${code})`);
     await mayBePosted(reviewerSays(unpostedLine("skipped", "draft"), 1), "exited with an error");
+  });
+
+  // The hub prints this code only after GitHub accepted the post, and its next run would not see that review.
+  test("a review posted under another account than botUserId is named as posted, with what to correct first", async () => {
+    const message = await mayBePosted(reviewerSays(unpostedLine("error", "wrong-bot-user-id"), 1), "(wrong-bot-user-id)", "the App review on #9");
+    expect(message).toContain("posted under another account than botUserId");
+    expect(message).toContain("Correct botUserId in the hub config before the next run");
   });
 
   // Killing the hub does not end a phase it started, and leaves its lock.

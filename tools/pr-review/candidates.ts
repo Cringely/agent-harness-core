@@ -104,6 +104,8 @@ export function parsePhaseB(
   if (line === null) return null;
   const { status, code, event, computedEvent, counts, reviewId } = line;
   if (!isEvent(event) || !isEvent(computedEvent) || !isCounts(counts) || line.headSha !== expectHead) return null;
+  // runReview (pipeline.ts) posts the computed event or lowers it to COMMENT, so it never reports this.
+  if (event === "APPROVE" && computedEvent !== "APPROVE") return null;
   const common = { event, computedEvent, counts, headSha: expectHead };
   if (exitCode === 0 && status === "posted" && code === null && isWhole(reviewId, 1)) return { status, code, reviewId, ...common };
   if (exitCode === 2 && status === "refused" && isPhaseCode(code) && reviewId === null) return { status, code, reviewId, ...common };

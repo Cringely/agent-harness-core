@@ -178,7 +178,7 @@ The model run is counted first, so a `phase-a` that fails in an outage has used 
 - `code`, the reason, or `null` when a review was posted.
 - `event`, `counts` and `reviewId`, the posted review, the number of its findings at each severity and its id. All three are `null` unless `status` is `posted`. In a `comment-only` repository the event is always `COMMENT`.
 
-No line holds text from a pull request, the model or GitHub. What a phase prints counts only when it is exactly that phase's own output, with a code from a fixed list. Anything else is `phase-a-failed` or `phase-b-failed`.
+No line holds text from a pull request, the model or GitHub. What a phase prints counts only when it is exactly that phase's own output, with a code from a fixed list and no `APPROVE` where the computed event is another. Anything else is `phase-a-failed` or `phase-b-failed`.
 
 Exit codes: 0 when every line is `posted` or `skipped`, 2 when at least one is `refused` and none is `error`, 1 when at least one is `error`. When the command itself stops, on a bad secret, a failed check before a review or a store it cannot write, the reason is on stderr, after the lines of whatever was already done. The exit code is then 2, or 1 when one of those lines is an `error`. A usage error or anything unexpected is 1.
 

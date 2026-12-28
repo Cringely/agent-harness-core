@@ -79,7 +79,7 @@ import type { IdentityLoad } from "../pr-review/identity";
 import { ownerIdentity, reviewerConfig, type OwnerIdentity, type PublishConfig, type ReviewerConfig } from "./config";
 import { AfterWriteError, PublishError, PublishRefusal } from "./errors";
 import { HIDDEN_FILES_NOTE } from "../pr-review/tool-state";
-import { parseRepo } from "../pr-review/types";
+import { WRONG_BOT_USER, parseRepo } from "../pr-review/types";
 import { childEnv, type RunResult, type Runner } from "./exec";
 import { Gh, type ClosingRef, type PrState } from "./gh";
 import { checksSummary, decideMerge, type BypassEvidence, type OwnershipEvidence, type ReviewedLine } from "./merge-decision";
@@ -266,7 +266,7 @@ function assertToolCurrent(ctx: ReviewMergeContext, gh: Gh, owner: OwnerIdentity
 
 const RECHECK = "Check the pull request for a posted review before running again";
 
-// posted says whether the hub's line named a posted review before the run went wrong.
+// posted says whether the hub's line said that a review was posted before the run went wrong.
 type HubEnd = { ok: true; line: PostedLine } | { ok: false; posted: boolean; failure: string };
 
 // One review, through the hub. Nothing can have been posted when a process did not start, when the hub
@@ -288,7 +288,9 @@ async function runHub(ctx: ReviewMergeContext, reviewer: ReviewerConfig, hub: st
   if (run.consumer.spawnError) throw new PublishRefusal("bun could not start the reviewer's hub");
   const { code, stdout, stderr, timedOut } = run.consumer;
   const line = parseHubLine(stdout, { repo, pr, head });
-  const stop = (failure: string): HubEnd => ({ ok: false, posted: line?.status === "posted", failure });
+  // The hub gives this code only once GitHub has accepted the post.
+  const wrongAccount = line?.code === WRONG_BOT_USER;
+  const stop = (failure: string): HubEnd => ({ ok: false, posted: line?.status === "posted" || wrongAccount, failure });
   if (timedOut) {
     return stop(`the hub did not finish in time, and a phase it started may still be running and post. Look for a posted review and for a leftover ${LOCK_FILE} in the state directory before running again`);
   }
@@ -301,6 +303,9 @@ async function runHub(ctx: ReviewMergeContext, reviewer: ReviewerConfig, hub: st
     const reason = /^refused: (.+)$/m.exec(stderr)?.[1];
     const key = run.producerCode !== 0 ? ", and the configured key command failed or was cut off" : "";
     throw new PublishRefusal(`the reviewer's hub refused${reason === undefined ? "" : `: ${stripControlChars(reason).trimEnd()}`}${key}. Nothing was posted or merged`);
+  }
+  if (wrongAccount) {
+    return stop(`the review was posted under another account than botUserId names (${WRONG_BOT_USER}). Correct botUserId in the hub config before the next run, which would otherwise review this head again and post a second review`);
   }
   if (code !== 0) return stop(`the hub exited with an error${line?.code ? ` (${line.code})` : ""}. ${RECHECK}`);
   if (line?.status !== "posted") return stop(`the hub's output is not the line of a posted review. ${RECHECK}`);

@@ -80,7 +80,7 @@ Exit codes:
 - **0** means done.
 - **2** means refused, with nothing new published. The message names a class of problem and never the text that tripped it.
 - **1** means a usage or runtime error.
-- **4** means `review-merge` stopped, by a refusal or an error, after it had already written to GitHub. The message opens with `already written to GitHub:` and lists each write in order (the App review, the bypass reason comment, the merge), then the cause. Look at the pull request before running again. When the App's review is on the list, a second run on the same head refuses at step 7, because a head gets one review ("A head the App already reviewed" below). Push a new commit first, or finish the merge by hand under the rules in CONTRIBUTING.md.
+- **4** means `review-merge` stopped, by a refusal or an error, after it had already written to GitHub. The message opens with `already written to GitHub:` and lists each write in order (the App review, the bypass reason comment, the merge), then the cause. Look at the pull request before running again. When the App's review is on the list, a second run on the same head refuses at step 7, because a head gets one review ("A head the App already reviewed" below), except after `wrong-bot-user-id` (below). Push a new commit first, or finish the merge by hand under the rules in CONTRIBUTING.md.
 
 The hub posts the App's review at step 7 below. These ends of its run cannot have posted one, and `review-merge` then exits 2:
 
@@ -88,7 +88,7 @@ The hub posts the App's review at step 7 below. These ends of its run cannot hav
 - The hub exited 0 or 2 and its line says `refused` or `skipped`. The message names the line's code (`tools/pr-review/README.md`, "The hub").
 - The hub exited 2 and printed no line. The message repeats the reason the hub gave on stderr.
 
-Any other end may have, so every `review-merge` stop from there exits 4, never 2 or 1: a hub that exited 1 or ran out of time, a line that does not parse or is about something else than was asked, a key command that failed beside a hub that exited 0, and an unexpected throw included. The list says that a review may be posted, or, when the hub's line named one, that it is. A hub that ran out of time was killed, and a phase it had started may still be running and post. Look for a review on the pull request and for a leftover `hub-store.lock` in the state directory before you run again ("After a crash" in the reviewer's README).
+Any other end may have, so every `review-merge` stop from there exits 4, never 2 or 1: a hub that exited 1 or ran out of time, a line that does not parse or is about something else than was asked, a key command that failed beside a hub that exited 0, and an unexpected throw included. The list says that a review may be posted, or, when the hub's line said so, that it is. The code `wrong-bot-user-id` says so too: the review was posted under another account than `botUserId` names in the hub config. The hub cannot see that review, so a second run would post another. Correct `botUserId` first. A hub that ran out of time was killed, and a phase it had started may still be running and post. Look for a review on the pull request and for a leftover `hub-store.lock` in the state directory before you run again ("After a crash" in the reviewer's README).
 
 ## Create and edit gates
 
