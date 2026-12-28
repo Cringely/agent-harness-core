@@ -165,7 +165,7 @@ The hub (#146, `tools/pr-review/hub.ts`) is the process that holds the App key a
 2. It mints a second token that can only read and starts `phase-a` with it.
 3. Once `phase-a` has answered that its file is there, it mints a token that can post and starts `phase-b` with it.
 
-The model run is counted first, so a `phase-a` that fails in an outage has used one, and every later pass uses another on the same head until the cap. The hub's checkout is held to the pin again before each review, because a pass can take hours. Moving the checkout during a pass stops it with exit code 2 and a message on stderr.
+The model run is counted first, so a `phase-a` that fails in an outage has used one, and every later pass uses another on the same head until the cap. The hub's checkout is held to the pin again before each review and before the token that can post is minted, because a pass can take hours and each phase starts from what the checkout holds then. Moving the checkout during a pass stops it with exit code 2 and a message on stderr.
 
 **What it prints.** One line of JSON on stdout for each pull request, as soon as it is done, always with these keys and no others:
 
@@ -201,7 +201,7 @@ For a tool that merges, exit code 0 is not enough. It has to run `pr` with `--ex
 
 **The run directory.** Each review gets a directory of its own under `runs` in the state directory, named by its start time in UTC. It holds the model's answer (`model-run.json`), what each phase wrote to stderr (`phase-a.log`, `phase-b.log`) and the two empty directories the phases ran in. Look in the logs for the message behind a failed or refused phase. The hub never deletes any of it. It holds what the model wrote about repositories that may be private, and the logs can hold text GitHub sent, so keep it out of public places and delete old ones by hand. Nothing reads them again.
 
-**After a crash.** A phase that runs too long is stopped with everything it started, but a hub that is itself killed leaves its phase running. Check that no `hub.ts` and no `cli.ts phase-a` or `phase-b` process is left, then delete `hub-store.lock` in the state directory and run again. If the crash came during `phase-b`, the review may be there, and the next run finds it and skips the head. The model run of the crashed review stays counted.
+**After a crash.** A phase that runs too long is stopped with everything it started, except a process whose own parent has already exited. When the hub itself is killed, its phase keeps running. Check that no `hub.ts` and no `cli.ts phase-a` or `phase-b` process is left, then delete `hub-store.lock` in the state directory and run again. If the crash came during `phase-b`, the review may be there, and the next run finds it and skips the head. The model run of the crashed review stays counted.
 
 **The operator's commands.**
 
@@ -279,7 +279,7 @@ A refusal exits 2 and posts nothing. The reasons, roughly in the order the tool 
 - The App holds a permission outside the allowlist, holds a write where the list grants read, or lacks `pull_requests: write`. The installation's `repository_selection` is not `selected`. The minted token does not hold exactly the permissions its profile asked for, or is not scoped to exactly this repository. A missing `issues: read` or `actions: read` fails earlier, with a 422 and exit code 1 (see "Setup, once").
 - The pull request comes from a fork or a deleted repository, or targets a branch other than the repository's default. The head repository must match by name and by id.
 - A file the entry lists in `projectStandards` is missing, empty or only whitespace at the base commit. The message does not name the file.
-- GitHub answers 403 for an issue the pull request closes, or 403 or 404 for that issue's comments. The review would otherwise run without the requirement or the owner's rulings on it. A 404 for the issue itself skips it.
+- GitHub answers 403 for an issue the pull request closes, or 403 or 404 for that issue's comments. The review would otherwise run without the requirement or the owner's rulings on it. A 404 for the issue itself, or the 410 of a deleted one, skips it.
 - The pull request changed under the tool: its head moved or its changed-file count changed while the tool was reading it; or, on a posting run, its head SHA, base branch, base SHA or changed-file count at post time differs from what was reviewed, or the repository was made public or private or the pull request was closed or merged in between. Nothing is posted.
 - The identity scan cannot be built: the identity file exists but cannot be read or has no `names` key, `.claude.json` exists but is not JSON, or `CLAUDE_CONFIG_DIR` is set but empty or relative.
 - A posting run with no account email to scan for.

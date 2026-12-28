@@ -376,3 +376,13 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Cost: model output about private repositories stays on the operator's disk until it is deleted by hand. The state directory is outside every checkout.
 - Flips if: the stage 2 container runs unattended. It would then need a limit on their age.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: a deleted linked issue is skipped (#146)
+
+- Choice: a 410 for an issue the pull request closes skips that issue, as a 404 already does, and the review runs without it.
+- Why: GitHub documents 410 for a deleted issue. Taken as a failed read, it failed `phase-a` on every pass, and each of those failures used one of the repository's `dailyModelRuns`, until no other pull request there could be reviewed that day.
+- Rejected: a refusal. `issue-forbidden` is not a refusal the store records, so the head would still use a run on every pass.
+- Cost: an issue read before it was deleted is no longer seen by the next review.
+- Unproven: the 410 itself. It is GitHub's documented answer, and no live capture exists. A repository with its issues turned off may answer 410 as well, and its issues would then be skipped too. Only an administrator of the repository can delete an issue or turn them off.
+- Flips if: an enrolled repository needs reviews to stop while its issues are turned off.
+- Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.

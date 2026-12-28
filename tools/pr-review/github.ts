@@ -519,13 +519,14 @@ export class GitHubClient extends GitHubRequests implements PrSource, ReviewPost
     }
     const { headFiles, omittedFiles } = selectHeadFiles(candidates);
 
-    // A 404 on the issue skips it, because the number may name nothing. A 403 does not say that, so
-    // it refuses rather than reviewing without a requirement that may exist. So does a 403 or 404 on
-    // the comments of an issue just read, since the repository owner's rulings are in them.
+    // A 404 on the issue skips it, because the number may name nothing, and so does the 410 of a deleted
+    // one, which would otherwise fail every review of this pull request. A 403 does not say that, so it
+    // refuses rather than reviewing without a requirement that may exist. So does a 403 or 404 on the
+    // comments of an issue just read, since the repository owner's rulings are in them.
     const linkedIssues: IssueText[] = [];
     for (const number of linkedIssueNumbers(pull.body ?? "")) {
       const response = await this.request("GET", `/repos/${repo}/issues/${number}`, "application/vnd.github+json");
-      if (response.status === 404) continue;
+      if (response.status === 404 || response.status === 410) continue;
       if (response.status === 403) throw new RefusalError(LINKED_ISSUE_UNREADABLE, "issue-forbidden");
       if (!response.ok) throw new Error(await describeFailure("GET", `/repos/${repo}/issues/${number}`, response));
       const issue = (await response.json()) as { title?: string; body?: string | null; pull_request?: unknown };

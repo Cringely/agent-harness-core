@@ -452,8 +452,9 @@ describe("GitHubClient.snapshot()", () => {
     expect(snap.linkedIssues[0]!.body).not.toContain("drive-by instruction");
   });
 
-  test("a linked issue answering 404 is skipped", async () => {
-    expect((await client(fakeGitHub({ issueStatus: 404 })).snapshot()).linkedIssues).toEqual([]);
+  // GitHub answers 410 for an issue that was deleted.
+  test.each([404, 410])("a linked issue answering %d is skipped", async (issueStatus) => {
+    expect((await client(fakeGitHub({ issueStatus })).snapshot()).linkedIssues).toEqual([]);
   });
 
   // Reviewing without the requirement, or without the owner's rulings on it, would approve against

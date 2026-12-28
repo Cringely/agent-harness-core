@@ -259,6 +259,8 @@ async function runPhases(hub: Hub, policy: RepoPolicy, pr: number, head: string)
   const a = parsePhaseA(await run("phase-a", await mint(hub, policy, "read")));
   if (a === null) return unposted(target, "error", "phase-a-failed");
   if (a.status === "refused") return refused(a.code);
+  // Again: the model run can take many minutes, and phase B is whatever code the checkout holds now.
+  requirePinnedCheckout(config, io);
   // The token that can post exists only from here on. The file itself is phase B's to check: it holds text
   // the model wrote, and this process holds the key, so it does not read it.
   const b = parsePhaseB(await run("phase-b", await mint(hub, policy, "post")), head);

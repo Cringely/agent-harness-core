@@ -582,18 +582,22 @@ describe("pass and pr", () => {
   });
 
   // A pass can run for hours, and a phase starts from whatever the checkout then holds.
-  test.each<[string, { revision: string; dirty: boolean }]>([
-    ["leaves the pin", { revision: "d".repeat(40), dirty: false }],
-    ["gets an uncommitted change", { revision: PIN, dirty: true }],
-  ])("a checkout that %s during a pass stops it, and frees the store", async (_name, later) => {
+  const moved = { revision: "d".repeat(40), dirty: false };
+  const edited = { revision: PIN, dirty: true };
+  test.each<[string, string, { revision: string; dirty: boolean }, unknown[]]>([
+    ["leaves the pin", "end b1", moved, [postedLine(1)]],
+    ["gets an uncommitted change", "end b1", edited, [postedLine(1)]],
+    ["leaves the pin", "end a1", moved, []],
+    ["gets an uncommitted change", "end a1", edited, []],
+  ])("a checkout that %s after %s stops the pass before another phase or post token, and frees the store", async (_name, step, later, printed) => {
     const { pass } = hub({
       repos: { [REPO]: [{ number: 1 }, { number: 2 }] },
-      over: { toolState: () => (log.includes("end b1") ? later : { revision: PIN, dirty: false }) },
+      over: { toolState: () => (log.includes(step) ? later : { revision: PIN, dirty: false }) },
     });
     const { code, lines, err } = await pass();
-    expect([code, lines]).toEqual([2, [postedLine(1)]]);
+    expect([code, lines]).toEqual([2, printed]);
     expect(err).toStartWith("refused: ");
-    expect(log).not.toContain("start a2");
+    expect(log.slice(log.indexOf(step) + 1).filter((next) => next !== "mint read")).toEqual([]);
     expect(existsSync(join(state, LOCK_FILE))).toBe(false);
   });
 
