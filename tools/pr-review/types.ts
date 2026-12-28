@@ -69,8 +69,8 @@ export interface PrSnapshot {
   // False when the source could not list every changed file (GitHub lists at most 3,000). A review
   // that did not see every file may reject on what it saw but never approves.
   changedFilesComplete: boolean;
-  // The entries of changedFiles the diff does not show whole, by its own lines and by the line counts
-  // in the changed-file listing (diff-coverage.ts), all of them when the diff is null. The reviewer was
+  // The entries of changedFiles the diff does not show whole, by its own lines and by the line counts and
+  // status in the changed-file listing (diff-coverage.ts), all of them when the diff is null. The reviewer was
   // not shown all of these changes. An empty list does not prove it was shown every other one: a binary
   // file's section carries no content. The opening comment of diff-coverage.ts has the full list.
   uncoveredDiffPaths: string[];

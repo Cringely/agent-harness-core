@@ -141,7 +141,7 @@ describe("LocalGitSource.snapshot()", () => {
     const sections = `${git(dir, "diff", "--no-renames", from, to)}\n`.split(/^(?=diff --git )/m);
     const listing = git(dir, "diff", "--no-renames", "--numstat", "-z", from, to).split("\0").filter(Boolean).map((entry) => {
       const [added, deleted, ...name] = entry.split("\t");
-      return { names: [name.join("\t")], added: Number(added), deleted: Number(deleted) };
+      return { names: [name.join("\t")], added: Number(added), deleted: Number(deleted), removed: ["foo", 'quo"te'].includes(name.join("\t")) };
     });
     const names = listing.flatMap((file) => file.names);
     expect([...names].sort()).toEqual(changed);
@@ -196,6 +196,18 @@ describe("LocalGitSource.snapshot()", () => {
     expect([...snap.changedFiles].sort()).toEqual(Object.keys(contents).sort());
     expect(snap.diff!.split("diff --git a/to-link.txt b/to-link.txt\n").length).toBe(3);
     expect(snap.diff).toContain("rename from before.txt\n");
+    expect(snap.uncoveredDiffPaths).toEqual([]);
+  });
+
+  test("a removed file is covered when it ends the diff", async () => {
+    const { dir } = makeRepo();
+    write(dir, "z.ts", "z\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "m");
+    git(dir, "rm", "-q", "z.ts");
+    git(dir, "commit", "-q", "-m", "m");
+    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot();
+    expect(snap.changedFiles).toEqual(["z.ts"]);
     expect(snap.uncoveredDiffPaths).toEqual([]);
   });
 

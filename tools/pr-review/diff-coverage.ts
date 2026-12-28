@@ -4,11 +4,20 @@
 // file whose section holds less than its own lines announce, and a file whose sections do not add and
 // delete as many lines as the listing says.
 //
-// Covered does not mean the content was shown: for a binary file git writes only that it differs. The
-// counts do not reach a binary or an empty file either, so two cuts still pass: one before the index
-// line of a binary file that was also renamed or changed mode, and one between the deletion and the creation that git
-// writes for a type change, when the new file is binary or empty. So does a cut that takes only the
-// note that a file's last line has no newline.
+// Covered does not mean the content was shown: for a binary file git writes only that it differs.
+//
+// A cut takes the end of a diff, so what is left can be the start of a longer section. Where the counts
+// cannot tell, because the listing gives a binary or an empty file 0 and 0, the file is uncovered: one
+// whose mode change ends the diff, and one the diff only deletes when the listing does not call it
+// removed, which is the first half of a type change. The cost is a whole diff that ends in a mode
+// change alone, which withholds approval.
+//
+// Three cuts still pass, because the whole diffs they look like are too common to withhold on:
+// - Before the index line of a renamed binary file that git calls 100% similar, which it does when
+//   the same blocks are in another order. What is left reads as a pure rename.
+// - Before the "Binary files" line of a new or deleted binary file whose short object name is the one
+//   of the empty file.
+// - Before the note that a file's last line has no newline.
 //
 // GitHub's listing and its compare diff gave the same counts for all 1,515 files of this repository's
 // latest 200 pull requests (read 2026-12-28, added, modified and removed files only). Neither a rename
@@ -114,10 +123,16 @@ function sectionCounts(lines: readonly string[]): LineCounts | null {
   return hunks.length > 0 && oldLeft === 0 && newLeft === 0 ? counted : null;
 }
 
+interface ShownFile extends LineCounts {
+  // No section of it does anything but delete it. Git writes a type change as a deletion and then a
+  // creation under the same name.
+  onlyDeleted: boolean;
+}
+
 // Every file name the diff's headers show, the changed file itself or both names of a rename, with the
 // lines counted over all its sections, less any that has a section cut short.
-export function diffHeaderPaths(diff: string): Map<string, LineCounts> {
-  const shown = new Map<string, LineCounts>();
+export function diffHeaderPaths(diff: string): Map<string, ShownFile> {
+  const shown = new Map<string, ShownFile>();
   const cutShort = new Set<string>();
   // Git ends every line it writes, so a last line without its newline was cut.
   const ended = diff.endsWith("\n");
@@ -128,15 +143,18 @@ export function diffHeaderPaths(diff: string): Map<string, LineCounts> {
   const sections = `\n${ended ? diff.slice(0, -1) : diff}`.split(`\n${HEADER}`).slice(1);
   for (const [i, section] of sections.entries()) {
     const [header = "", ...lines] = section.split("\n");
-    const counts = ended || i < sections.length - 1 ? sectionCounts(lines) : null;
+    const last = i === sections.length - 1;
+    const cut = last && (!ended || lines.at(-1)?.startsWith("new mode "));
+    const counts = cut ? null : sectionCounts(lines);
+    const deletes = lines[0]?.startsWith("deleted file mode ") === true;
     const cover = (name: string | null) => {
       if (name === null || name.includes(REPLACEMENT_CHARACTER)) return;
       if (counts === null) {
         cutShort.add(name);
         return;
       }
-      const { added, deleted } = shown.get(name) ?? { added: 0, deleted: 0 };
-      shown.set(name, { added: added + counts.added, deleted: deleted + counts.deleted });
+      const { added, deleted, onlyDeleted } = shown.get(name) ?? { added: 0, deleted: 0, onlyDeleted: true };
+      shown.set(name, { added: added + counts.added, deleted: deleted + counts.deleted, onlyDeleted: onlyDeleted && deletes });
     };
     const moves = lines.flatMap((line) => {
       const move = /^(rename from|rename to|copy from|copy to) (.*)$/s.exec(line);
@@ -162,15 +180,17 @@ export interface ListedFile {
   // leaves the file uncovered.
   added: unknown;
   deleted: unknown;
+  // Whether the listing says the file is gone, which a type change is not.
+  removed: boolean;
 }
 
 // The names of the listed files that the diff does not show whole.
 export function uncoveredDiffPaths(diff: string | null, listing: readonly ListedFile[]): string[] {
   const shown = diffHeaderPaths(diff ?? "");
-  return listing.flatMap(({ names, added, deleted }) =>
+  return listing.flatMap(({ names, added, deleted, removed }) =>
     names.filter((name) => {
       const counts = shown.get(name);
-      return counts === undefined || counts.added !== added || counts.deleted !== deleted;
+      return counts === undefined || counts.added !== added || counts.deleted !== deleted || (counts.onlyDeleted && !removed);
     }),
   );
 }

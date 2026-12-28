@@ -223,7 +223,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
       const files = await this.json<FileData[]>("GET", `/repos/${repo}/pulls/${pr}/files?per_page=${PER_PAGE}&page=${page}`);
       for (const file of files) {
         const names = typeof file.previous_filename === "string" ? [file.filename, file.previous_filename] : [file.filename];
-        listing.push({ names, added: file.additions, deleted: file.deletions });
+        listing.push({ names, added: file.additions, deleted: file.deletions, removed: file.status === "removed" });
         if (file.status === "removed") removed.add(file.filename);
       }
       if (files.length < PER_PAGE) break;
