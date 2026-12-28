@@ -234,3 +234,11 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Cost: a pull request whose newest run was canceled that early cannot get `APPROVE` until a later run passes.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, `requiredChecks`.
 - Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
+
+## 2026-12-28: which files the reviewer sends as harness standards (#146)
+
+- Choice: the harness standards are the spec's list: the guardrails template, the core `fix-quality.md`, and the account `bounded-review.md` and `security.md`, read from the reviewer's own checkout.
+- Why: the plan named `account/claude/rules/fix-quality.md`, which does not exist. A missing harness standard stops every review, so the plan as written would have stopped all of them.
+- Rejected: skipping a missing file, because a review without its standards would still be able to approve.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Configuration schema.
+- Drafted by: coordinator. Decided by: coordinator, following the approved spec.

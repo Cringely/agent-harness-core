@@ -78,7 +78,8 @@ export const RUN_TIMEOUT_MS = 20 * 60 * 1000;
 // A session still loading built-ins after that is refused rather than chased.
 export const MAX_ATTEMPTS = 3;
 
-// The claude release the reviewer is meant to run, checked by checkClaudeVersion(). A new release can
+// The claude release the reviewer is meant to run. Not enforced yet: nothing calls
+// checkClaudeVersion() until the hub's preflight lands (#146). A new release can
 // change what a flag means, or make --bare the default for -p, which skips the stored login. Before raising
 // this, check that claudeArgs() still passes no --bare and that the login still works.
 export const CLAUDE_CLI_VERSION = "2.1.358";
