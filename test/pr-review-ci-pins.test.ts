@@ -119,6 +119,15 @@ describe("parseUses()", () => {
     expect(parseUses("runs: { using: node24, main: index.js }")).toEqual([]);
   });
 
+  // Written as the docker:// form of the same image, so no value can be read as an action or a path.
+  test("reads a job's container and its services' images", () => {
+    expect(parseUses("jobs: { a: { container: 'node:22' } }")).toEqual(["docker://node:22"]);
+    expect(parseUses("jobs: { a: { container: { image: 'node:22', env: { image: x } } } }")).toEqual(["docker://node:22"]);
+    expect(parseUses("jobs: { a: { services: { db: { image: 'postgres:18' }, __proto__: { image: 'redis:8' } } } }").sort()).toEqual(["docker://postgres:18", "docker://redis:8"]);
+    expect(parseUses("jobs: { a: { container: '', services: {} } }")).toEqual(["docker://"]);
+    expect(parseUses("x-c: &c { image: 'node:22' }\njobs: { a: { container: *c }, b: { container: { <<: *c } } }")).toEqual(["docker://node:22", "docker://node:22"]);
+  });
+
   test("reads through an alias, a merge key and a job named like an object's prototype", () => {
     expect(parseUses("jobs:\n  a: { steps: &s [{ uses: x/y@v1 }] }\n  b: { steps: *s }\n")).toContain("x/y@v1");
     expect(parseUses("x-step: &s { uses: x/y@v1 }\njobs: { a: { steps: [{ <<: *s, name: n }] } }")).toEqual(["x/y@v1"]);
@@ -140,8 +149,38 @@ describe("parseUses()", () => {
     ["a list as a reference", "jobs: { a: { uses: [x/y@v1] } }"],
     ["runs that is not a mapping", "runs: docker"],
     ["a docker image that is not a string", "runs: { using: docker, image: [x] }"],
+    ["a blank container", "jobs: { a: { container: } }"],
+    ["a container that is a number", "jobs: { a: { container: 1.0 } }"],
+    ["a container that is a list", "jobs: { a: { container: [x] } }"],
+    ["a container with no image", "jobs: { a: { container: { env: {} } } }"],
+    ["a container image that is not a string", "jobs: { a: { container: { image: [x] } } }"],
+    ["blank services", "jobs: { a: { services: } }"],
+    ["services that are an expression", "jobs: { a: { services: '${{ x }}' } }"],
+    ["services that are a list", "jobs: { a: { services: [{ image: x }] } }"],
+    ["a service that is a string", "jobs: { a: { services: { db: 'postgres:18' } } }"],
+    ["a service with no image", "jobs: { a: { services: { db: { ports: [] } } } }"],
+    ["a service image that is a number", "jobs: { a: { services: { db: { image: 18 } } } }"],
+    ["a wrongly cased jobs", "Jobs: { a: { uses: x/y@v1 } }\nruns: {}"],
+    ["a wrongly cased runs", "jobs: {}\nRUNS: { using: composite }"],
+    ["a job's wrongly cased uses", "jobs: { a: { Uses: x/y@v1 } }"],
+    ["a job's wrongly cased steps", "jobs: { a: { Steps: [{ uses: x/y@v1 }] } }"],
+    ["a job's wrongly cased container", "jobs: { a: { Container: 'node:22' } }"],
+    ["a job's wrongly cased services", "jobs: { a: { SERVICES: { db: { image: x } } } }"],
+    ["a step's wrongly cased uses", "jobs: { a: { steps: [{ uSes: x/y@v1 }] } }"],
+    ["a wrongly cased key beside the right one", `jobs: { a: { steps: [{ uses: '${PINNED}', USES: x/y@v1 }] } }`],
+    ["a wrongly cased key from a merge", "x-s: &s { Uses: x/y@v1 }\njobs: { a: { steps: [{ <<: *s }] } }"],
+    ["a container's wrongly cased image", `jobs: { a: { container: { image: 'node@${DIGEST}', Image: x } } }`],
+    ["a service's wrongly cased image", `jobs: { a: { services: { db: { image: 'node@${DIGEST}', Image: x } } } }`],
+    ["a wrongly cased using", "runs: { Using: docker, image: 'docker://alpine:3.20' }"],
+    ["a composite action's wrongly cased steps", "runs: { using: composite, Steps: [{ uses: x/y@v1 }] }"],
+    ["a docker action's wrongly cased image", "runs: { using: docker, image: Dockerfile, Image: 'docker://alpine:3.20' }"],
     ["nesting too deep to parse", `jobs: ${"[".repeat(50_000)}`],
   ])("throws on %s", (_label, text) => expect(() => parseUses(text)).toThrow());
+
+  test("a name the author chooses and a key this does not read may have any case", () => {
+    const text = `Name: n\njobs: { Uses: { Env: { USES: x }, services: { IMAGE: { image: 'node:22' } }, steps: [{ uses: '${PINNED}', with: { Uses: x } }] } }`;
+    expect(parseUses(text)).toEqual([PINNED, "docker://node:22"]);
+  });
 
   // The runner ends the comment at the first three and runs the step after them. A NUL shows a UTF-16
   // file, which the runner decodes as one. Bun reads on, so the step would go unseen.
@@ -197,6 +236,26 @@ describe("collectPinProblems()", () => {
 
   test("a local docker action whose runs.image is a tagged docker:// image is unpinned", async () => {
     const files = { [CI]: job("./image"), "image/action.yml": 'runs: { using: docker, image: "docker://alpine:3.20" }' };
+    expect(await scan(files)).toEqual([`${CI}: ${NO_DIGEST}`]);
+  });
+
+  describe.each([
+    ["a container", (image: string) => `{ container: ${JSON.stringify(image)} }`],
+    ["a container's image", (image: string) => `{ container: { image: ${JSON.stringify(image)} } }`],
+    ["a service's image", (image: string) => `{ services: { db: { image: ${JSON.stringify(image)} } } }`],
+  ])("%s", (_label, body) => {
+    test.each([`alpine@${DIGEST}`, `ghcr.io/owner/image:3.20@${DIGEST}`, `localhost:5000/image@${DIGEST}`])("%s passes", async (image) => {
+      expect(await scan({ [CI]: `jobs: { a: ${body(image)} }` })).toEqual([]);
+    });
+
+    // The last ones would pass, or be looked for as a file, if a container were read as `uses` is.
+    test.each(["alpine", "alpine:3.20", "", "${{ matrix.image }}", `\${{ matrix.image }}@${DIGEST}`, "docker://alpine:3.20", PINNED, "./", "./setup"])("%j has no digest", async (image) => {
+      expect(await scan({ [CI]: `jobs: { a: ${body(image)} }`, "setup/action.yml": composite(PINNED) })).toEqual([`${CI}: ${NO_DIGEST}`]);
+    });
+  });
+
+  test("a container in a local reusable workflow is found", async () => {
+    const files = { [CI]: "jobs:\n  a:\n    uses: ./.github/workflows/inner.yml\n", ".github/workflows/inner.yml": "jobs: { a: { container: 'node:22' } }" };
     expect(await scan(files)).toEqual([`${CI}: ${NO_DIGEST}`]);
   });
 
@@ -296,6 +355,14 @@ describe("collectPinProblems()", () => {
   test("this repository's own test.yml is fully pinned", async () => {
     const read = (p: string) => Promise.resolve(existsSync(join(REPO_ROOT, p)) ? readFileSync(join(REPO_ROOT, p), "utf8") : null);
     expect(await collectPinProblems(read, ".github/workflows/test.yml")).toEqual([]);
+  });
+
+  test("that same text with a tagged container added to its first job is not", async () => {
+    const text = readFileSync(join(REPO_ROOT, ".github/workflows/test.yml"), "utf8");
+    const changed = text.replace(/^( *)runs-on: .*/m, "$&\n$1container: alpine:3.20");
+    expect(changed).not.toBe(text);
+    expect(await scan({ [CI]: text })).toEqual([]);
+    expect(await scan({ [CI]: changed })).toEqual([`${CI}: ${NO_DIGEST}`]);
   });
 });
 

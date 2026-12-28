@@ -6,11 +6,12 @@
 // follow or read is a problem, never a clean result, and a problem string names the configured
 // workflow, a fixed reason and a count, never text from the files.
 //
-// Not covered: a job's `container` and `services` images, a Dockerfile's base image, what a `run`
-// line downloads, what a pinned external action or workflow itself refers to, and a local path that a
-// second checkout step put in the workspace, where the repository's own file is read instead.
-// A key that is duplicated or wrongly cased (`Uses`) is also not looked for: that relies on GitHub
-// refusing the file, which is an assumption and was not checked live.
+// Not covered: a Dockerfile's base image, what a `run` line downloads, what a container's `options`
+// add to the docker command, what a pinned external action or workflow itself refers to, and a local
+// path that a second checkout step put in the workspace, where the repository's own file is read
+// instead. A duplicated key is not looked for either. Bun keeps the last one and does not say so, but
+// the runner's own reader refuses the file: read in its source for action files (actions/runner main,
+// 2026-12-28), not run, and assumed the same for workflow files.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -67,8 +68,11 @@ export function localTargets(uses: readonly string[]): string[] {
   return uses.map(classify).flatMap((reference) => (reference.kind === "local" ? [reference.target] : []));
 }
 
-function mapping(value: unknown): Record<string, unknown> {
+// `reads` is every key the caller looks up in this mapping, all lowercase. One written in another case
+// throws, because whether GitHub would read it as the key was not checked.
+function mapping(value: unknown, reads: readonly string[] = []): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("expected a YAML mapping");
+  if (Object.keys(value).some((key) => !reads.includes(key) && reads.includes(key.toLowerCase()))) throw new Error("expected a key in lowercase");
   return value as Record<string, unknown>;
 }
 
@@ -88,22 +92,31 @@ export function parseUses(yamlText: string): string[] {
     if (typeof uses !== "string") throw new Error("expected a reference to be a string");
     found.push(uses);
   };
+  // A container is named without the docker:// a step needs. Putting it in front makes an image the
+  // only thing the value can be read as. An empty string is reported too, because whether GitHub takes
+  // one to mean no container was not checked.
+  const addImage = (image: unknown) => {
+    if (typeof image !== "string") throw new Error("expected an image to be a string");
+    found.push(`docker://${image}`);
+  };
   const addSteps = (steps: unknown) => {
     if (steps === undefined) return;
     if (!Array.isArray(steps)) throw new Error("expected steps to be a list");
-    for (const step of steps.map(mapping)) if (step.uses !== undefined) add(step.uses);
+    for (const step of steps.map((value) => mapping(value, ["uses"]))) if (step.uses !== undefined) add(step.uses);
   };
 
-  const file = mapping(Bun.YAML.parse(yamlText));
+  const file = mapping(Bun.YAML.parse(yamlText), ["jobs", "runs"]);
   if (file.jobs === undefined && file.runs === undefined) throw new Error("expected jobs or runs");
   if (file.jobs !== undefined) {
-    for (const job of Object.values(mapping(file.jobs)).map(mapping)) {
+    for (const job of Object.values(mapping(file.jobs)).map((value) => mapping(value, ["uses", "steps", "container", "services"]))) {
       if (job.uses !== undefined) add(job.uses);
       addSteps(job.steps);
+      if (job.container !== undefined) addImage(typeof job.container === "string" ? job.container : mapping(job.container, ["image"]).image);
+      if (job.services !== undefined) for (const service of Object.values(mapping(job.services))) addImage(mapping(service, ["image"]).image);
     }
   }
   if (file.runs !== undefined) {
-    const runs = mapping(file.runs);
+    const runs = mapping(file.runs, ["using", "steps", "image"]);
     addSteps(runs.steps);
     // The other form of image is a path to a local Dockerfile.
     if (String(runs.using).toLowerCase() === "docker" && (typeof runs.image !== "string" || /^docker:\/\//i.test(runs.image))) add(runs.image);

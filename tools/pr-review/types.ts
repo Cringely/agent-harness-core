@@ -120,8 +120,10 @@ export interface PrSnapshot {
   // False when the source could not list every changed file (GitHub lists at most 3,000). A review
   // that did not see every file may reject on what it saw but never approves.
   changedFilesComplete: boolean;
-  // The entries of changedFiles with no header in the diff (diff-coverage.ts), all of them when the
-  // diff is null. The reviewer was never shown these changes.
+  // The entries of changedFiles the diff does not show whole, by its own lines and by the line counts
+  // in the changed-file listing (diff-coverage.ts), all of them when the diff is null. The reviewer was
+  // not shown all of these changes. An empty list does not prove it was shown every other one: a binary
+  // file's section carries no content. The opening comment of diff-coverage.ts has the full list.
   uncoveredDiffPaths: string[];
   commitMessages: string[];
   headFiles: FileText[];
@@ -150,7 +152,10 @@ export interface PrSnapshot {
   // path, null where the path is absent there. A path missing from this object reads as never read.
   extraWorkflowTexts?: Record<string, string | null>;
   // What ci-pins.ts found in those workflows and the local files they call, at the base and at the
-  // head commit. Empty when every external reference is pinned. Code-authored, never repository text.
+  // head commit. Code-authored, never repository text. An empty list means every reference the scan
+  // reads is pinned. It does not prove that CI runs only fixed content: a Dockerfile's base image, what
+  // a run line downloads and a file that only the merge of the two commits has are among what the scan
+  // does not see (the full list is in ci-pins.ts).
   ciPinProblems: string[];
   ci: CiEvidence;
 }

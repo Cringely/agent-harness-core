@@ -20,7 +20,7 @@
 import { GITHUB_API, githubHeaders } from "./app-auth";
 import { boundRunIds } from "./check-binding";
 import { collectSidePinProblems } from "./ci-pins";
-import { uncoveredDiffPaths } from "./diff-coverage";
+import { uncoveredDiffPaths, type ListedFile } from "./diff-coverage";
 import { extraWorkflowPaths, policyPathsProblem } from "./repo-policy";
 import { linkedIssueNumbers, readPolicyDocs, selectHeadFiles, shareReads } from "./snapshot";
 import {
@@ -72,6 +72,8 @@ interface FileData {
   filename: string;
   previous_filename?: string;
   status?: string;
+  additions?: unknown;
+  deletions?: unknown;
 }
 
 async function describeFailure(method: string, path: string, response: Response): Promise<string> {
@@ -370,23 +372,22 @@ export class GitHubClient implements PrSource, ReviewPoster {
     const diffResponse = await this.request("GET", `/repos/${repo}/compare/${baseSha}...${headSha}`, "application/vnd.github.diff");
     const diff = diffResponse.ok ? await diffResponse.text() : null;
 
-    const changedFiles: string[] = [];
+    const listing: ListedFile[] = [];
     const removed = new Set<string>();
-    let listed = 0;
     for (let page = 1; page <= MAX_FILE_PAGES; page++) {
       const files = await this.json<FileData[]>("GET", `/repos/${repo}/pulls/${pr}/files?per_page=${PER_PAGE}&page=${page}`);
       for (const file of files) {
-        listed++;
-        changedFiles.push(file.filename);
-        if (typeof file.previous_filename === "string") changedFiles.push(file.previous_filename);
+        const names = typeof file.previous_filename === "string" ? [file.filename, file.previous_filename] : [file.filename];
+        listing.push({ names, added: file.additions, deleted: file.deletions });
         if (file.status === "removed") removed.add(file.filename);
       }
       if (files.length < PER_PAGE) break;
     }
+    const changedFiles = listing.flatMap((file) => file.names);
     // GitHub reports the true number of changed files beside a listing capped at 3,000. A listing
     // short of that count left files unseen, and one of them could be a workflow edit or an uncovered
     // .ps1, so the review may reject on what it saw but may not approve.
-    const changedFilesComplete = Number.isInteger(pull.changed_files) && listed === pull.changed_files;
+    const changedFilesComplete = Number.isInteger(pull.changed_files) && listing.length === pull.changed_files;
 
     // The first page of commits only: messages are context, and a pull request with more than a
     // hundred commits is reviewed on its diff.
@@ -461,7 +462,7 @@ export class GitHubClient implements PrSource, ReviewPoster {
       diff,
       changedFiles,
       changedFilesComplete,
-      uncoveredDiffPaths: uncoveredDiffPaths(diff, changedFiles),
+      uncoveredDiffPaths: uncoveredDiffPaths(diff, listing),
       commitMessages,
       headFiles,
       omittedFiles: [...omittedFiles, ...beyondFetchCap],

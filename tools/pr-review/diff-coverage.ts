@@ -1,7 +1,19 @@
 // Which changed files the diff under review never showed. Capture C5 (acceptance/live-captures.md) read
 // a complete compare diff at 305 files and did not look for the size at which it stops being
-// complete, so it is checked against the changed-file listing. This finds a file with no header. It does not notice a file whose header is there and
-// whose content was cut short.
+// complete, so it is checked against the changed-file listing. This finds a file with no header, a
+// file whose section holds less than its own lines announce, and a file whose sections do not add and
+// delete as many lines as the listing says.
+//
+// Covered does not mean the content was shown: for a binary file git writes only that it differs. The
+// counts do not reach a binary or an empty file either, so two cuts still pass: one before the index
+// line of a binary file that was also renamed or changed mode, and one between the deletion and the creation that git
+// writes for a type change, when the new file is binary or empty. So does a cut that takes only the
+// note that a file's last line has no newline.
+//
+// GitHub's listing and its compare diff gave the same counts for all 1,515 files of this repository's
+// latest 200 pull requests (read 2026-12-28, added, modified and removed files only). Neither a rename
+// nor a type change was among them. Where the two differ in a whole diff the file is uncovered, which
+// withholds and never approves.
 //
 // The pull request's author chooses every file name and every line of content, so a header is
 // trusted only where git alone could have written it, and a name that could stand for two files
@@ -50,18 +62,82 @@ function sameFileName(header: string, hasIndexLine: boolean): string | null {
   return name.includes(" b/") && !hasIndexLine ? null : name;
 }
 
-// Every file name the diff's headers show: the changed file itself, or both names of a rename.
-export function diffHeaderPaths(diff: string): Set<string> {
-  const paths = new Set<string>();
-  const cover = (name: string | null) => {
-    if (name !== null && !name.includes(REPLACEMENT_CHARACTER)) paths.add(name);
-  };
+// A count left out means 1. The text after the second @@ is a line of the file.
+const HUNK = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: .*)?$/s;
+// An empty file added or deleted, by the object name git gives empty content.
+const EMPTY_FILE = /^index (?:0+\.\.e69de29[0-9a-f]*|e69de29[0-9a-f]*\.\.0+)$/;
+
+interface LineCounts {
+  added: number;
+  deleted: number;
+}
+
+// The lines a section adds and deletes, or null when the lines after its header do not hold all the
+// content they announce. The listing cannot stand in for that: it gives a binary file 0 and 0, and it
+// does not count context.
+function sectionCounts(lines: readonly string[]): LineCounts | null {
+  const counted = { added: 0, deleted: 0 };
+  const noLinesIf = (whole: boolean) => (whole ? counted : null);
+  const indexAt = lines.findIndex((line) => line.startsWith("index "));
+  if (indexAt === -1) {
+    // Git leaves the index line out only when the content is the same on both sides.
+    const similarity = lines.find((line) => line.startsWith("similarity index "));
+    return noLinesIf(similarity === undefined ? lines.some((line) => line.startsWith("new mode ")) : similarity === "similarity index 100%");
+  }
+  const content = lines.slice(indexAt + 1);
+  if (content.length === 0) return noLinesIf(EMPTY_FILE.test(lines[indexAt]!));
+  if (/^Binary files .* differ$/s.test(content[0]!)) return counted;
+  // The new content and then the old, each closed by an empty line.
+  if (content[0] === "GIT binary patch") return noLinesIf(content.at(-1) === "" && content.filter((line) => line === "").length === 2);
+
+  // The first two lines name the file.
+  const hunks = content.slice(2);
+  let oldLeft = 0;
+  let newLeft = 0;
+  for (const line of hunks) {
+    // "\ No newline at end of file", which no count includes.
+    if (line.startsWith("\\ ")) continue;
+    if (oldLeft === 0 && newLeft === 0) {
+      const counts = HUNK.exec(line);
+      if (counts === null) return null;
+      oldLeft = Number(counts[1] ?? 1);
+      newLeft = Number(counts[2] ?? 1);
+      continue;
+    }
+    if (!/^[ +-]/.test(line)) return null;
+    if (line.startsWith("+")) counted.added++;
+    if (line.startsWith("-")) counted.deleted++;
+    // One line too many takes a count below zero, and it never comes back.
+    if (!line.startsWith("+")) oldLeft--;
+    if (!line.startsWith("-")) newLeft--;
+  }
+  return hunks.length > 0 && oldLeft === 0 && newLeft === 0 ? counted : null;
+}
+
+// Every file name the diff's headers show, the changed file itself or both names of a rename, with the
+// lines counted over all its sections, less any that has a section cut short.
+export function diffHeaderPaths(diff: string): Map<string, LineCounts> {
+  const shown = new Map<string, LineCounts>();
+  const cutShort = new Set<string>();
+  // Git ends every line it writes, so a last line without its newline was cut.
+  const ended = diff.endsWith("\n");
   // Every content line in a hunk starts with a space, "+", "-" or a backslash, and a binary patch line
   // holds no space, so only git's own lines can start with the texts matched here. Lines end at a
   // newline alone. A multiline regular expression would also start one after a carriage return inside
   // the content.
-  for (const section of `\n${diff}`.split(`\n${HEADER}`).slice(1)) {
+  const sections = `\n${ended ? diff.slice(0, -1) : diff}`.split(`\n${HEADER}`).slice(1);
+  for (const [i, section] of sections.entries()) {
     const [header = "", ...lines] = section.split("\n");
+    const counts = ended || i < sections.length - 1 ? sectionCounts(lines) : null;
+    const cover = (name: string | null) => {
+      if (name === null || name.includes(REPLACEMENT_CHARACTER)) return;
+      if (counts === null) {
+        cutShort.add(name);
+        return;
+      }
+      const { added, deleted } = shown.get(name) ?? { added: 0, deleted: 0 };
+      shown.set(name, { added: added + counts.added, deleted: deleted + counts.deleted });
+    };
     const moves = lines.flatMap((line) => {
       const move = /^(rename from|rename to|copy from|copy to) (.*)$/s.exec(line);
       return move === null ? [] : [{ kind: move[1]!, name: move[2]! }];
@@ -74,12 +150,27 @@ export function diffHeaderPaths(diff: string): Set<string> {
     }
     if (moves.length === 0) cover(sameFileName(header, lines.some((line) => line.startsWith("index "))));
   }
-  return paths;
+  for (const name of cutShort) shown.delete(name);
+  return shown;
 }
 
-// The changed files, and the previous names of renamed ones, that have no header in the diff.
-export function uncoveredDiffPaths(diff: string | null, changedFiles: readonly string[]): string[] {
-  if (diff === null) return [...changedFiles];
-  const covered = diffHeaderPaths(diff);
-  return changedFiles.filter((path) => !covered.has(path));
+// One entry of a changed-file listing.
+export interface ListedFile {
+  // The file's name, and after it the previous one when it was renamed.
+  names: readonly string[];
+  // As the listing gave them. One that is missing or malformed equals nothing this file counts, so it
+  // leaves the file uncovered.
+  added: unknown;
+  deleted: unknown;
+}
+
+// The names of the listed files that the diff does not show whole.
+export function uncoveredDiffPaths(diff: string | null, listing: readonly ListedFile[]): string[] {
+  const shown = diffHeaderPaths(diff ?? "");
+  return listing.flatMap(({ names, added, deleted }) =>
+    names.filter((name) => {
+      const counts = shown.get(name);
+      return counts === undefined || counts.added !== added || counts.deleted !== deleted;
+    }),
+  );
 }
