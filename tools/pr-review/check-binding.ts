@@ -72,8 +72,9 @@ function codeScanningChecks(named: readonly CheckRun[]): BoundCheck[] {
 }
 
 // A bound run of the check's workflow that holds no result for the check: cancelled before its jobs
-// existed, still queued, or holding only a success that did not count. It never got to test, so it is
-// combined as a cancelled result. Left out, it would let an older pass stand beside it.
+// existed, or holding only a success that did not count. It never got to test, so it is combined as a
+// cancelled result. Left out, it would let an older pass stand beside it. A run that has not completed
+// withholds approval whatever this makes of it (bindRequiredChecks).
 export type RunWithoutResult = { check: null; job: null; run: WorkflowRunRecord };
 
 const FAILED_CONCLUSIONS: ReadonlySet<string | null> = new Set(["failure", "timed_out"]);

@@ -141,6 +141,8 @@ describe("findPublicScanHits()", () => {
     ["a line break inside a word", "Fix\nture"],
     ["markdown emphasis inside a word", "Fix**ture**"],
     ["an HTML entity for one letter", "Fi&#120;ture"],
+    ["a combining mark after a letter", `Fix${cp(0x301)}ture`],
+    ["a Turkish dotted capital I", `F${cp(0x130)}XTURE`],
   ])("a term broken by %s is not caught", (_label, text) => {
     expect(findPublicScanHits(text, scan(["Fixture"]))).toEqual([]);
   });

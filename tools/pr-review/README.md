@@ -28,7 +28,7 @@ The prompt tells the model to report steering text in a project standard or a li
 The reviewer is `none` when no model ran or its session was rejected. A dry run from a checkout with uncommitted changes says so on the line above. `parseProvenance` (`render.ts`) reads the line back. It answers `null` unless the body ends with exactly this line and no other line could be read as one, so whoever relies on it must treat `null` as "not reviewed". A line could be read as one when it holds only signs and spaces, then the word `provenance` in any letter case, then a colon. Invisible characters, fullwidth letters, markdown marks and HTML tags do not hide it. The renderer keeps every other line out of that form in two ways:
 
 - In the model's own prose, meaning its summary and each finding's title and detail, it refuses the review (see "Refusals").
-- In text that comes from the pull request, it is posted with `quoted: ` in front. That covers the file names and the Docs verdict line, which code quotes, and a finding's path and the observed instructions, in which the model repeats what it read. Refusing there would let an author stop the review of a pull request with one line in its description.
+- In text that comes from the pull request, such a line is posted with `quoted: ` in front. That covers the file names and the Docs verdict line, which code quotes, and a finding's path and the observed instructions, in which the model repeats what it read. Refusing there would let an author stop the review of a pull request with one line in its description.
 
 ## Setup, once
 
@@ -128,7 +128,7 @@ A refusal exits 2 and posts nothing. The reasons, roughly in the order the tool 
 - A posting run against a pull request that is not open, unless the run is `--comment-only` or the repository's `mode` is `comment-only`.
 - `--expect-head` was given and the fetched head does not match it. `snapshot` prints nothing, and `review` never reaches the model.
 
-Under `--json`, a refusal decided after the model step carries a fixed `refusalCode` beside its message: `identity-hit`, `public-scan-unavailable`, `public-scan-hit`, `provenance-form`, `not-open` or `head-moved`. An earlier refusal has no code, and neither has a changed base branch or changed-file count at post time.
+Under `--json`, some refusals carry a fixed `refusalCode` beside their message. `public-scan-unavailable` is decided before the model step. The others come after it: `identity-hit`, `public-scan-hit`, `provenance-form`, `not-open` and `head-moved`. Any other refusal before the model step has no code, and neither has a changed base branch or changed-file count at post time.
 
 **The public-repository scan (#146).** It covers the rendered body and the same strings as the identity scan. The refusal names a hit by its number in the list, such as `personal term #3`, and no output carries the term. How a term is matched (`tools/pr-review/public-scan.ts`):
 
@@ -158,7 +158,9 @@ In every repository, a pull request also cannot be approved when it edits a path
 
 Matching ignores case, and a rename counts under both the old name and the new one. Nothing in the hub config can take a path off the floor. The operator merges such a pull request by hand.
 
-Nor can it be approved when GitHub capped its changed-file listing short of the true count, or when the diff has no header for one of the changed files. The second check looks for each file's header only. A diff cut off inside the last file's content is not detected. In each of these cases the review may reject on what it saw, but it never approves.
+Nor can it be approved when GitHub capped its changed-file listing short of the true count, or when the diff does not show one of the changed files whole. A file is not shown whole when it has no header in the diff, when its section holds less than its own lines announce, or when its added and deleted lines are not as many as the listing says. Those counts do not reach a binary or an empty file, so a few cuts there still pass, and so does one that takes only the note that a file's last line has no newline. The opening comment of `tools/pr-review/diff-coverage.ts` lists them. In each of these cases the review may reject on what it saw, but it never approves.
+
+A problem the CI pin scan finds at the base commit (see "The hub config") fails the verification of every pull request, the one that fixes it included, because both commits are scanned. The operator merges that one by hand.
 
 Two known gaps follow from the per-repository checks (#318):
 
@@ -177,7 +179,7 @@ Size caps in `tools/pr-review/types.ts` bound the diff, the post-change file con
 
 The check for a second provenance line does not catch letters and signs from other alphabets that look the same (a Cyrillic letter in the word, a ratio sign for the colon). Nor does it catch the word with another word or a list number in front of it, with an HTML entity in it, or with spaces between its letters. A person could misread such a line. `parseProvenance` does not, because it takes only the exact last line, which code writes. Anyone who can push to the repository can edit a posted review's body, so a reader must also check that the review was never edited.
 
-The public-repository scan misses a listed term that is broken inside a word by a line break, by markdown marks (`Fix**ture**`) or by an HTML entity. The body shows model text in fenced blocks, so such marks appear as typed, but a person could still read the term. It also misses lookalike letters from other alphabets, and two words joined by anything but spaces and line breaks.
+The public-repository scan misses a listed term that is broken inside a word by a line break, by markdown marks (`Fix**ture**`) or by an HTML entity. The body shows model text in fenced blocks, so such marks appear as typed, but a person could still read the term. It also misses a combining mark added after one of the term's letters, a Turkish dotted capital I in place of a plain one, lookalike letters from other alphabets, and two words joined by anything but spaces and line breaks.
 
 ## The hub config
 

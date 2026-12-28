@@ -236,7 +236,9 @@ The same two hooks also run a personal-term channel, which is opt-in per clone. 
 config `harness.personalTermsFile` to a JSON list of the form `{"terms": [...]}` and a commit or push
 carrying any listed string is refused. Where that config is unset the channel is skipped silently,
 and where it is set, a list that is missing, empty or malformed is a hard refusal. The same list is
-read by `install/Export-Account.ps1`, described below.
+read by `install/Export-Account.ps1`, described below, and by `tools/pr-review`, which reviews a public
+repository only when the file also holds a `staleIds` list, empty if there is none
+([`tools/pr-review/README.md`](tools/pr-review/README.md), "The public-repository scan").
 
 `pre-commit` can also chain one check of a clone's own. Set the local git config
 `harness.preCommitChain` to the file name of a POSIX sh script in the hook directory, beside the
@@ -545,7 +547,9 @@ the file `-PersonalTermsFile` names, lists strings that are not identity strings
 place in a public payload, project names for one, as `{"terms": [...], "excludeMcpServers": [...]}`.
 A term found anywhere in a payload file's text or path, case-insensitive, refuses the export without
 printing the term. A server named under `excludeMcpServers` is dropped before `mcp-servers.json` is
-written, along with its `mcp__<name>` permission strings in `settings.account.json`. The export
+written, along with its `mcp__<name>` permission strings in `settings.account.json`. A file shared with
+`tools/pr-review` also needs a `staleIds` list, which may be empty, before that tool reviews a public
+repository (its README, "The public-repository scan"). The export
 refuses before writing anything when the file is missing, empty, malformed or declares no terms:
 nothing about a project name can be derived from the environment the way the username can, so an
 absent list would mean checking nothing.

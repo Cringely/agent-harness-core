@@ -232,6 +232,7 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Why: a newer run canceled before its jobs existed, or one still queued, never got to test. Without this rule an older pass on the same commit would still count.
 - Rejected: letting such a run add nothing, which is what the design said until now. Its text is corrected.
 - Cost: a pull request whose newest run was canceled that early cannot get `APPROVE` until a later run passes.
+- Later (2026-12-28): a later success no longer excuses a run that is still queued. See "a CI run that has not completed withholds approval" below.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, `requiredChecks`.
 - Drafted by: coordinator. Decided by: coordinator, as a logged reversible default the operator may overturn.
 
@@ -273,3 +274,13 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Cost: any other script that runs `review` on a public repository must add `--terms`, and the operator must add `staleIds` to the file before the next review that passes it.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Coordinator calls.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: a path shaped like a Windows short name withholds approval (#146)
+
+- Choice: a pull request that changes any path with a segment shaped like a Windows 8.3 short name, such as `CLAUDE~1`, cannot get `APPROVE`.
+- Why: on a volume with short names on, git can check `CLAUDE~1/x` out into `.claude/`, so the change reaches a protected directory under another name.
+- Rejected: matching only names that look like a protected path. Once four names share a beginning, Windows may use a hashed short name, which does not show the directory it stands for.
+- Cost: a file really named like that is merged by hand.
+- Flips if: such file names turn out to be common in an enrolled repository.
+- Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, the fixed floor.
+- Drafted by: coordinator, from a review finding. Decided by: coordinator, as a logged reversible default the operator may overturn.
