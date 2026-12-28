@@ -383,6 +383,7 @@ describe("hasProvenanceForm()", () => {
   test("a long hostile line is read in linear time", () => {
     const started = performance.now();
     for (const unit of [" ", "<", "*", chr(0xad), chr(0xa0), "provenance ", "<a", "\n"]) hasProvenanceForm(unit.repeat(200_000));
+    hasProvenanceForm("<".repeat(200_000) + "b>".repeat(200_000));
     expect(performance.now() - started).toBeLessThan(5_000);
   });
 });
