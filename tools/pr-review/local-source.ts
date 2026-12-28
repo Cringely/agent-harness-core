@@ -59,10 +59,10 @@ export class LocalGitSource implements PrSource {
     const baseSha = git(repoDir, ["rev-parse", "--verify", `${this.options.base}^{commit}`]).trim();
     const headSha = git(repoDir, ["rev-parse", "--verify", `${this.options.head}^{commit}`]).trim();
 
-    // The prefixes and the submodule format are what diff-coverage.ts reads. The operator's git config
-    // can change both.
+    // The prefixes, the submodule format and the space on a blank context line are what
+    // diff-coverage.ts reads. The operator's git config can change all of them.
     const format = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short"];
-    const diff = git(repoDir, ["diff", ...format, baseSha, headSha]);
+    const diff = git(repoDir, ["-c", "diff.suppressBlankEmpty=false", "diff", ...format, baseSha, headSha]);
     // --no-renames lists both sides of a rename, which is what the coverage rules in verdict.ts need.
     const changedFiles = git(repoDir, ["diff", "--name-only", "-z", "--no-renames", baseSha, headSha]).split("\0").filter(Boolean);
     const commitMessages = git(repoDir, ["log", "--reverse", "--format=%B%x00", `${baseSha}..${headSha}`])

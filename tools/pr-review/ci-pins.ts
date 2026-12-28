@@ -6,11 +6,11 @@
 // follow or read is a problem, never a clean result, and a problem string names the configured
 // workflow, a fixed reason and a count, never text from the files.
 //
-// Not covered: a job's `container` and `services` images, a Dockerfile's base image, what a `run`
-// line downloads, what a pinned external action or workflow itself refers to, and a local path that a
-// second checkout step put in the workspace, where the repository's own file is read instead.
-// A key that is duplicated or wrongly cased (`Uses`) is also not looked for: that relies on GitHub
-// refusing the file, which is an assumption and was not checked live.
+// Not covered: a Dockerfile's base image, what a `run` line downloads, what a container's `options`
+// add to the docker command, what a pinned external action or workflow itself refers to, and a local
+// path that a second checkout step put in the workspace, where the repository's own file is read
+// instead. A key that is duplicated or wrongly cased (`Uses`) is also not looked for: that relies on
+// GitHub refusing the file, which is an assumption and was not checked live.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,6 +88,13 @@ export function parseUses(yamlText: string): string[] {
     if (typeof uses !== "string") throw new Error("expected a reference to be a string");
     found.push(uses);
   };
+  // A container is named without the docker:// a step needs. Putting it in front makes an image the
+  // only thing the value can be read as. An empty string is reported too, because whether GitHub takes
+  // one to mean no container was not checked.
+  const addImage = (image: unknown) => {
+    if (typeof image !== "string") throw new Error("expected an image to be a string");
+    found.push(`docker://${image}`);
+  };
   const addSteps = (steps: unknown) => {
     if (steps === undefined) return;
     if (!Array.isArray(steps)) throw new Error("expected steps to be a list");
@@ -100,6 +107,8 @@ export function parseUses(yamlText: string): string[] {
     for (const job of Object.values(mapping(file.jobs)).map(mapping)) {
       if (job.uses !== undefined) add(job.uses);
       addSteps(job.steps);
+      if (job.container !== undefined) addImage(typeof job.container === "string" ? job.container : mapping(job.container).image);
+      if (job.services !== undefined) for (const service of Object.values(mapping(job.services))) addImage(mapping(service).image);
     }
   }
   if (file.runs !== undefined) {

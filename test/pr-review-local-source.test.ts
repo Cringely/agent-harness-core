@@ -104,14 +104,14 @@ describe("LocalGitSource.snapshot()", () => {
     const NONE = "0".repeat(40);
     const long = blob(Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n"));
     const from = commit(base, [
-      ["100644", blob("one"), "foo b/bar"],
+      ["100644", blob("one\n\nsame\n"), "foo b/bar"],
       ["100644", blob("run"), "run me.sh"],
       ["100644", blob("gone"), 'quo"te'],
       ["100644", long, "foo"],
     ]);
     const added = ["empty file", "back\\slash\\303", "caf\u00e9.md", "tab\there", "x\ndiff --git a/hidden b/hidden", "a b/a", "-- a"];
     const to = commit(from, [
-      ["100644", blob("two\ndiff --git a/hidden b/hidden\n"), "foo b/bar"],
+      ["100644", blob("two\ndiff --git a/hidden b/hidden\n\nsame\n"), "foo b/bar"],
       ["100755", blob("run"), "run me.sh"],
       ["0", NONE, 'quo"te'],
       ["0", NONE, "foo"],
@@ -136,13 +136,50 @@ describe("LocalGitSource.snapshot()", () => {
   test("a file left out of that diff is uncovered, and nothing else is", async () => {
     const { dir, from, to, changed } = makeOddlyNamedChange();
     // Git writes the sections and the names in one order.
-    const sections = git(dir, "diff", "--no-renames", from, to).split(/^(?=diff --git )/m);
+    const sections = `${git(dir, "diff", "--no-renames", from, to)}\n`.split(/^(?=diff --git )/m);
     const names = git(dir, "diff", "--no-renames", "--name-only", "-z", from, to).split("\0").filter(Boolean);
     expect([...names].sort()).toEqual(changed);
     expect(sections.length).toBe(names.length);
     for (const [i, name] of names.entries()) {
       expect(uncoveredDiffPaths(sections.filter((_, j) => j !== i).join(""), names)).toEqual([name]);
     }
+  });
+
+  test("the diff covers every changed file, whatever its content", async () => {
+    const { dir } = makeRepo();
+    const LS = String.fromCharCode(0x2028);
+    const contents: Record<string, [from: string | Buffer | null, to: string | Buffer | null]> = {
+      "crlf.txt": ["a\r\nb\r\n", "a\r\nc\r\n"],
+      "lone-cr.txt": ["a\rb\r", "a\rc\r\n\rd"],
+      "separators.txt": [`f${LS}() {\n1\n2\n3\n4\n5\n`, `f${LS}() {\n1\n2\n3\n4\n5${LS}@@ -1 +1 @@\n`],
+      "headers.sql": ["-- a/x\n++ b/x\n@@ -1 +1 @@\n", "++ b/x\n-- a/y\n\\ No newline at end of file\n"],
+      "newline-added.txt": ["a", "a\n"],
+      "newline-removed.txt": ["a\n", "a"],
+      "latin1.txt": [Buffer.from([0x61, 0xe9, 0x0a, 0xe2, 0x0a]), Buffer.from([0xe9, 0x0a, 0xf0, 0x9f, 0x0a, 0x62])],
+      "image.bin": [Buffer.from([0, 1]), Buffer.from([0, 2])],
+      "new.bin": [null, Buffer.from([0, 10, 0])],
+      "emptied.txt": ["a\n", ""],
+      "filled.txt": ["", "a\n"],
+      "empty-deleted.txt": ["", null],
+      "to-link.txt": ["a\n", null],
+    };
+    const commit = (side: 0 | 1) => {
+      for (const [path, pair] of Object.entries(contents)) {
+        const content = pair[side];
+        if (content === null) rmSync(join(dir, path), { force: true });
+        else write(dir, path, content);
+      }
+      git(dir, "add", "-A");
+      // A link through the index, because Windows needs a privilege to create one.
+      if (side === 1) git(dir, "update-index", "--add", "--cacheinfo", `120000,${git(dir, "rev-parse", "HEAD:to-link.txt")},to-link.txt`);
+      git(dir, "commit", "-q", "-m", "m");
+    };
+    commit(0);
+    commit(1);
+    const snap = await new LocalGitSource({ repoDir: dir, base: "HEAD~1", head: "HEAD", checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot();
+    expect([...snap.changedFiles].sort()).toEqual(Object.keys(contents).sort());
+    expect(snap.diff!.split("diff --git a/to-link.txt b/to-link.txt\n").length).toBe(3);
+    expect(snap.uncoveredDiffPaths).toEqual([]);
   });
 
   test("a changed file whose name is not UTF-8 is uncovered", async () => {
@@ -153,7 +190,7 @@ describe("LocalGitSource.snapshot()", () => {
 
   test("the operator's own diff settings do not change what the diff covers", async () => {
     const { dir, from, to } = makeOddlyNamedChange();
-    for (const [key, value] of [["diff.noprefix", "true"], ["diff.submodule", "log"], ["core.quotePath", "false"], ["diff.renames", "copies"]]) git(dir, "config", key!, value!);
+    for (const [key, value] of [["diff.noprefix", "true"], ["diff.submodule", "log"], ["core.quotePath", "false"], ["diff.renames", "copies"], ["diff.suppressBlankEmpty", "true"]]) git(dir, "config", key!, value!);
     const snap = await new LocalGitSource({ repoDir: dir, base: from, head: to, checks: "passed", policy: EXAMPLE_POLICY, harnessStandards: HARNESS }).snapshot();
     expect(snap.uncoveredDiffPaths).toEqual([]);
   });

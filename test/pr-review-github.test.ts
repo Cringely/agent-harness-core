@@ -211,7 +211,7 @@ describe("GitHubClient.snapshot()", () => {
       { filename: "docs/left-out-new.md", previous_filename: "docs/left-out-old.md", status: "renamed" },
     ]];
     const compareDiffText =
-      "diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n" +
+      "diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n" +
       "diff --git a/docs/old.md b/docs/new.md\nsimilarity index 100%\nrename from docs/old.md\nrename to docs/new.md\n";
     const snap = await client(fakeGitHub({ pages, compareDiffText, pull: pullWith({ changed_files: 4 }) })).snapshot();
     expect(snap.uncoveredDiffPaths).toEqual(["src/left-out.ts", "docs/left-out-new.md", "docs/left-out-old.md"]);
