@@ -4,7 +4,7 @@
 
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { allowlistedEnv } from "../tools/pr-review/child-env";
@@ -422,18 +422,16 @@ describe("pass and pr", () => {
     expect(await pass()).toEqual({ code: 0, err: "", lines: [capped(1), capped(2)] });
   });
 
-  test.each(DETERMINISTIC_REFUSAL_CODES.flatMap((code) => [["phase-b", code], ["phase-a", code]]))(
-    "%s refusing with %s is recorded, and the next pass skips that head",
-    async (phase, code) => {
-      const { pass } = hub({ reply: refusedBy(phase, code) });
-      expect(await pass()).toMatchObject({ code: 2, lines: [lineOf({ status: "refused", code })] });
-      expect(onDisk().refusals).toEqual({ [`${REPO}@${shaOf(5)}`]: code });
-      expect(await pass()).toMatchObject({ code: 0, lines: [lineOf({ status: "skipped", code: "recorded-refusal" })] });
-      expect(log.filter((step) => step === "start a5")).toHaveLength(1);
-    },
-  );
+  test.each([...DETERMINISTIC_REFUSAL_CODES])("phase-b refusing with %s is recorded, and the next pass skips that head", async (code) => {
+    const { pass } = hub({ reply: refusedBy("phase-b", code) });
+    expect(await pass()).toMatchObject({ code: 2, lines: [lineOf({ status: "refused", code })] });
+    expect(onDisk().refusals).toEqual({ [`${REPO}@${shaOf(5)}`]: code });
+    expect(await pass()).toMatchObject({ code: 0, lines: [lineOf({ status: "skipped", code: "recorded-refusal" })] });
+    expect(log.filter((step) => step === "start a5")).toHaveLength(1);
+  });
 
-  test.each([["phase-a", "project-standards"], ["phase-b", "head-moved"], ["phase-b", "already-reviewed"]])("%s refusing with %s is printed and not recorded", async (phase, code) => {
+  // Phase A never decides one of the recorded codes, and it has read what an attacker wrote.
+  test.each([...DETERMINISTIC_REFUSAL_CODES.map((code) => ["phase-a", code]), ["phase-a", "project-standards"], ["phase-b", "head-moved"], ["phase-b", "already-reviewed"]])("%s refusing with %s is printed and not recorded", async (phase, code) => {
     const { pass } = hub({ reply: refusedBy(phase, code) });
     expect(await pass()).toMatchObject({ code: 2, lines: [lineOf({ status: "refused", code })] });
     expect(onDisk().refusals).toEqual({});
@@ -645,6 +643,111 @@ describe("pass and pr", () => {
     } finally {
       delete process.env.BUN_CONFIG_VERBOSE_FETCH;
     }
+  });
+
+  test("a refusal that stops a pass after an error line exits 1, and still says why", async () => {
+    const { pass } = hub({
+      repos: { [REPO]: [{ number: 1 }, { number: 2 }] },
+      reply: () => ({ exitCode: 1, stdout: "" }),
+      over: { toolState: () => ({ revision: PIN, dirty: log.includes("end a1") }) },
+    });
+    const { code, lines, err } = await pass();
+    expect([code, lines]).toEqual([1, [lineOf({ pr: 1, head: shaOf(1), status: "error", code: "phase-a-failed" })]]);
+    expect(err).toStartWith("refused: the hub's checkout has uncommitted changes");
+    expect(existsSync(join(state, LOCK_FILE))).toBe(false);
+  });
+
+  // Selection reads such a repository without trouble, and then phase A would refuse it on every pass.
+  test("a repository the config spells in another letter case is refused before a run is counted, and the others continue", async () => {
+    const spelled = (_method: string, path: string) => (path === `/repos/${REPO}` ? json({ id: 1, full_name: "Owner/example", private: true, default_branch: "main" }) : undefined);
+    const { pass, pr } = hub({ repos: { [REPO]: [{ number: 5 }], [OTHER_REPO]: [{ number: 3 }] }, answer: spelled });
+    expect(await pass()).toEqual({ code: 2, err: "", lines: [lineOf({ pr: null, head: null, status: "refused", code: "repo-name" }), postedLine(3, OTHER_REPO)] });
+    expect(await pr()).toEqual({ code: 2, err: "", lines: [lineOf({ head: null, status: "refused", code: "repo-name" })] });
+    expect(onDisk().runs[REPO]).toBeUndefined();
+    expect(log).not.toContain("start a5");
+  });
+
+  describe("hub.log", () => {
+    const LOG = () => join(state, "runs", "hub.log");
+    const entries = () => readFileSync(LOG(), "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
+    const on = (asked: string, response: () => Response) => (_method: string, path: string) => (path === asked ? response() : undefined);
+    const installation = `/repos/${REPO}/installation`;
+
+    test.each<[string, string, (method: string, path: string) => Response | undefined, number | null]>([
+      ["installation", "returned 502", on(installation, () => json({}, 502)), null],
+      ["installation", 'repository_selection is "all"', on(installation, () => json({ id: 40, repository_selection: "all" })), null],
+      ["installation", "administration", on("/app", () => json({ permissions: { pull_requests: "write", administration: "read" } })), null],
+      ["installation", "access_tokens returned 422", (method) => (method === "POST" ? json({}, 422) : undefined), null],
+      ["not-installed", "installation returned 404", on(installation, () => json({}, 404)), null],
+      ["unreadable", "pulls returned 503: zebra", on(`/repos/${REPO}/pulls`, () => json({ message: "zebra" }, 503)), null],
+      ["unreadable", "reviews returned 500: zebra", on(`/repos/${REPO}/pulls/5/reviews`, () => json({ message: "zebra" }, 500)), 5],
+    ])("keeps the reason of %s (%s), and the hub prints none of it", async (code, says, answer, pr) => {
+      const { pass } = hub({ answer });
+      const { lines, err } = await pass();
+      expect([err, lines]).toEqual(["", [lineOf({ pr, head: null, status: expect.any(String), code })]]);
+      expect(entries()).toEqual([{ at: "2026-12-28T12:00:00.000Z", repo: REPO, pr, head: null, code, message: expect.stringContaining(says) }]);
+      expect(await pass()).toMatchObject({ err: "" });
+      expect(entries()).toHaveLength(2);
+      if (process.platform !== "win32") expect(statSync(LOG()).mode & 0o777).toBe(0o600);
+    });
+
+    test("a mint that fails between the phases is logged with its head", async () => {
+      const { pass } = hub({ answer: (method) => (method === "POST" && log.includes("end a5") ? json({}, 502) : undefined) });
+      await pass();
+      expect(entries()).toEqual([expect.objectContaining({ pr: 5, head: shaOf(5), code: "installation" })]);
+    });
+
+    test("control characters are taken out, and a line break cannot start an entry of its own", async () => {
+      const escape = String.fromCharCode(27);
+      const { pass } = hub({ answer: on(`/repos/${REPO}/pulls`, () => json({ message: `a${escape}[31mb\n{"code":"forged"}` }, 503)) });
+      await pass();
+      expect(entries().map(({ code, message }) => [code, message.slice(message.indexOf(": "))])).toEqual([["unreadable", ': a[31mb\n{"code":"forged"}']]);
+    });
+
+    test.each<[string, (seen: string) => string]>([
+      ["the token of the request, cut short", (seen) => seen.slice(7, 20)],
+      ["a line of the App key", () => PEM.split("\n")[3]!],
+      ["the App id", () => "1234567"],
+      ["a declared name", () => "Fixture Person"],
+      ["part of a declared email", () => "fixture@example"],
+      ["a listed term", () => "walrus"],
+      ["a listed commit id", () => "abcdef1"],
+    ])("a reason that holds %s is withheld", async (_name, secret) => {
+      const { pass, github } = hub({ answer: on(`/repos/${REPO}/pulls`, () => json({ message: `no ${secret(github.requests.at(-1)!.authorization)} here` }, 503)) });
+      await pass();
+      expect(entries().map(({ message }) => message)).toEqual(["(message withheld: it held part of a secret)"]);
+    });
+
+    test("a reason that holds the App's own token is withheld", async () => {
+      const { pass, github } = hub({ answer: on(installation, () => json({ id: 40, repository_selection: github.requests.at(-1)!.authorization.slice(-20) })) });
+      await pass();
+      expect(entries().map(({ message }) => message)).toEqual(["(message withheld: it held part of a secret)"]);
+    });
+
+    // An email at GitHub's own domain, or an account's name, is part of every address the hub writes.
+    test("the repository's name and GitHub's address do not count as a secret in it", async () => {
+      const identity = '{"names":[],"emails":["owner/example@api.github.com"]}';
+      const frames = FRAMES.replace(SECRETS.identity!, identity);
+      const { pass } = hub({
+        answer: (_method, path) => {
+          if (path !== `/repos/${REPO}/pulls`) return undefined;
+          throw new Error(`UnexpectedRedirect fetching "https://api.github.com/repos/${REPO}/pulls"`);
+        },
+        over: { stdin: { isTTY: false, read: async () => frames } },
+      });
+      await pass();
+      expect(entries()[0].message).toStartWith("UnexpectedRedirect fetching");
+    });
+
+    test("a log that cannot be written changes no line, and a fixed warning says so", async () => {
+      mkdirSync(LOG(), { recursive: true });
+      const { pass } = hub({ answer: on(`/repos/${REPO}/pulls`, () => json({ message: "zebra" }, 503)) });
+      expect(await pass()).toEqual({
+        code: 1,
+        err: "warning: the reason for a line could not be written to hub.log",
+        lines: [lineOf({ pr: null, head: null, status: "error", code: "unreadable" })],
+      });
+    });
   });
 
   // The phases themselves, in this process: they accept what the hub hands them, and it accepts what they print.

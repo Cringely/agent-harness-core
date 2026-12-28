@@ -178,14 +178,14 @@ The model run is counted first, so a `phase-a` that fails in an outage has used 
 
 No line holds text from a pull request, the model or GitHub. What a phase prints counts only when it is exactly that phase's own output, with a code from a fixed list. Anything else is `phase-a-failed` or `phase-b-failed`.
 
-Exit codes: 0 when every line is `posted` or `skipped`, 2 when at least one is `refused` and none is `error`, 1 when at least one is `error`. When the command itself stops, on a bad secret, a failed check before a review or a store it cannot write, the reason is on stderr, after the lines of whatever was already done, and the exit code is 2. A usage error or anything unexpected is 1.
+Exit codes: 0 when every line is `posted` or `skipped`, 2 when at least one is `refused` and none is `error`, 1 when at least one is `error`. When the command itself stops, on a bad secret, a failed check before a review or a store it cannot write, the reason is on stderr, after the lines of whatever was already done. The exit code is then 2, or 1 when one of those lines is an `error`. A usage error or anything unexpected is 1.
 
 For a tool that merges, exit code 0 is not enough. It has to run `pr` with `--expect-head` and find one line with `status` `posted`, `event` `APPROVE` and `head` equal to the head it will merge. A skipped pull request exits 0 as well.
 
 **Why a pull request is skipped.** The hub leaves such a pull request alone and counts no model run for it. The first of these that holds is the code:
 
 - `not-open`, `draft`, `base-not-default` and `fork`. A pull request from a deleted repository is a `fork` too. `pass` does not list a pull request into another branch at all.
-- `recorded-refusal`: `phase-b` refused this head for a reason a rerun would repeat (see "The store").
+- `recorded-refusal`: `phase-b` refused this head for a reason a rerun would repeat (see "The store"). A refusal by `phase-a` is printed and never recorded.
 - `already-reviewed`: the App has a review on this head (see "One review per head").
 - `ci-failed`: a required check failed. Nothing is posted, and the next push is looked at again.
 - `ci-pending-or-unbound`: a required check has no result yet, or none that counts (see "Which check results count"). The rule is the one `phase-b` verifies with.
@@ -196,13 +196,16 @@ For a tool that merges, exit code 0 is not enough. It has to run `pr` with `--ex
 
 - `expect-head`, refused: the head is not `--expect-head`. `phase-a` gives the same code when the head moves after the hub looked.
 - `not-installed`, refused: the App is not installed on the repository. The pass goes on with the next one.
-- `installation`, error: no token could be minted for another reason. GitHub did not answer, the installation is not limited to selected repositories, the App holds a permission it should not, or the installation has not accepted one the token asks for (see "Setup, once"). The pass stops there and reviews no later repository.
+- `repo-name`, refused: the config spells the repository's name in another letter case than GitHub does. No model run is counted, and the pass goes on with the next one. Correct the entry. When the difference is in the part after the slash, the check of the minted token can fail first, and the line is then `installation`.
+- `installation`, error: no token could be minted for another reason. GitHub did not answer, the installation is not limited to selected repositories, the App holds a permission it should not, or the installation has not accepted one the token asks for (see "Setup, once"). The pass stops there and reviews no later repository. `hub.log` says which it was (see "The hub's log").
 - `unreadable`, error, on a line without a pull request: the repository's pull requests could not be listed. The pass goes on with the next one.
 - `phase-a-failed`, error: `phase-a` hit something unexpected, ran longer than 30 minutes, or printed too much. Nothing was posted.
 - `phase-b-failed`, error: the same for `phase-b`, with a limit of 10 minutes. A review may have been posted, so look at the pull request. The next run finds that review and skips the head, unless its author is not the account `botUserId` names. Compare the two before you run again.
 - `wrong-bot-user-id`, error: the review was posted, under another account than `botUserId` names. The hub cannot see its own reviews then, so the pass stops there and posts nothing more. Correct the id before the next run, which would otherwise review a head again and post a second review on it (see "One review per head").
 
 **The run directory.** Each review gets a directory of its own under `runs` in the state directory, named by its start time in UTC. It holds the model's answer (`model-run.json`), what each phase wrote to stderr (`phase-a.log`, `phase-b.log`) and the two empty directories the phases ran in. Look in the logs for the message behind a failed or refused phase. The hub never deletes any of it. It holds what the model wrote about repositories that may be private, and the logs can hold text GitHub sent, so keep it out of public places and delete old ones by hand. Nothing reads them again.
+
+**The hub's log.** `runs/hub.log` in the state directory says why a line has the code `installation`, `not-installed`, `repo-name` or `unreadable`. Each covers causes the code alone does not tell apart. The hub adds one JSON object a line, with the time in UTC, the line's `repo`, `pr`, `head` and `code`, and the `message`. Only the file's owner can read it (on Windows it has the permissions of the state directory). Control characters are taken out of the message. The whole message is withheld when it holds eight or more characters in a row, or the whole of something shorter, of anything the secret frames held or of a token the hub sent. The repository's own name and GitHub's address do not count for that. The hub never prints the message, and never shortens or deletes the file.
 
 **After a crash.** A phase that runs too long is stopped with everything it started, except a process whose own parent has already exited. When the hub itself is killed, its phase keeps running. Check that no `hub.ts` and no `cli.ts phase-a` or `phase-b` process is left, then delete `hub-store.lock` in the state directory and run again. If the crash came during `phase-b`, the review may be there, and the next run finds it and skips the head. The model run of the crashed review stays counted.
 

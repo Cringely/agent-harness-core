@@ -340,6 +340,11 @@ class GitHubRequests {
   }
 }
 
+// GitHub finds a repository whatever the letter case it is asked in. Its own spelling is what phase A
+// compares, so a config that spells it otherwise would have every review of it refused, after a model run
+// was counted.
+export class RepoNameError extends Error {}
+
 // What the hub reads to choose what to review (#146). Of the text an author wrote it uses only the names of
 // branches, and it hands on none of those but the base's. Anything it cannot read is an error, never a
 // fact, so a failed read ends as a pull request not reviewed.
@@ -356,7 +361,9 @@ export class CandidateReader extends GitHubRequests {
   private readonly get: GetJson = (path) => this.json("GET", path);
 
   private async repository() {
-    return repositoryFacts(await this.json("GET", `/repos/${this.repo}`));
+    const data = objectOf(await this.get(`/repos/${this.repo}`), "the repository");
+    if (textOf(data.full_name, "the repository's name") !== this.repo) throw new RepoNameError("GitHub spells the repository's name otherwise than the hub config does");
+    return repositoryFacts(data);
   }
 
   async defaultBranch(): Promise<string> {

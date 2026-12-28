@@ -13,7 +13,7 @@ import {
   type SkipCode,
 } from "../tools/pr-review/candidates";
 import { StaticTokenMinter } from "../tools/pr-review/child-input";
-import { CandidateReader } from "../tools/pr-review/github";
+import { CandidateReader, RepoNameError } from "../tools/pr-review/github";
 import { DETERMINISTIC_REFUSAL_CODES, SEVERITY_SET } from "../tools/pr-review/types";
 import { fakeHubGitHub, appReview, shaOf, type FakePull } from "./pr-review-hub-fixtures";
 import { BOT_USER_ID, HEAD, OTHER, POLICY, TOKEN, json } from "./pr-review-phase-fixtures";
@@ -146,6 +146,16 @@ describe("CandidateReader", () => {
   test("a listing that fails is an error, never an empty list", async () => {
     const { reader: subject } = reader([{ number: 5 }], (_method, path) => (path.endsWith("/pulls") ? json([{ number: 5 }]) : undefined));
     await expect(subject.listOpenPulls("main")).rejects.toThrow();
+  });
+
+  // GitHub answers for a repository in any letter case, and phase A holds its name to the exact one.
+  test("a repository GitHub spells otherwise is an error of its own, before any pull request is read", async () => {
+    const spelled = (full_name: unknown) => (_method: string, path: string) => (path === `/repos/${REPO}` ? json({ id: 1, private: true, default_branch: "main", full_name }) : undefined);
+    const { github, reader: subject } = reader([{ number: 5 }], spelled("Owner/example"));
+    await expect(subject.defaultBranch()).rejects.toBeInstanceOf(RepoNameError);
+    await expect(subject.facts(5, POLICY, BOT_USER_ID)).rejects.toBeInstanceOf(RepoNameError);
+    expect(github.requests.map(({ path }) => path)).toEqual([`/repos/${REPO}`, `/repos/${REPO}`]);
+    await expect(reader([{ number: 5 }], spelled(undefined)).reader.defaultBranch()).rejects.not.toBeInstanceOf(RepoNameError);
   });
 
   test("sends reads only, each with its token and never followed to another host", async () => {

@@ -46,7 +46,7 @@ export function fakeHubGitHub(
 
   async function ofRepository(repoId: number, pulls: FakePull[], url: URL, rest: string): Promise<Response> {
     const listed = pulls.map((fake) => pullOf(repoId, fake));
-    if (rest === "") return json({ id: repoId, private: true, default_branch: "main" });
+    if (rest === "") return json({ id: repoId, full_name: names[repoId - 1], private: true, default_branch: "main" });
     const number = Number(/^\/(?:pulls|issues)\/(\d+)/.exec(rest)?.[1]);
     const fake = pulls.find((candidate) => candidate.number === number);
     if (rest === `/pulls/${number}`) return fake === undefined ? json({ message: "Not Found" }, 404) : json(pullOf(repoId, fake));

@@ -395,3 +395,19 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Cost: every run started before the id is corrected still posts one more review.
 - Flips if: an unattended hub starts passes by itself. It would then have to check the id before the first post.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-28: a hub log for what could not be read (#146)
+
+- Choice: the message behind an `installation`, `not-installed`, `repo-name` or `unreadable` line goes to `runs/hub.log` in the state directory, and nowhere else. It is withheld when it holds part of anything the hub was handed in its secret frames, or of a token it sent.
+- Why: `installation` alone covers four causes that need four different fixes, and the operator could not tell which one it was.
+- Rejected: printing the message, because it can hold text GitHub sent. More codes, because GitHub's status is what tells the cases apart and each code would copy one.
+- The repository's own name and GitHub's address are left out of the search for a secret. An email address or a listed term can share eight characters with them, and every message would then be withheld.
+- Cost: the file grows until the operator deletes it. A term that is an ordinary word withholds a message that uses the word.
+- Drafted by: coordinator. Decided by: coordinator for the log, the agent that built it for its form, as logged reversible defaults the operator may overturn.
+
+## 2026-12-28: a repository spelled in another letter case is refused (#146)
+
+- Choice: the hub compares the name GitHub gives for a repository with the one in the config, and prints `repo-name` with the status `refused` when they differ. The plan has no such code.
+- Why: GitHub answers for a repository in any letter case, so selection passed. `phase-a` compares the exact name, so it refused on every pass and used a model run each time.
+- Rejected: taking GitHub's spelling in place of the config's. The config is the operator's, and other checks look entries up by the exact name.
+- Drafted by: coordinator. Decided by: the agent that built it, as a logged reversible default the coordinator or operator may overturn.

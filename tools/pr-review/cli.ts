@@ -554,10 +554,11 @@ export function requireNeutralCwd(io: Pick<CliIo, "cwd">): void {
   }
 }
 
-// Whether text holds any eight characters in a row of the secret. Less than the whole is looked for
-// because an error can quote a copy that was cut short.
-function holdsPartOf(text: string, secret: string): boolean {
-  for (let i = 0; i + 8 <= secret.length; i++) if (text.includes(secret.slice(i, i + 8))) return true;
+// Whether text holds any eight characters in a row of the secret, or the whole of a shorter one. Less than
+// the whole is looked for because an error can quote a copy that was cut short.
+export function holdsPartOf(text: string, secret: string): boolean {
+  const size = Math.min(8, secret.length);
+  for (let i = 0; i + size <= secret.length; i++) if (text.includes(secret.slice(i, i + size))) return true;
   return false;
 }
 

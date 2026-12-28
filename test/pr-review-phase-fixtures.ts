@@ -142,7 +142,7 @@ export function fakeGitHub(answer: Answer = () => undefined, { isPrivate = false
       const page = Number(url.searchParams.get("page") ?? "1");
       return json(reviews.slice((page - 1) * size, page * size));
     }
-    if (path === "") return json({ id: 1, private: isPrivate, default_branch: "main" });
+    if (path === "") return json({ id: 1, full_name: "owner/example", private: isPrivate, default_branch: "main" });
     if (path === "/pulls/5") return json(pull);
     if (path.startsWith("/compare/")) return new Response(DIFF);
     if (path === "/pulls/5/files") return json([{ filename: "a.ts", status: "modified", additions: 1, deletions: 1 }]);
