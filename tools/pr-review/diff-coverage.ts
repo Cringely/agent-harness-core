@@ -6,12 +6,14 @@
 //
 // Covered does not mean the content was shown: for a binary file git writes only that it differs. The
 // counts do not reach a binary or an empty file either, so two cuts still pass: one before the index
-// line of a binary file whose mode changed too, and one between the deletion and the creation that git
+// line of a binary file that was also renamed or changed mode, and one between the deletion and the creation that git
 // writes for a type change, when the new file is binary or empty. So does a cut that takes only the
 // note that a file's last line has no newline.
 //
-// Whether GitHub's listing always counts the lines its compare diff shows was not captured. Where the
-// two differ the file is uncovered, which withholds and never approves.
+// GitHub's listing and its compare diff gave the same counts for all 1,515 files of this repository's
+// latest 200 pull requests (read 2026-12-28, added, modified and removed files only). Neither a rename
+// nor a type change was among them. Where the two differ in a whole diff the file is uncovered, which
+// withholds and never approves.
 //
 // The pull request's author chooses every file name and every line of content, so a header is
 // trusted only where git alone could have written it, and a name that could stand for two files
