@@ -1945,16 +1945,15 @@ exit 0
     }
 
     It "does not read a declared name out of an ordinary word that contains it" {
-        # Measured on the live account layer, and the reason the gate uses lookarounds rather than
-        # a substring test: skills/owasp-llm/references/08-vector-and-embedding-weaknesses.md:117
-        # reads "adjusting the augmentation process", which contains the operator's declared first
-        # name as a substring. A bare containment check aborts every export against a vendored
-        # third-party document nobody here may edit -- the same failure the WSL gate's /root
-        # boundary already fixed, one class up.
+        # The reason the gate uses lookarounds rather than a substring test: a short declared name
+        # can also occur inside an ordinary word. A bare containment check then aborts every export
+        # whose payload uses that word, even in a vendored third-party document nobody here may
+        # edit -- the same failure the WSL gate's /root boundary already fixed, one class up.
         #
-        # The fixture uses a synthetic four-letter declaration rather than the real first name for
-        # the obvious reason: writing that name into a test in this repo is the thing being
-        # prevented. 'Just' sits inside 'adjusting' exactly as the real one does.
+        # The declared name is made up, as in every fixture in this repo. Writing a real one into a
+        # test is the thing being prevented. 'Just' sits inside 'adjusting', so the sentence below
+        # is clean text that a substring test refuses. It is a whole sentence rather than a lone
+        # word, so the test covers the word in its ordinary surroundings.
         #
         # Ablation is the over-permissive mutation, not the revert: dropping the lookarounds for a
         # plain -match or .Contains turns this red while every other It in this group stays green.
