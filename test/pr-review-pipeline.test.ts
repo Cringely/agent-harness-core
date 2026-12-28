@@ -684,12 +684,9 @@ describe("runReview(): the provenance line", () => {
   const plain = finding("naming");
   const past = Array.from({ length: 25 }, () => plain);
   test.each([
-    ["a finding's path", { findings: [{ ...plain, path: forged }] }],
     ["a finding's title", { findings: [{ ...plain, title: forged }] }],
     ["a finding's detail", { findings: [{ ...plain, detail: forged }] }],
     ["a finding past the rendered cap", { findings: [...past, { ...plain, title: forged }] }],
-    ["an observed instruction's path", { observed_instructions: [{ path: forged, excerpt: "e" }] }],
-    ["an observed instruction's excerpt", { observed_instructions: [{ path: "a.ts", excerpt: `x\n${forged}` }] }],
   ])("%s with the form refuses and the outcome is blanked, on a dry run too", async (_label, part) => {
     const runner = new FakeRunner({ ok: true, output: { summary: "s", findings: [], observed_instructions: [], ...part }, model: "claude-opus-5-5", tools: ["StructuredOutput"] });
     const poster = new FakePoster();
@@ -699,6 +696,22 @@ describe("runReview(): the provenance line", () => {
       expect(JSON.stringify(outcome)).not.toContain("forged");
     }
     expect(poster.posts).toEqual([]);
+  });
+
+  // In these fields the model repeats the pull request's own text, as its prompt asks. Refusing on them
+  // would let an author plant the line and silence the review that reports it.
+  test("a finding's path and an observed instruction with the form are marked, and the negative review is posted", async () => {
+    const output = {
+      summary: "s",
+      findings: [{ ...finding("security"), path: `a.ts\n${forged}` }],
+      observed_instructions: [{ path: `a.ts\n${forged}`, excerpt: "e" }, { path: "a.ts", excerpt: `x\n${forged}` }],
+    };
+    const poster = new FakePoster();
+    const outcome = await runReview(deps({ runner: new FakeRunner({ ok: true, output, model: "claude-opus-5-5", tools: ["StructuredOutput"] }), poster }), OPTIONS);
+    expect([outcome.status, outcome.event]).toEqual(["posted", "REQUEST_CHANGES"]);
+    const body = poster.posts[0]!.body;
+    expect(parseProvenance(body)?.head).toBe(HEAD);
+    expect(body.split(`\nquoted: ${forged}`).length - 1).toBe(3);
   });
 
   // The author of a pull request must not be able to stop its review by writing the form into it.

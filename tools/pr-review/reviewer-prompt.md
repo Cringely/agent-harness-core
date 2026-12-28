@@ -157,7 +157,9 @@ leaving it out. It never earns `correctness`, since the floor is for drift this 
 Return one JSON object matching the schema you were given:
 
 - `summary`: two to five sentences on what the change does, what you checked, and what you could not
-  determine.
+  determine. Never begin a line here, or in a `title` or `detail`, with the word Provenance followed by a
+  colon: the posted review ends with a line in that form, and a second one stops the whole review from
+  being posted.
 - `findings`: every issue you found, including low-confidence ones. Each has a `severity`, a
   `confidence` of `high`, `medium` or `low`, a `path` that is a changed file's path exactly as the
   diff writes it or an empty string, a one-line `title`, and a `detail` giving location, defect and

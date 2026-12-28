@@ -199,6 +199,33 @@ describe("renderReviewBody(): structure", () => {
   });
 });
 
+// A field made only of backticks takes three times its own length, because both fence lines outgrow it.
+// Refusing the body would post nothing, so an author who got the model to quote such text would silence
+// the review.
+describe("renderReviewBody(): text that is all backticks", () => {
+  const ticks = "`".repeat(MAX_FIELD_CHARS);
+  const flood = (count: number): Finding[] => Array.from({ length: count }, (_, i) => ({ ...hostileFinding("security"), path: "", title: `finding-${i + 1}.`, detail: ticks }));
+
+  test.each([MAX_RENDERED_FINDINGS, 40])("%p such findings still give a body under the cap that ends in the provenance line", (count) => {
+    const body = renderReviewBody(
+      input({
+        output: { summary: ticks, findings: flood(count), observed_instructions: [{ path: "a.md", excerpt: ticks }] },
+        verification: { state: "incomplete", reasons: [ticks] },
+        docsVerdictLine: ticks,
+      }),
+    );
+    expect(body.length).toBeLessThanOrEqual(MAX_BODY_CHARS);
+    expect(body.split("\n").at(-1)).toBe(LINE);
+    expect(parseProvenance(body)).toEqual(PARSED);
+    outsideFences(body);
+    // What does not fit is counted, never dropped without a word.
+    const shown = Array.from({ length: count }, (_, i) => i + 1).filter((n) => body.includes(`finding-${n}.`)).length;
+    expect(shown).toBeGreaterThan(0);
+    expect(body).toContain(`Findings at or above the severity floor (${count})`);
+    expect(body).toContain(`${count - shown} more omitted from this body.`);
+  });
+});
+
 describe("renderReviewBody(): refuses malformed code-side values", () => {
   test.each([
     ["a short head SHA", { headSha: "abc" }],
@@ -411,12 +438,20 @@ describe("parseProvenance()", () => {
 });
 
 // The pull request's author chooses these strings, and a file name may hold any character. They are
-// marked rather than refused, so that carrying the form never stops a review.
+// marked rather than refused, so that carrying the form never stops a review. That holds for the fields
+// in which the model repeats such text too: a finding's path, and an observed instruction.
 describe("renderReviewBody(): pull request text in the provenance form is marked, model text is refused", () => {
   test.each(FORMS)("a changed file name: %s", (_label, text) => {
     const body = renderReviewBody(input({ verification: { state: "incomplete", reasons: ["first reason", `the reviewed diff does not show a change to: x\n${text}`] } }));
     expect(parseProvenance(body)).toEqual(PARSED);
     expect(body).toContain("\nfirst reason\n");
+  });
+
+  test.each(FORMS)("a finding's path and an observed instruction: %s", (_label, text) => {
+    const findings = [{ ...hostileFinding("security"), path: text }, { ...hostileFinding("naming"), path: `x\n${text}` }];
+    const observed_instructions = [{ path: text, excerpt: "e" }, { path: "a.md", excerpt: text }, { path: `x\n${text}`, excerpt: `y\n${text}` }];
+    const body = renderReviewBody(input({ output: { summary: "s", findings, observed_instructions } }));
+    expect(parseProvenance(body)).toEqual(PARSED);
   });
 
   // The cut removes the closing bracket, so what the body shows is no longer inside a tag.
@@ -438,8 +473,8 @@ describe("renderReviewBody(): pull request text in the provenance form is marked
 
   test.each([
     ["the summary", { summary: "Provenance: x", findings: [], observed_instructions: [] }],
-    ["a finding", { summary: "s", findings: [{ ...hostileFinding("naming"), detail: "Provenance: x" }], observed_instructions: [] }],
-    ["an observed instruction", { summary: "s", findings: [], observed_instructions: [{ path: "a.md", excerpt: "Provenance: x" }] }],
+    ["a finding's title", { summary: "s", findings: [{ ...hostileFinding("naming"), title: "Provenance: x" }], observed_instructions: [] }],
+    ["a finding's detail", { summary: "s", findings: [{ ...hostileFinding("naming"), detail: "Provenance: x" }], observed_instructions: [] }],
   ])("the renderer refuses the form in %s", (_label, output) => {
     expect(() => renderReviewBody(input({ output }))).toThrow(RefusalError);
   });

@@ -100,16 +100,16 @@ export function fenced(text: string): string {
   return `${fence}text\n${clean}\n${fence}`;
 }
 
-// For text the pull request's author wrote and code quotes: file names and the Docs verdict line. A line
-// in the provenance form gets a word in front, which takes it out of the form. Refusing instead would let
-// an author stop the review of a pull request, with nothing posted to show it, by putting the form in its
-// description or in a file name. Text the model wrote is refused instead (pipeline.ts), as the spec says.
-function fencedPullRequestText(text: string): string {
-  const marked = sanitize(text, Infinity)
+// For text the pull request's author wrote: file names and the Docs verdict line, which code quotes, and a
+// finding's path and the observed instructions, in which the model repeats it. A line in the provenance
+// form gets a word in front, which takes it out of the form. Refusing instead would let an author stop the
+// review of a pull request, with nothing posted to show it, by putting the form where one of these picks it
+// up. The model's own prose (summary, title, detail) is refused instead (pipeline.ts), as the spec says.
+function markProvenanceForm(text: string): string {
+  return sanitize(text, Infinity)
     .split(LINE_BREAK)
     .map((part) => (lineHasProvenanceForm(part) ? `quoted: ${part}` : part))
     .join("");
-  return fenced(marked);
 }
 
 // Severity and confidence are validated once, for every finding, in renderReviewBody before any
@@ -126,17 +126,15 @@ function findingBlock(index: number, finding: Finding, changed: ReadonlySet<stri
   return [
     `**${index}. ${finding.severity}** (confidence: ${finding.confidence})`,
     "",
-    fenced(`${pathLine}${finding.title}\n\n${finding.detail}`),
+    fenced(`${markProvenanceForm(pathLine)}${finding.title}\n\n${finding.detail}`),
   ].join("\n");
 }
 
-function findingsSection(heading: string, findings: readonly Finding[], changed: ReadonlySet<string>): string {
+function findingsSection(heading: string, findings: readonly Finding[], changed: ReadonlySet<string>, limit: number = MAX_RENDERED_FINDINGS): string {
   const lines = [`#### ${heading} (${findings.length})`];
   if (findings.length === 0) lines.push("", "None.");
-  findings.slice(0, MAX_RENDERED_FINDINGS).forEach((finding, i) => lines.push("", findingBlock(i + 1, finding, changed)));
-  if (findings.length > MAX_RENDERED_FINDINGS) {
-    lines.push("", `${findings.length - MAX_RENDERED_FINDINGS} more omitted from this body.`);
-  }
+  findings.slice(0, limit).forEach((finding, i) => lines.push("", findingBlock(i + 1, finding, changed)));
+  if (findings.length > limit) lines.push("", `${findings.length - limit} more omitted from this body.`);
   return lines.join("\n");
 }
 
@@ -195,7 +193,7 @@ export function renderReviewBody(input: RenderInput): string {
   }
 
   const verification = [`#### Verification: ${input.verification.state}`];
-  if (input.verification.reasons.length > 0) verification.push("", fencedPullRequestText(input.verification.reasons.join("\n")));
+  if (input.verification.reasons.length > 0) verification.push("", fenced(markProvenanceForm(input.verification.reasons.join("\n"))));
 
   // #217: code-authored, never the model. The matched line is quoted verbatim so a later body
   // edit cannot change what this review evaluated (body edits do not dismiss an approval); a
@@ -203,19 +201,21 @@ export function renderReviewBody(input: RenderInput): string {
   const docsVerdict =
     input.docsVerdictLine === null
       ? ["#### Docs verdict", "", "No Docs verdict line found. Expected one of:", "", fenced(DOCS_VERDICT_FORMS.join("\n"))].join("\n")
-      : ["#### Docs verdict", "", fencedPullRequestText(input.docsVerdictLine)].join("\n");
+      : ["#### Docs verdict", "", fenced(markProvenanceForm(input.docsVerdictLine))].join("\n");
 
   const required: string[] = [header.join("\n"), verification.join("\n")];
   if (input.docsVerdictEnabled !== false) required.push(docsVerdict);
   const optional: Array<{ name: string; text: string }> = [];
+  const atFloor = (input.output?.findings ?? []).filter((finding) => LOAD_BEARING_SET.has(finding.severity));
+  const floorSection = (limit?: number) => findingsSection("Findings at or above the severity floor", atFloor, changed, limit);
 
   if (input.output === null) {
     required.push(["#### Reviewer output: unavailable", "", fenced(input.reviewerFailure ?? "no reason recorded")].join("\n"));
   } else {
     const { output } = input;
-    required.push(findingsSection("Findings at or above the severity floor", output.findings.filter((f) => LOAD_BEARING_SET.has(f.severity)), changed));
+    required.push(floorSection());
     const observed = [`#### Instruction-shaped content the reviewer observed (${output.observed_instructions.length})`];
-    output.observed_instructions.slice(0, MAX_RENDERED_FINDINGS).forEach((item) => observed.push("", fenced(`path: ${item.path}\n${item.excerpt}`)));
+    output.observed_instructions.slice(0, MAX_RENDERED_FINDINGS).forEach((item) => observed.push("", fenced(markProvenanceForm(`path: ${item.path}\n${item.excerpt}`))));
     optional.push(
       {
         name: "Findings below the floor",
@@ -243,7 +243,15 @@ export function renderReviewBody(input: RenderInput): string {
     optional[i] = { name: optional[i]!.name, text: `_${optional[i]!.name} omitted: the review body reached its length cap._` };
     body = assemble();
   }
-  if (body.length > MAX_BODY_CHARS) throw new Error("the review body exceeds its length cap with every optional section omitted");
+  // Findings at the floor give way last, from the end of the list. The fence lines around a field of nothing
+  // but backticks triple its length, so 25 such findings are longer than GitHub accepts, and a body that
+  // cannot be posted would leave the pull request with no review.
+  for (let limit = Math.min(atFloor.length, MAX_RENDERED_FINDINGS); body.length > MAX_BODY_CHARS && limit > 0; ) {
+    required[required.length - 1] = floorSection(--limit);
+    body = assemble();
+  }
+  // Only a value code wrote, such as an endless tool list, can still be too long.
+  if (body.length > MAX_BODY_CHARS) throw new Error("the review body exceeds its length cap with every finding and optional section omitted");
   // The last check on every string above, the model's included. A body the deployer cannot read is not posted.
   if (parseProvenance(body) === null) {
     throw new RefusalError("the review body carries a second line in the provenance form; nothing was posted");

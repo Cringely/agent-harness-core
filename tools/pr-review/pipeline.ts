@@ -2,7 +2,7 @@
 //   posting preconditions (when posting: an account email to scan for, a clean reviewer checkout)
 //   -> snapshot -> verification (code) -> model run (tool-less) -> validation (code)
 //   -> event (code, from severities and verification only) -> optional lowering to COMMENT
-//   -> refusal when a model-written string reads like the body's provenance line (render.ts)
+//   -> refusal when the model's own prose reads like the body's provenance line (render.ts)
 //   -> rendered body -> identity scan (rendered body and every untruncated model-written string)
 //   -> for a public repository, the public-repository scan of the same text (public-scan.ts)
 //   -> head re-check -> post pinned to the reviewed head.
@@ -237,9 +237,11 @@ export async function runReview(deps: ReviewDeps, options: ReviewOptions): Promi
     for (const finding of output.findings) modelStrings.push(finding.path, finding.title, finding.detail);
     for (const instruction of output.observed_instructions) modelStrings.push(instruction.path, instruction.excerpt);
   }
-  // #146: a deployer reads which head and base were reviewed from the body's last line, so no text the
-  // model wrote may read like that line. Checked on the whole strings, before they are cut and rendered.
-  if (modelStrings.some(hasProvenanceForm)) {
+  // #146: a deployer reads which head and base were reviewed from the body's last line, so no prose the
+  // model wrote may read like that line. Checked on the whole strings, before they are cut and rendered. A
+  // finding's path and the observed instructions repeat the pull request's own text, so render.ts marks them.
+  const prose = output === null ? [] : [output.summary, ...output.findings.flatMap((finding) => [finding.title, finding.detail])];
+  if (prose.some(hasProvenanceForm)) {
     return refuseBlanked("provenance-form", "text the reviewer wrote reads like the review's provenance line; nothing was posted");
   }
 

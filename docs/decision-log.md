@@ -260,6 +260,7 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Why: the author of a pull request writes its description and file names. Refusing on them would let an author stop a review with nothing posted to show it.
 - Rejected: posting such text unchanged. The deployer's reader would then find a second line in that form and refuse a review that was honest.
 - Accepted: an author can still try to get the model to quote such a line, which refuses the review. Nothing is posted, so the pull request gets no approval.
+- Later (2026-12-28): a finding's path and the observed instructions are marked too, because the prompt asks the model to repeat the pull request's text there. The refusal is left for its summary and for a finding's title and detail. Decided by: coordinator, as a logged reversible default the operator may overturn.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, Approval enforcement.
 - Drafted by: the agent that built it. Decided by: that agent, as a logged reversible default the coordinator or operator may overturn.
 
