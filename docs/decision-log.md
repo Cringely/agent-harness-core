@@ -446,6 +446,7 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Unproven: no live run has gone through the hub, so neither has a merge. The operator's setup has to change first (`tools/pr-review/README.md`, "Moving the operator's setup to the hub").
 - Flips if: the operator wants merges to go on before the hub's setup is done. The earlier `review-merge` would then have to stay until it is.
 - Drafted by: coordinator. Decided by: coordinator for the move and what it keeps, the agent that built it for the rules on the line's head, as logged reversible defaults the operator may overturn.
+- Later (2026-12-29): the hub has posted live reviews in `comment-only` mode, on pull request #382. No merge had gone through it when this line was written.
 
 ## 2026-12-28: the single-process review command is gone (#146)
 
@@ -459,3 +460,13 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Flips if: the operator needs reviews of merged pull requests.
 - Spec: `docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, I1.
 - Drafted by: the agent that built it, from the approved plan. Decided by: operator, with the plan. The two options of `runReview` and their tests went on that agent's choice, as a logged reversible default the coordinator or operator may overturn.
+
+## 2026-12-29: the hub may approve pull requests in this repository (#146)
+
+- Choice: this repository's entry in the operator's hub config moves from `comment-only` to `post`, so a review can approve or request changes.
+- Evidence: two comment-only reviews on pull request #382 posted under the right account, and a second run on the same head was skipped as `already-reviewed`. Neither review could have approved, because that pull request edits files the checks cannot vouch for. No approval had come through the hub when this was decided.
+- Rejected: more comment-only reviews first. `review-merge` never merges on a comment, so every merge would have stayed a merge by hand.
+- Cost: a wrong approval can now merge a change outside the protected paths. Setting `mode` back is one line, but a merge made in the meantime has to be reverted.
+- Flips if: the hub approves a pull request it should not have.
+- Plan: `docs/superpowers/plans/2026-11-13-portable-pr-review-stage-1.md`, Task 21.
+- Drafted by: coordinator. Decided by: operator.
