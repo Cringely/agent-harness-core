@@ -158,6 +158,7 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Rejected: keeping everything here, because this repository is a process layer and routine harness work would share a repository with the code that checks it. Moving before Part A, because Part A removes much of the reviewer's tie to the repository it lives in.
 - Flips if: these tools are only ever used on this repository.
 - Drafted by: coordinator. Decided by: operator.
+- Later (2026-12-29): the order changed. See "2026-12-29: the sandbox comes first".
 
 ## 2026-12-25: a passing check counts only when its job ran (#146)
 
@@ -469,4 +470,30 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Cost: a wrong approval can now merge a change outside the protected paths. Setting `mode` back is one line, but a merge made in the meantime has to be reverted.
 - Flips if: the hub approves a pull request it should not have.
 - Plan: `docs/superpowers/plans/2026-11-13-portable-pr-review-stage-1.md`, Task 21.
+- Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-29: the sandbox comes first, and the tools move when a third repository needs them (#146, #236)
+
+- Choice: `Cringely/agent-gate` exists now and starts with the sandbox. The reviewer and the publish tool stay here and serve both repositories. They move there when a third repository is to be reviewed.
+- Why: the move adds no feature, and no repository outside these two needs the tools today. The sandbox closes a gap that is open now.
+- Rejected: moving the tools first, as the 2026-12-24 entry had it. That is two owned pull requests here and a swap of the pinned clone, before any sandbox work starts.
+- Cost: until the move, a sandbox change and the publish tool it calls live in two repositories, so a change that needs both takes two pull requests.
+- Flips if: a third repository needs the reviewer before the sandbox is done.
+- Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-29: agent-gate is public (#146)
+
+- Choice: the new repository is public.
+- Why: the merge rules need it. A private repository on GitHub Free has no rulesets or branch protection (`docs/superpowers/specs/2026-11-11-portable-pr-review-design.md`, the live 403 of 2026-11-11).
+- Cost: nothing about the operator's machines can be written there. Host names, addresses and VM IDs stay in a config file outside every checkout.
+- Flips if: the sandbox needs files that must not be public, or the account moves to a paid plan.
+- Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-29: the PStack pilot runs until the sandbox is built (#368)
+
+- Choice: the pinned PStack copy stays until the sandbox is built, and so does the 2026-12-24 exception for agents that follow its text while holding the operator's login. Both cover the sandbox work in `agent-gate`. Tasks the coordinator started count toward the trial, not only those from a session the operator started.
+- Why: nearly all of the reviewer split ran from coordinator-started sessions, so the first rule would have left almost nothing to judge.
+- Accepted risk: the one the 2026-12-24 entry names, for longer and in a second repository.
+- Rejected: uninstalling it now.
+- Ends with: the sandbox build. Keeping PStack after that needs a new ruling.
 - Drafted by: coordinator. Decided by: operator.
