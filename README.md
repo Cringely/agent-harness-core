@@ -768,8 +768,8 @@ first, the conditions CONTRIBUTING.md sets. It does not change the point above: 
 a tripwire against the common direct forms, not enforcement. `gh api` writes, the edit and comment
 subcommands and shell wrappers such as `bash -c` are not matched, and an agent shell that can mint
 the operator's token can still run `gh pr merge --admin` by one of those routes.
-The review itself runs through the reviewer's hub (`tools/pr-review/hub.ts`). No live run has gone
-through the hub yet. The operator first has to make the changes
+The review itself runs through the reviewer's hub (`tools/pr-review/hub.ts`). The
+operator first has to make the changes
 [`tools/pr-review/README.md`](tools/pr-review/README.md) lists under "Moving the operator's setup to
 the hub", which also says which of them `review-merge` checks. It cannot merge a head the App reviewed in an earlier run.
 [`tools/publish/README.md`](tools/publish/README.md) has the commands and the merge rule.
