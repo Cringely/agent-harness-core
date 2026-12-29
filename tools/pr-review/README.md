@@ -65,7 +65,7 @@ The working directory matters, and it is why each command names its script by it
 
 Reviews come from a clean checkout at the commit `harness.pin` names. The hub and both phases refuse when it has any uncommitted change, untracked files included, and they see through `assume-unchanged` and `skip-worktree` index bits that would hide an edit from `git status`. An untracked file passes only when the root `.gitignore` covers it. One that `.git/info/exclude`, your own `core.excludesFile` or another `.gitignore` hides still refuses, although `git status` calls the checkout clean, because Bun could load it in place of a reviewer file. `git ls-files --others --exclude-from=.gitignore` lists such files. Every review body's last line records the commit the reviewer ran from, so a posted review traces to committed code.
 
-Exit codes stand with each command below. Exit code 1 from `phase-b`, from `pass` and from `pr` may have posted a review.
+Exit codes stand with each command below. Exit code 1 from `phase-b` may have posted a review. The exit code of `pass` or `pr` alone never shows whether one was posted, so read the lines they print (see "What it prints" under "The hub").
 
 ## Premerge hygiene check
 
@@ -158,7 +158,7 @@ A usage error or anything unexpected, such as a failed GitHub read, prints no li
 
 ## The hub
 
-The hub (#146, `tools/pr-review/hub.ts`) is the process that holds the App key and starts the two phases, so that neither of them ever sees it. Its commands are `pass` and `pr`, which review, and `refs`, `init-store` and `clear-refusal`, which set it up. `guard-config` and `enroll` refuse as not available yet. `tools/publish/cli.ts review-merge` starts `pr` for every merge. No live run has gone through the hub yet, and it needs the setup in "Moving the operator's setup to the hub" first.
+The hub (#146, `tools/pr-review/hub.ts`) is the process that holds the App key and starts the two phases, so that neither of them ever sees it. Its commands are `pass` and `pr`, which review, and `refs`, `init-store` and `clear-refusal`, which set it up. `guard-config` and `enroll` refuse as not available yet. `tools/publish/cli.ts review-merge` starts `pr` for every merge. The hub needs the setup in "Moving the operator's setup to the hub" first.
 
     <secret frames> | bun <absolute path>/tools/pr-review/hub.ts pass --config <absolute path> --state <absolute path>
     <secret frames> | bun <absolute path>/tools/pr-review/hub.ts pr --config <absolute path> --state <absolute path> --repo owner/name --pr <n> [--expect-head <sha40>]
@@ -207,7 +207,7 @@ For a tool that merges, exit code 0 is not enough. It has to run `pr` with `--ex
 
 **The run directory.** Each review gets a directory of its own under `runs` in the state directory, named by its start time in UTC. It holds the model's answer (`model-run.json`), what each phase wrote to stderr (`phase-a.log`, `phase-b.log`) and the two empty directories the phases ran in. Look in the logs for the message behind a failed or refused phase. The hub never deletes any of it. It holds what the model wrote about repositories that may be private, and the logs can hold text GitHub sent, so keep it out of public places and delete old ones by hand. Nothing reads them again.
 
-**The hub's log.** `runs/hub.log` in the state directory says why a line has the code `installation`, `not-installed`, `repo-name` or `unreadable`. `installation` and `unreadable` each cover causes the code alone does not tell apart. The hub adds one JSON object a line, with the time in UTC, the line's `repo`, `pr`, `head` and `code`, and the `message`. Only the file's owner can read it (on Windows it has the permissions of the state directory). Control characters are taken out of the message. The whole message is withheld when it holds eight or more characters in a row, or the whole of something shorter, of anything the secret frames held or of a token the hub sent. The repository's own name and GitHub's address do not count for that. The hub never prints the message, and never shortens or deletes the file.
+**The hub's log.** `runs/hub.log` in the state directory says why a line has the code `installation`, `not-installed`, `repo-name` or `unreadable`. `installation` and `unreadable` each cover causes the code alone does not tell apart. The hub adds one JSON object a line, with the time in UTC, the line's `repo`, `pr`, `head` and `code`, and the `message`. Only the file's owner can read it (on Windows it has the permissions of the state directory). Control characters are taken out of the message. The whole message is withheld when it holds eight or more characters in a row, or the whole of something shorter, of anything the secret frames held or of a token the hub sent. Each name, email, term and commit id in the frames counts by itself. The repository's own name and GitHub's address do not count for that. The hub never prints the message, and never shortens or deletes the file.
 
 **After a crash.** A phase that runs too long is stopped with everything it started, except a process whose own parent has already exited. When the hub itself is killed, its phase keeps running. Check that no `hub.ts` and no `cli.ts phase-a` or `phase-b` process is left, then delete `hub-store.lock` in the state directory and run again. If the crash came during `phase-b`, the review may be there, and the next run finds it and skips the head. The model run of the crashed review stays counted.
 
@@ -253,7 +253,7 @@ The version check and the model run look `claude` up in the same way, and `PATH`
 
 ### Moving the operator's setup to the hub
 
-No live run has gone through the hub yet, and a setup made for the reviewer before it does not work with it. Do every step here in one go, and before anyone runs `review-merge`, because it does not catch every missing one. All of the files named here stay outside every checkout.
+A setup made for the reviewer before the hub does not work with it. Do every step here in one go, and before anyone runs `review-merge`, because it does not catch every missing one. All of the files named here stay outside every checkout.
 
 - Steps 2 to 8 are checked. While one is missing, `review-merge` refuses with exit 2 before the model runs, and nothing is posted. The check sees a value that is missing or has the wrong form. An App id or key that is only the wrong one ends like step 1, and a wrong `botUserId` shows only after the first post (see "One review per head").
 - Step 1 is not checked beforehand. Without it the hub ends in the error `installation`. Nothing is posted, but `review-merge` exits 4, its code for a run that may have posted.
