@@ -253,6 +253,15 @@ describe("review-merge: merges", () => {
     ]);
   });
 
+  test("prints how many findings each severity has, and nothing else about them", async () => {
+    const said: string[] = [];
+    const counts = { ...COUNTS, naming: 1, "coverage-gap": 12 };
+    await reviewMerge(ctx(withReviewer(scenario(), reviewerSays(hubLine({ counts }))), { log: (line) => said.push(line) }), ARGS);
+    expect(said.filter((line) => line.startsWith("review: "))).toEqual([
+      "review: status=posted event=APPROVE findings=13 correctness=0 security=0 fails-open=0 comment-accuracy=0 stale-citation=0 naming=1 coverage-gap=12 other=0",
+    ]);
+  });
+
   test("writes the merge commit message from the audited title and body, never GitHub's default", async () => {
     const runner = withReviewer(scenario(), reviewerSays(APPROVE_OUTPUT));
     await reviewMerge(ctx(runner), ARGS);

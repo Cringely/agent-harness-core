@@ -76,6 +76,7 @@ import { stripControlChars } from "../pr-review/cli";
 import { PHASE_A_TIMEOUT_MS, PHASE_B_TIMEOUT_MS } from "../pr-review/hub";
 import { LOCK_FILE } from "../pr-review/hub-store";
 import type { IdentityLoad } from "../pr-review/identity";
+import { BELOW_FLOOR_SEVERITIES, LOAD_BEARING_SEVERITIES } from "../pr-review/types";
 import { ownerIdentity, reviewerConfig, type OwnerIdentity, type PublishConfig, type ReviewerConfig } from "./config";
 import { AfterWriteError, PublishError, PublishRefusal } from "./errors";
 import { HIDDEN_FILES_NOTE } from "../pr-review/tool-state";
@@ -453,7 +454,9 @@ export async function reviewMerge(ctx: ReviewMergeContext, args: ReviewMergeArgs
   try {
     if (!end.ok) throw new PublishError(end.failure);
     const { line } = end;
-    ctx.log(`review: status=${line.status} event=${line.event} findings=${Object.values(line.counts).reduce((sum, count) => sum + count, 0)}`);
+    // Fixed names and numbers only. parseHubLine took no line with other names or without one of them.
+    const counts = [...LOAD_BEARING_SEVERITIES, ...BELOW_FLOOR_SEVERITIES].map((severity) => `${severity}=${line.counts[severity]}`);
+    ctx.log(`review: status=${line.status} event=${line.event} findings=${Object.values(line.counts).reduce((sum, count) => sum + count, 0)} ${counts.join(" ")}`);
     return await afterReview(ctx, gh, owner, reviewer, cli, args, defaultBranch, head, line, adminReason, written);
   } catch (error) {
     if (error instanceof PublishRefusal || error instanceof PublishError) throw new AfterWriteError(written, error.message);
