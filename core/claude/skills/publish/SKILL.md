@@ -39,6 +39,8 @@ Commands:
     pr edit       --repo <owner/name> --pr <n> --base <branch> [--title <t>] [--body-file <abs path> [--closes <n,n>]]
     review-merge  --repo <owner/name> --pr <n> --tool-head <commit> [--closes <n,n>] [--allow-admin --admin-reason-file <abs path>] [--method merge] [--checks-timeout-min <1-180>]
 
+The sandbox runner in `Cringely/agent-gate` is a second caller of `pr create` and `pr edit`. It writes title and body from its task, so never edit the body of a pull request it opened, because its next round writes the body again.
+
 Write every body to a file in your scratchpad first and pass its absolute path. There is no inline body option. Push the head branch before `pr create`, because the tool never pushes.
 
 review-merge serves any repository whose reviewer entry in the operator's publish config names a `policyFile` and a `stateDir`, agent-harness-core included. Without either it refuses before anything runs, so ask the operator how to merge there. The review runs through the reviewer's hub. Do not run review-merge until the operator says that every step `tools/pr-review/README.md` lists under "Moving the operator's setup to the hub" is done. Most missing steps make it refuse, but without the App's new permissions it exits 4, and nothing checks that the first run was made in `comment-only` mode. Do not move the clone below before then either: once it holds a version with the hub, every command run from it refuses, `issue create` and `pr create` included, until the operator has taken `appId` out of the publish config. Report either refusal. The setup is the operator's to change.
