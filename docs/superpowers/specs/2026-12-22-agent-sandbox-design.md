@@ -98,7 +98,7 @@ A Claude Code upgrade may need a broker update. Until then requests fail, which 
 
 ### Runner
 
-A command-line tool in `tools/sandbox/`, written in TypeScript for Bun. Like `review-merge`, it runs only from a clean checkout at the default branch head, and from a working directory without `bunfig.toml` or `.env`.
+A command-line tool in `tools/sandbox/` of `Cringely/agent-gate`, written in TypeScript for Bun. Like `review-merge`, it runs only from a clean checkout at the default branch head, and from a working directory without `bunfig.toml` or `.env`.
 
 **Start**
 1. Refuse if the config is incomplete or another run is active.
@@ -112,13 +112,13 @@ The job then continues if the workstation sleeps, reboots or disconnects. Starti
 **Collect**
 1. Close the lease.
 2. Read the result files as byte streams with size and time limits. Limit and clean all SSH output too.
-3. Stop the worker and roll it back. If that fails, report it. The next start repeats the rollback before anything runs.
+3. Stop the worker and roll it back. If that fails, report it. Each start rolls the worker back again before anything runs. A failed rollback can leave the machine locked, and then the next start refuses until the operator has cleared the lock on the host.
 
 **Access.** The runner has its own SSH key, with agent forwarding off and host keys pinned. On the gateway that key can reach the worker's SSH port, manage the lease and run one fixed probe, nothing else. The Proxmox token can view, start, stop and roll back the worker. It cannot create VMs, change hardware, change snapshots or touch another VM.
 
 ### What the coordinator sees
 
-The worker's report could contain instructions aimed at the coordinator, which holds the operator's logins. So the coordinator receives only a checked result: a status code, counts, sizes, and changed paths that pass a character and length limit. The full report is saved for the operator.
+The worker's report could contain instructions aimed at the coordinator, which holds the operator's logins. So the coordinator receives only a checked result: a status code, counts, sizes, and the paths of changed files that already exist at the base commit, within a character and length limit. New files are only counted, because the worker chose their names. The full report is saved for the operator.
 
 The coordinator does not read a sandbox pull request's diff in a credentialed session. The App reviewer does, using a model with no tools.
 
@@ -133,7 +133,7 @@ The gate applies it to a temporary Git index in a bare clone, never to files on 
 - more than 100 changed files, or a diff over the App reviewer's 600,000-byte limit
 - hidden or text-reordering characters in added lines. The list starts from `UNSAFE_CHARS` in `tools/pr-review/types.ts` and adds the gaps noted there: tag characters, variation selectors, the soft hyphen and the Mongolian vowel separator
 - these paths at any depth, compared without letter case: `.git*`, `.github/`, `.claude/`, `.claude-plugin/`, `.vscode/`, `.idea/`, `.cursor/`, `.codex/`, `.agents/`, `.githooks/`, `.husky/`, `.env*`, `.mcp.json`, `.devcontainer/`, `.devcontainer.json`, `*.code-workspace`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `copilot-instructions.md`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `CODEX.md`, `bunfig.toml`, `package.json` and lockfiles
-- `tools/sandbox/`, `tools/publish/`, `tools/pr-review/`, and both installed skill folders (`account/claude/skills/`, `core/claude/skills/`)
+- `tools/sandbox/`, `tools/publish/`, `tools/pr-review/`, and all of `account/claude/`, `core/claude/` and `packs/`. The full list is `tools/sandbox/gate/refused.json` in `Cringely/agent-gate`
 
 There is no override. Work on a refused path is done outside the sandbox, as today. An approval flag would not help, because agents on the workstation run as the operator and could set it.
 
@@ -145,11 +145,11 @@ A separate step holds the token and accepts only the tree the gate passed.
 2. Run the secret, identity, personal-term and commit-message checks explicitly from a pinned checkout. A fresh clone does not have them, and creating a commit from a tree does not trigger them. A missing check or missing term list refuses.
 3. Push the branch, then open the pull request through the publish tool.
 
-The title and commit subject come from the task. A model with no tools writes the summary from the diff, and the text passes the publish tool's scans. The worker's own words are not published.
+The title and commit subject come from the task. Code writes the summary from the task and from counts, and no model has a part in it. The text passes the publish tool's scans. The worker's own words are not published.
 
 **Later rounds.** If CI or the App reviewer finds a problem, a new run starts from the pull request's head commit. The runner fetches the CI logs and review findings and passes them straight to the worker. The coordinator sees only check names, results, and finding counts and severities, because a hostile test can print instructions into a log. The gate checks the full change against the default branch, and the push only adds commits to the same branch.
 
-**Tests** run in the worker for feedback, then in existing CI on throwaway GitHub VMs. The workstation does not run them before merge. `CONTRIBUTING.md` currently says to run both suites before committing, so it changes with the runner.
+**Tests** run in the worker for feedback, then in existing CI on throwaway GitHub VMs. The workstation does not run them before merge. `CONTRIBUTING.md` says so under "Changes from the sandbox".
 
 ## Model credential: prove this first
 
@@ -193,7 +193,7 @@ The decision log (2026-11-12, #318) accepts that the App reviewer's key shares a
 
 1. Model credential test. Stop here if it fails.
 2. Bridge, gateway, firewall and worker image, with tests 1 to 4 and 8.
-3. Runner, patch gate and publishing, with tests 5 to 7 and 9. The same change adds `tools/sandbox/` and `tools/publish/` to `CODEOWNERS`.
+3. Runner, patch gate and publishing, with tests 5 to 7 and 9. `tools/sandbox/` joins `CODEOWNERS` in `Cringely/agent-gate`, and `tools/publish/` joins it here.
 4. Real-use test 10, after the reviewer split has landed.
 5. Guidance on which work must use the sandbox, plus a row per control in `docs/security-controls.md`.
 

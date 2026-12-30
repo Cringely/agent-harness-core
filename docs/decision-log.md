@@ -497,3 +497,14 @@ One entry per consequential choice, written when the choice is made. Roles only,
 - Rejected: uninstalling it now.
 - Ends with: the sandbox build. Keeping PStack after that needs a new ruling.
 - Drafted by: coordinator. Decided by: operator.
+
+## 2026-12-29: rules for the pull requests of the sandbox (#236)
+
+- Choice: a sandbox pull request's own check runs in the sandbox and both suites in CI, never on the workstation before the merge. Its commit message is the subject only.
+- Why: running the suites on the workstation would run a change that nobody has read. The runner writes the reason into the pull request body.
+- Choice: a session that holds the operator's logins opens neither the runner's folder of runs nor the diff of such a pull request. Nothing enforces that here.
+- Choice: `test/workflow-secrets.test.ts` holds that no workflow asks for a secret, a wider token or another event than a push or a pull request. A sandbox branch is in this repository, so its workflows run a worker's change with what a workflow is given.
+- Rejected: a list of what a workflow may not hold, because the next form would be open. The test names what it may hold, and a workflow that needs more changes the test.
+- Accepted: a green check shows little against hostile code, because the code under test runs together with the test. Reading the change is what counts, and `CONTRIBUTING.md` says so.
+- Choice: `tools/publish/` is an owned path now. The sandbox is a second caller of it, and it holds the operator's GitHub token.
+- Drafted by: worker agent. Decided by: coordinator, as reversible defaults the operator may overturn.
