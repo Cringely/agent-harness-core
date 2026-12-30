@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { parseUses } from "../tools/pr-review/ci-pins";
 
 const FOLDER = join(import.meta.dir, "..", ".github", "workflows");
 
@@ -30,7 +31,9 @@ function* texts(value: unknown, under = ""): Generator<{ under: string; text: st
   }
 }
 
-export function problems(yaml: string): string[] {
+function problems(yaml: string): string[] {
+  // Throws on a character that ends a line for GitHub's runner and not for Bun, which could hide a line from this test.
+  try { parseUses(yaml); } catch { return ["is no workflow"]; }
   const file: unknown = Bun.YAML.parse(yaml);
   if (!isMap(file) || !isMap(file.jobs)) return ["is no workflow"];
   const found = new Set<string>();
@@ -123,6 +126,10 @@ jobs:
     const changed = GOOD.replace(from, () => to);
     expect(changed).not.toBe(GOOD);
     expect(problems(changed)).toContain(problem);
+  });
+  test("hides a line behind a character that only the runner takes for a line end", () => {
+    const hidden = GOOD.replace("# no secrets here", () => `# no${String.fromCharCode(0x85)}        env: {}`);
+    expect(problems(hidden)).toEqual(["is no workflow"]);
   });
   test("is no workflow at all", () => expect(problems("on: push\n")).toEqual(["is no workflow"]));
 });
