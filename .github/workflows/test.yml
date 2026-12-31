@@ -40,8 +40,16 @@ jobs:
         with:
           bun-version: "1.3.14"
 
+      # The folder is named because a plain "bun test" also loads a test file from any folder without a
+      # code owner, and one that calls process.exit(0) ends the whole run with success.
       - name: bun test
-        run: bun test
+        run: bun test ./test --reporter=junit --reporter-outfile="$RUNNER_TEMP/bun-test.xml"
+
+      # Bun writes the report only at the end of a run. Without one the run ended early, whatever its
+      # exit code says. The runner empties this folder before each job, so no older report can be here.
+      - name: The run came to its end
+        run: |
+          [ -s "$RUNNER_TEMP/bun-test.xml" ] || { echo "::error::The tests ended with success but left no report, so the run stopped early and tests are missing"; exit 1; }
 
   pester-test:
     name: Pester (fixture-built installer suites)
