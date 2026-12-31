@@ -3,11 +3,16 @@
 # owner is the operator, who authors these pull requests and cannot approve them, so these merges
 # go through the administrator bypass. That bypass skips only the default ruleset. The "CI
 # required" ruleset has no bypass list, so its checks, code scanning, force-push and deletion
-# rules still hold. Skills and patterns are deliberately not owned. Root Bun config is owned
-# before it exists, because adding one would change what the required bun test check runs.
+# rules still hold. Skills and patterns are deliberately not owned. The root files that Bun and
+# the secret scan read are owned even where none exists yet, because adding one would change what a
+# required check runs or reports. A jsconfig.json or tsconfig.json can send every import to a file
+# that ends the run with success. test/required-checks.test.ts holds the lines of those two and of
+# the two Gitleaks files.
 # Last match wins. No entry below overlaps another.
 /.github/                                   @Cringely
 /.gitattributes                             @Cringely
+/.gitleaks.toml                             @Cringely
+/.gitleaksignore                            @Cringely
 /core/claude/hooks/                         @Cringely
 /core/claude/agents/                        @Cringely
 /core/claude/templates/                     @Cringely
@@ -25,6 +30,8 @@
 /CONTRIBUTING.md                            @Cringely
 /bunfig.toml                                @Cringely
 /package.json                               @Cringely
+/jsconfig.json                              @Cringely
+/tsconfig.json                              @Cringely
 /bun.lock                                   @Cringely
 /bun.lockb                                  @Cringely
 /account/claude/mcp-servers.json            @Cringely
